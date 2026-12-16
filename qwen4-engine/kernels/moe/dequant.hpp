@@ -12,6 +12,7 @@
 #pragma once
 #include <cstdint>
 #include <cstddef>
+#include <cstring>
 
 #ifndef MOE_DEVICE
 #define MOE_HOST __host__
@@ -24,31 +25,29 @@
 namespace moe {
 
 // ---- fp16 (IEEE half) -> fp32 ----------------------------------------------
+// Bit-identical port of ggml's ggml_compute_fp16_to_fp32 (ggml/src/ggml-impl.h,
+// MIT (c) ggml-org): magic-number normalization for normals, magic subtraction
+// for subnormals. Handles all 65536 inputs exactly (verified vs ggml).
+MOE_HOST MOE_DEV inline float fp32_from_bits(uint32_t x) { float f; memcpy(&f, &x, 4); return f; }
+MOE_HOST MOE_DEV inline uint32_t fp32_to_bits(float f) { uint32_t x; memcpy(&x, &f, 4); return x; }
+
 MOE_HOST MOE_DEV inline float half_to_float(uint16_t h) {
-    uint32_t sign = (uint32_t)(h >> 15) & 0x1u;
-    uint32_t exp  = (h >> 10) & 0x1fu;
-    uint32_t mant = h & 0x3ffu;
-    uint32_t f;
-    if (exp == 0) {
-        if (mant == 0) { f = sign << 31; }
-        else { // subnormal
-            exp = 127 - 15 + 1;
-            uint32_t m = mant;
-            while (!(m & 0x400)) { m <<= 1; exp--; }
-            f = (sign << 31) | ((exp + 127 - 127) << 23) | ((m & 0x3ff) << 13);
-            // recompute properly:
-            f = (sign << 31);
-            uint32_t e2 = 127 - 15;
-            uint32_t mm = mant;
-            while (!(mm & 0x400)) { mm <<= 1; e2--; }
-            f |= ((e2) << 23) | ((mm & 0x3ff) << 13);
-        }
-    } else if (exp == 31) {
-        f = (sign << 31) | 0x7f800000u | (mant << 13);
-    } else {
-        f = (sign << 31) | ((exp - 15 + 127) << 23) | (mant << 13);
-    }
-    float out; memcpy(&out, &f, 4); return out;
+    const uint32_t w = (uint32_t) h << 16;
+    const uint32_t sign = w & 0x80000000u;
+    const uint32_t two_w = w + w;
+
+    const uint32_t exp_offset = 0xE0u << 23;
+    const float exp_scale = 0x1.0p-112f;
+    const float normalized_value = fp32_from_bits((two_w >> 4) + exp_offset) * exp_scale;
+
+    const uint32_t magic_mask = 126u << 23;
+    const float magic_bias = 0.5f;
+    const float denormalized_value = fp32_from_bits((two_w >> 17) | magic_mask) - magic_bias;
+
+    const uint32_t denormalized_cutoff = 1u << 27;
+    const uint32_t result = sign |
+        (two_w < denormalized_cutoff ? fp32_to_bits(denormalized_value) : fp32_to_bits(normalized_value));
+    return fp32_from_bits(result);
 }
 
 // IQ4_XS 16-value grid (ggml kvalues_iq4nl)

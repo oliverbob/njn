@@ -85,14 +85,37 @@ matching the captured `ffn_moe_gate`:
 | H3 `[blk][out][expert]` | 0.98 |
 | H4 `[blk][expert][out]` | 1.08 |
 
-### Open issue: ~1.5% precision gap
+### Precision: resolved (int8 activations), and the tolerance
 
-H1 matches with correlation 0.99995 but a relative residual of ~1.5% (ratio
-std 0.015), not the ~1e-6 expected for pure f32. Working hypothesis: `llama.cpp`
-accumulates the quantized matmul in reduced precision (bf16/f16) rather than
-f32. **Unresolved** - needs confirmation before the tolerance is fixed. The
-tolerance for "matches the reference" will be stated here before the first
-optimized run, per the task rules.
+The ~1.5% gap is **not** a bug in my decoder. `test_dequant.cpp` part 3 measures
+what ggml's CPU quantized `mul_mat` actually computes:
+
+| comparison (IQ4_XS weights, K=2048) | rel err |
+|---|---|
+| ggml `mul_mat` vs **f32** activations | 7.08e-3 |
+| ggml `mul_mat` vs **int8 (Q8_K)** activations | **7.73e-8** |
+
+So ggml quantizes the *activations* to int8 (Q8_K, one scale per 256 values)
+before the dot product; the weights are dequantized exactly. That int8
+activation rounding is the ~0.7-1.5% deviation. My decoders are bit-exact
+(see below), so the gap is entirely llama.cpp's activation quantization.
+
+**Reference = full-float math.** The slow reference (and the kernel's target)
+dequantizes weights to f32 exactly (bit-identical to ggml) and uses **f32
+activations + f32 accumulation** - no int8 activation rounding.
+
+**Tolerance (stated before any optimized run, per the rules):**
+
+- **Pass criterion:** kernel output vs the full-float reference, **relative
+  L2 error < 5e-3**, for every batch size in {1,2,4,8,64,512,2048} and for both
+  balanced and worst-case (all-tokens-one-expert) routing.
+- Rationale: 5e-3 admits a pure-f32 kernel (~1e-6) and a tf32 Tensor-Core
+  kernel (~2e-3) with margin, while being ~1.4-3x tighter than llama.cpp's own
+  deviation from full-float (7.1e-3 synthetic, ~1.5e-2 on the real layer-0 gate).
+  A kernel meeting this is therefore **at least as accurate as llama.cpp**.
+- bf16 Tensor-Core (~1e-2) would *not* meet this; if used, the tolerance must be
+  re-stated (and loosened) *before* running, not after.
+- This tolerance is fixed now and will not be edited to accommodate a result.
 
 ## Quant decoders (`dequant.hpp`, ported from ggml, MIT)
 
@@ -104,8 +127,14 @@ optimized run, per the task rules.
   value = `d*sc*(q&0xF) - dmin*m`.
 - **Q8_0**: 32-elem block = 34 B (`d` fp16 + 32 int8); value = `d*q`.
 
-These are to be validated against ggml's `dequantize_row_*` (exported from
-`libggml-base.so`) on every expert in the layer before use.
+**Validation (done).** `test_dequant.cpp` checks fp16 conversion over all 65536
+inputs and the three decoders against ggml's `to_float` on ggml-quantized random
+data; `test_dequant_real.cpp` repeats the decoder check on the **real** layer-0
+weights - all 256 routed experts of `gate_exps`/`up_exps` (IQ4_XS) and
+`down_exps` (Q4_K) plus the three shared (Q8_0) tensors = 768 expert-tensors.
+Result: fp16 **0 mismatches**, and **max abs diff = 0 (bit-exact) on every
+tensor**. (Two real bugs were found and fixed by this test: a subnormal fp16
+bug, which also caused an apparent IQ4_XS 0.05 diff via subnormal block scales.)
 
 ## Reproduce (analysis phase)
 
@@ -145,16 +174,26 @@ python3 explore_layout.py      # expert-weight byte layout
    run capture **CPU-only** (`-ngl 0`, no visible CUDA) - zero VRAM, no
    conflict. `free_vram.sh` no longer targets `seppia`.
 7. **Layout discovery**: tested 4 byte-order hypotheses; H1 won (4.3e-3 vs ~1.0).
-8. **Precision gap (open)**: H1 residual ~1.5% (corr 0.99995). Suspected bf16/f16
-   accumulation in llama.cpp. **Not resolved.**
+8. **Precision gap RESOLVED**: `test_dequant.cpp` part 3 shows ggml's CPU
+   quantized `mul_mat` matches **int8/Q8_K activations** to 7.7e-8 and differs
+   from f32 activations by 7.1e-3. The ~1.5% gap is ggml's int8 activation
+   quantization, not my decoder. Reference set to full-float; tolerance fixed
+   (see *Precision* section).
+9. **Decoder bugs found + fixed by the test**: (a) `half_to_float` was wrong for
+   fp16 subnormals (off-by-one exponent, 2046/65536 mismatches) - replaced with
+   ggml's bit-trick algorithm (now 0 mismatches); (b) that same bug made IQ4_XS
+   show a 0.05 diff via subnormal block scales - now 0. Re-validated on all 256
+   real experts + shared: **bit-exact (768/768 tensors, max diff 0)**.
 
 ## Next steps
 
-1. Confirm llama.cpp's expert-matmul precision; fix the tolerance.
+1. ~~Confirm llama.cpp's expert-matmul precision; fix the tolerance.~~ **DONE**
+   (int8/Q8_K activations; tolerance fixed above).
 2. Write the CUDA kernel: GPU routing (top-8 + shared) -> group tokens by
    expert -> dequant + grouped GEMM (gate/up, swiglu, down) -> weighted sum.
    No allocations in the timed path.
-3. Validate GPU dequant vs ggml CPU on **every** expert in the layer.
+3. ~~Validate CPU dequant vs ggml on every expert.~~ **DONE (bit-exact, 768/768).**
+   Remaining: validate the *GPU* dequant path vs ggml once the kernel exists.
 4. Test matrix: batch 1/2/4/8/64/512/2048 + uneven routing (all tokens -> one
    expert).
 5. Benchmark vs llama.cpp: same inputs, same power limit, warmup, median of 10;

@@ -15,3 +15,13 @@ g++ -O2 -std=c++17 \
   -Wl,-rpath,"$BIN" \
   -o "$HERE/capture_ref"
 echo "built $HERE/capture_ref"
+
+# dequant tests (CPU only; link ggml for the ground-truth dequant + quantize)
+GGML_INC="-I$LL/ggml/include -I$LL/ggml/src"
+GGML_LIBS="$BIN/libggml-cpu.so $BIN/libggml-base.so $BIN/libggml.so"
+g++ -O2 -std=c++17 $GGML_INC "$HERE/test_dequant.cpp" $GGML_LIBS \
+  -Wl,-rpath,"$BIN" -o "$HERE/test_dequant"
+echo "built $HERE/test_dequant"
+g++ -O2 -std=c++17 $GGML_INC "$HERE/test_dequant_real.cpp" $GGML_LIBS \
+  -Wl,-rpath,"$BIN" -o "$HERE/test_dequant_real"
+echo "built $HERE/test_dequant_real"

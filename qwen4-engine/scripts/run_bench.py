@@ -10,10 +10,18 @@ RESDIR = ROOT/"results"
 def run_cmd(cmd, log_path, timeout=3600):
     log_path.parent.mkdir(parents=True, exist_ok=True)
     t0=time.time()
-    p=subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    try:
+        p=subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        rc, stdout, stderr = p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired as e:
+        rc = 124
+        def dec(b):
+            if isinstance(b, bytes): return b.decode(errors='replace')
+            return b or ''
+        stdout, stderr = dec(e.stdout), dec(e.stderr) + f"\n[run_bench] TIMEOUT after {timeout}s\n"
     wall=time.time()-t0
-    log_path.write_text(f"CMD: {' '.join(cmd)}\nWALL_S: {wall:.3f}\nRC: {p.returncode}\n\nSTDOUT:\n{p.stdout}\n\nSTDERR:\n{p.stderr}\n")
-    return p.returncode, p.stdout + "\n" + p.stderr, wall
+    log_path.write_text(f"CMD: {' '.join(cmd)}\nWALL_S: {wall:.3f}\nRC: {rc}\n\nSTDOUT:\n{stdout}\n\nSTDERR:\n{stderr}\n")
+    return rc, stdout + "\n" + stderr, wall
 
 def parse_metrics(text):
     m={}
@@ -121,3 +129,10 @@ if __name__=='__main__':
     agg, rows = run_case(args.name, args.model, args.prompt_file, args.ctx, args.mode, args.draft_n, args.drafter, args.moe_cache_mib, args.warmup, args.runs, args.seed, args.temp, args.n_predict, args.threads, args.ngl, args.extra)
     Path(args.out).write_text(json.dumps({'agg':agg,'rows':rows}, indent=2))
     print(json.dumps(agg))
+    # exit nonzero if any run (warmup or timed) failed, so callers/scripts notice
+    bad=[r for r in rows if r.get('rc',0)!=0]
+    if bad:
+        print(f"ERROR: {len(bad)}/{len(rows)} runs failed: " +
+              ", ".join(f"{r['name']}.{r['kind']}(rc={r['rc']})" for r in bad),
+              file=sys.stderr)
+        sys.exit(1)
