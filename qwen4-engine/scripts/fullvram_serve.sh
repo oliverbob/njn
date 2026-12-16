@@ -81,11 +81,41 @@ for _ in $(seq 1 60); do
 done
 
 # ---- gate: full offload needs ~22 GiB free ----
-free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' ')
+# evict sdxs/wan2gp like bench_window/parity_window do; restart them when this
+# server stops (EXIT trap below), so a single ./run.sh df2 is self-contained.
+free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' '; }
+STOPPED_SERVICES=()
+SRV_PID=""
+restore_done=0
+restore_services() {
+  [ "$restore_done" = 1 ] && return
+  restore_done=1
+  local svc
+  for svc in "${STOPPED_SERVICES[@]:-}"; do
+    [ -n "$svc" ] || continue
+    echo "[fullvram] restore: restarting $svc"
+    systemctl --user start "$svc" >/dev/null 2>&1 || echo "[fullvram] WARN: failed to restart $svc"
+  done
+}
+trap 'restore_services' EXIT
+trap '[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; exit 130' INT TERM
+
+free=$(free_mib)
+if [ "${free:-0}" -lt 21950 ]; then
+  for svc in sdxs-api.service wangp-dev; do
+    [ "$(free_mib)" -ge 21950 ] && break
+    if systemctl --user is-active --quiet "$svc"; then
+      echo "[fullvram] gate: stopping $svc (will restart when this server stops)"
+      if systemctl --user stop "$svc"; then STOPPED_SERVICES+=("$svc"); fi
+      sleep 3
+      echo "[fullvram] gate: free=$(free_mib) MiB after $svc"
+    fi
+  done
+  free=$(free_mib)
+fi
 echo "[fullvram] free VRAM: ${free:-?} MiB (need >= 21950)"
 if [ "${free:-0}" -lt 21950 ]; then
-  echo "[fullvram] NOT enough free. Pause sdxs/wan2gp (or free ~1 GB elsewhere) and re-run."
-  echo "[fullvram] seppia stays STOPPED. Current holders:"
+  echo "[fullvram] NOT enough free even after eviction. Current holders:"
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader || true
   exit 3
 fi
@@ -93,10 +123,11 @@ fi
 # ---- spec-decode flags ----
 SPEC=()
 case "$MODE" in
-  mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max 3) ;;
-  # seppia dflash2: block_size 8 -> 7 draft tokens (src/models/common/dflash2.h);
-  # parity_window.sh df2 configs all use --spec-draft-n-max 7
-  df2)  SPEC=(--spec-type draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max 7) ;;
+  # tune_window sweep 2026-12-17: mtp d3 + p-min 0.10 = 210.4 tok/s median on
+  # the parity suite (vs 170.6 without p-min); df2 n4 + p-min 0.10 = 186.3
+  mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10) ;;
+  # seppia dflash2 block_size 8 -> 7 draft tokens; n4 measured best for df2
+  df2)  SPEC=(--spec-type draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10) ;;
 esac
 # extra spec-decode tuning, e.g. SPEC_EXTRA="--spec-draft-p-min 0.05 --spec-draft-n-min 1"
 [ -n "${SPEC_EXTRA:-}" ] && SPEC+=(${SPEC_EXTRA})
@@ -121,9 +152,11 @@ For automated numbers instead, use the flow that DOES restart seppia:
 
 EOF
 
-exec ./llama.cpp/build/bin/llama-server \
+./llama.cpp/build/bin/llama-server \
   -m models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
   -ngl 999 -t 8 -c "$CTX" --parallel 1 \
   ${KVFLAGS} \
   --host 127.0.0.1 --port "$PORT" \
-  "${SPEC[@]}" --alias "qwen4-fullvram-$MODE"
+  "${SPEC[@]}" --alias "qwen4-fullvram-$MODE" &
+SRV_PID=$!
+wait "$SRV_PID"

@@ -35,6 +35,11 @@ exec >>"$LOG" 2>&1
 
 REQUIRED_FREE=21950     # MiB - full offload: weights+compute + 8k KV
 GRACE=30                # seconds before touching seppia (let any turn finish)
+# fast-loop knobs for active tuning:
+#   PROBE_SEPPIA=0  skip the live-seppia reference probe (phase A)
+#   KEEP_DOWN=1     do NOT restart seppia in the restore phase
+PROBE_SEPPIA="${PROBE_SEPPIA:-1}"
+KEEP_DOWN="${KEEP_DOWN:-0}"
 PORT=8085               # njn llama-server (avoid 8003 seppia, 8081 qwen4-chat)
 SEPPIA_URL="http://127.0.0.1:8003"
 STOPPED_SERVICES=()
@@ -106,7 +111,11 @@ restore() {
     log "restore: restarting $svc"
     systemctl --user start "$svc" >/dev/null 2>&1 || log "WARN: failed to restart $svc"
   done
-  ensure_seppia
+  if [ "$KEEP_DOWN" = 1 ]; then
+    log "restore: KEEP_DOWN=1 - seppia left down"
+  else
+    ensure_seppia
+  fi
   log "restore: done"
 }
 trap restore EXIT
@@ -117,7 +126,7 @@ log "grace sleep ${GRACE}s"
 sleep "$GRACE"
 
 # ---- phase A: live seppia reference -----------------------------------------
-if pgrep -x seppia >/dev/null 2>&1 && curl -sf -m 3 "$SEPPIA_URL/v1/models" >/dev/null 2>&1; then
+if [ "$PROBE_SEPPIA" = 1 ] && pgrep -x seppia >/dev/null 2>&1 && curl -sf -m 3 "$SEPPIA_URL/v1/models" >/dev/null 2>&1; then
   log "phase A: probing live seppia at $SEPPIA_URL"
   PARITY_MODEL=qwen4-dflash probe_all "seppia" "$SEPPIA_URL" "qwen4-dflash"
 else
@@ -149,14 +158,12 @@ fi
 # ---- phase C: njn config matrix ----------------------------------------------
 log "phase C: njn config matrix (server :$PORT, same prompts, temp 0, 256 tok)"
 KV8="-ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0"
-run_cfg "plain-f16"
-run_cfg "df2-n7"        --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 $KV8
-run_cfg "df2-n7-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 --spec-draft-p-min 0.10 $KV8
-run_cfg "df2-n7-pmin25" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 --spec-draft-p-min 0.25 $KV8
-run_cfg "df2-n4"        --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 $KV8
-run_cfg "df2-n8"        --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 8 $KV8
-run_cfg "df2-n7-faoff"  --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 -fa off $KV8
-run_cfg "mtp-d3-kvq8"   --spec-type draft-mtp --spec-draft-n-max 3 $KV8
+run_cfg "df2-n4-pmin05" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.05 $KV8
+run_cfg "df2-n4-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10 $KV8
+run_cfg "df2-n4-pmin25" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.25 $KV8
+run_cfg "df2-n5-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 5 --spec-draft-p-min 0.10 $KV8
+run_cfg "df2-n6-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 6 --spec-draft-p-min 0.10 $KV8
+run_cfg "mtp-d3-pmin10" --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10 $KV8
 
 # ---- phase D: restore (trap) + summary --------------------------------------
 log "=== SUMMARY (median decode tok/s over 5 prompts) ==="
