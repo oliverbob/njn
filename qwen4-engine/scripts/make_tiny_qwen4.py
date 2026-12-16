@@ -7,10 +7,10 @@ from gguf.constants import GGUFValueType
 OUT = sys.argv[1] if len(sys.argv) > 1 else 'models/tiny-qwen4-moe.gguf'
 SRC = sys.argv[2] if len(sys.argv) > 2 else 'models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
 # small dims (must satisfy qwen4exp constraints)
-n_layer=4; n_embd=64; n_head=4; n_head_kv=2; head_k=16; head_v=16
-n_ff_exp=32; n_ff_shexp=32; n_expert=8; n_expert_used=2
+n_layer=4; n_embd=256; n_head=4; n_head_kv=2; head_k=16; head_v=16
+n_ff_exp=256; n_ff_shexp=256; n_expert=8; n_expert_used=2
 n_vocab=256; ctx=512; hc=4; hc_lr=16
-d_conv=4; d_state=8; n_group=2; dt_rank=4
+d_conv=4; d_state=16; n_group=2; dt_rank=4
 head_k_dim=d_state; head_v_dim=d_state; n_k_heads=n_group; n_v_heads=dt_rank
 key_dim=head_k_dim*n_k_heads; value_dim=head_v_dim*n_v_heads; conv_dim=key_dim*2+value_dim
 idx_heads=2; idx_dim=16; idx_topk=32; rope_dim=16
@@ -27,22 +27,7 @@ def get_val(field):
     return None
 
 def get_arr(field):
-    arr_type = GGUFValueType(int(field.parts[2][0]))
-    if arr_type == GGUFValueType.STRING:
-        vals=[]; i=4
-        while i < len(field.parts):
-            p=field.parts[i]
-            if isinstance(p, np.ndarray) and p.dtype==np.uint64 and p.size==1:
-                if i+1 < len(field.parts):
-                    s=field.parts[i+1]
-                    if isinstance(s, np.ndarray): s=bytes(s)
-                    vals.append(str(bytes(s),'utf-8'))
-                    i+=2; continue
-            if isinstance(p,(bytes,bytearray)):
-                vals.append(str(bytes(p),'utf-8')); i+=1; continue
-            i+=1
-        return vals
-    return field.parts[4].tolist()
+    return field.contents()
 
 for name, field in src.fields.items():
     if name.startswith('qwen4exp.'): continue
@@ -58,11 +43,11 @@ for name, field in src.fields.items():
         elif vtype == GGUFValueType.FLOAT64: w.add_float64(name, get_val(field))
         elif vtype == GGUFValueType.BOOL: w.add_bool(name, get_val(field))
         elif vtype == GGUFValueType.ARRAY:
-            arr_type = GGUFValueType(int(field.parts[2][0]))
+            arr_type = field.types[1]
             vals = get_arr(field)
             if name in ('tokenizer.ggml.tokens','tokenizer.ggml.token_type','tokenizer.ggml.scores'):
                 vals = vals[:n_vocab]
-            if name == 'tokenizer.ggml.merges': vals = []
+            if name == 'tokenizer.ggml.merges': vals = vals[:1]
             if arr_type == GGUFValueType.BOOL: vals = [bool(x) for x in vals]
             w.add_array(name, vals)
     except Exception as e:
