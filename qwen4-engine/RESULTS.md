@@ -227,3 +227,42 @@ uses the same math. `test_and_recover.sh` recovery wait raised 300s->900s
 (observed cold seppia loads exceed 5 min).
 
 32k numbers: **not produced yet** — rerun pending GPU headroom (see attempt log).
+
+## Interactive chat server on the shared GPU (2026-12-16)
+
+Persistent `llama-server` on :8081 (systemd user unit `qwen4-chat`, script
+`scripts/smoke_infer.sh` + `scripts/smoke_infer.py`) coexisting with seppia
+(~13 GB VRAM): `--cpu-moe` (16.8 GiB routed experts in system RAM) +
+`-ot per_layer_token_embd=CPU` (10.7 GiB PLE table in RAM; mmap, so it is
+page-cache sensitive — unexplained 2x swings tracked host RAM pressure).
+
+`llama.cpp/scripts/moe-cache-tune.py` sweep (2 cache sizes x 3 cpu-shares,
+its own long-prompt workload):
+
+| cache MiB | share 0 | share 0.5 | share 0.95 | hit rate (share 0) |
+|---|---|---|---|---|
+| 1664 (10% of experts) | 46.5 | 48.3 | 61.0 | 78% |
+| 4544 | **92.7** | 85.2 | 79.9 | 94% |
+
+Machine constants it fit: uploads 7.5 GiB/s (PCIe4), CPU expert reads
+23.4 GiB/s, non-expert "rest" 6.54 ms/token. share 0 wins on PCIe4+DDR5
+(matches gshell.dev's finding); recommendation `--moe-cache-mib 4096
+--moe-cache-cpu-share 0` -> 90.7 t/s predicted.
+
+A/B on the standard 256-tok prompt (temp 0.7, seed 3407, cache_prompt off):
+
+| config | tok/s |
+|---|---|
+| no cache, no spec (baseline) | 32.3 |
+| cache 3072 + MTP d3 | 49.9-56.0 |
+| cache 4096 + MTP d3 | 64.0-68.0 |
+| **cache 4096, no spec (running)** | **76.4-88.3** |
+
+MTP becomes a net loss once the expert cache is big: every verify pass
+processes ~4 tokens -> ~4x expert slots -> more cache misses/uploads per
+pass, and the draft head adds GPU work on a contended card. Final:
+32.3 -> ~76-92 tok/s (2.4-2.9x) from config alone.
+
+VRAM: ~0.8 GiB free with cache 4096 alongside seppia (13 GB, stable all
+session) + ~2.4 GB other jobs. If seppia grows toward its 16 GB budget,
+drop to `--moe-cache-mib 3072` (~78 t/s predicted) or stop it.

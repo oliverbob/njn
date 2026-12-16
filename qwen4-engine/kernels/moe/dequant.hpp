@@ -50,10 +50,18 @@ MOE_HOST MOE_DEV inline float half_to_float(uint16_t h) {
     return fp32_from_bits(result);
 }
 
-// IQ4_XS 16-value grid (ggml kvalues_iq4nl)
-MOE_HOST MOE_DEV constexpr int8_t kIQ4NL[16] = {
+// IQ4_XS 16-value grid (ggml kvalues_iq4nl). Split definition: nvcc does not
+// expose namespace-scope constexpr arrays to device code, and a plain
+// __device__ variable is invisible to host code.
+#ifdef __CUDA_ARCH__
+__device__ const int8_t kIQ4NL[16] = {
     -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113
 };
+#else
+constexpr int8_t kIQ4NL[16] = {
+    -127, -104, -83, -65, -49, -35, -22, -10, 1, 13, 25, 38, 53, 69, 89, 113
+};
+#endif
 
 // ---- IQ4_XS ------------------------------------------------------------------
 // One 256-element block = 136 bytes:

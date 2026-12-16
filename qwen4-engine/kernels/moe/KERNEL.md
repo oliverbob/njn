@@ -199,3 +199,106 @@ python3 explore_layout.py      # expert-weight byte layout
 5. Benchmark vs llama.cpp: same inputs, same power limit, warmup, median of 10;
    report time/layer, tok/s, peak VRAM, speedup. **Needs a clear GPU** (seppia
    currently occupies ~17 GB).
+
+## Seppia survey + Tensor-Core plan (2026-12-16)
+
+User asked how seppia (sfumato-ai/seppia, public README) reaches ~800 tok/s
+on one 4090 with this same model. Decomposition from their published numbers:
+
+| technique | seppia evidence | status here |
+|---|---|---|
+| full VRAM residency (20.6 GiB) | the 804 tok/s demo config | blocked while seppia holds 13 GB (shared-GPU constraint) |
+| DFlash2 / MTP speculation | 149 -> 470.9 tok/s on a 16 GiB card (3.2x); 1031 tok/s code | llama.cpp MTP: 1.17x in cpu-moe mode (net-negative once the expert cache is big); dflash2: 1.44x full-offload |
+| per-expert LRU GPU cache inside CUDA graphs | 12/16 GiB scaling: 83-97% hit, 280-470 tok/s | equivalent shipped: `--moe-cache-mib 4096`, 94% hit, 92.7 tok/s (RESULTS.md) |
+| PLE 20.5B n-gram table via pinned UVA/hugepages, 0.00 GiB VRAM | rows stream behind layer 0, 0.005 ms GPU cost | crude analogue: `-ot per_layer_token_embd=CPU` (plain mmap; page-cache sensitive) |
+| custom sm_89 kernels: Marlin-style INT4->Tensor-Core, fused MoE, 0 reg spills | ~1.4-2x over llama.cpp-class engines at equal residency (3090 plain 211.7 vs our 4090 plain 151.8) | **the gap this directory targets** |
+
+User-approved direction: implement the Tensor-Core path here. Scoping note:
+TC pays off when tokens-per-expert is large (prefill, big batches, skewed
+routing -> arithmetic intensity > ~30 FLOP/B); at decode-style n=1-8 per
+expert the weight-streaming bandwidth ceiling dominates and fusion/LRU
+matter more (see arithmetic-intensity note below).
+
+Milestones:
+
+1. **tc_probe** (DONE 2026-12-16): standalone wmma fp16 GEMM on the gate/up
+   shape C[64,512] = A[64,2048] x W[512,2048]^T, weights pre-dequantized to
+   fp16. Result: **123.2 TFLOP/s = 75% of 4090 fp16-TC peak (165.2 dense,
+   fp32 accum)**, rel-L2 3.4e-6 vs host reference on identical fp16 inputs.
+   Scalar kernel does ~2.3 TFLOP/s on these shapes -> ~50x headroom before
+   decode overheads. Probe is L2-resident (B = 2 MB) so it measures the
+   compute ceiling, not DRAM streaming.
+2. **IQ4_XS on-the-fly dequant into the mma pipeline** (naive variant DONE
+   2026-12-16, `iq4_gemm.cu`): 136B blocks -> fp16 smem tile between mma
+   issues, single-buffered, dequant serialized with the mma work; real
+   expert-0 gate weights. Result: **49.5 TFLOP/s** (30% of fp16-TC peak,
+   40% of the tc_probe ceiling, ~21x the scalar kernel's 2.3), rel-L2
+   2.09e-4 vs host reference - inside the expected 2-3e-4 fp16-W-rounding
+   band, gate 2e-3; the 5e-3 tolerance is untouched. The 60% gap to the
+   ceiling is serialization cost; Marlin-style register overlap (hide
+   dequant behind mma issues) is the next optimization step.
+3. **Integration**: TC gate/up + down grouped GEMM in moe_kernel.cuh behind
+   a tokens-per-expert threshold; scalar path stays for small n; the existing
+   test_moe correctness matrix is the gate (no tolerance edits).
+4. **Fusion + graphs**: swiglu epilogue fused, CUDA-graph capture of the
+   kernel chain, benchmark vs scalar kernel and vs llama.cpp mul_mat_q on
+   the same layer (needs the stop-seppia window or the shared-GPU caveat).
+
+Attempt log: tc_probe first build failed on a stray `<cpp>` token in the
+includes (removed); the host reference initially consumed unrounded fp32
+inputs, which would have measured fp16 input quantization (~5e-4) instead
+of the mma path - reference now round-trips through fp16 first.
+
+iq4_gemm: first write contained placeholder identifiers (`ls_unused_guard`,
+`dl2`) and a duplicated fragment load - fixed before the first build. First
+run OOMed on the 16 MB C buffer: the chat server (7 GB) + seppia (13.9 GB,
+growing while the agent generates) left <16 MB free; rerun with ~440 MiB
+headroom succeeded. Timings taken under shared-GPU contention; min 0.346 ms
+vs median 0.347 ms says they are stable enough for milestone gating.
+
+2026-12-16 evening (2nd session): remeasured naive iq4_gemm under shared GPU
+(seppia ~21 GiB, wangp-dev paused for a 712 MiB window, restored after):
+**49.2 TF/s** median (min 0.348 ms) - matches the original 49.5. Built
+`iq4_gemm_pipe.cu` (iteration 2): double-buffered smem, mma(t) issued before
+dequant(t+1) for TC/ALU overlap, BN 64->32 to keep 3 CTAs/SM at 33.8 KB,
+half2-packed stores, float LUT. First build FAILED the correctness gate
+(rel-L2 9.9e-1): second `mma_sync` accumulated into `acc[0][0]` instead of
+`acc[1][0]` - the gate caught it, as designed. Fixed: rel-L2 **2.088e-04**,
+bit-identical to naive as intended. Performance REGRESSED: **38.2 TF/s**
+median (min 0.449 ms). Hypothesis (not yet isolated): at BN=32 each warp's
+2 A-fragment loads feed 2 mma instead of 4 -> ~2x LSU pressure per FLOP, and
+the intended overlap did not pay for it. Next candidates: (a) BN=64
+double-buffer (1 CTA/SM, needs the >48 KB opt-in) to isolate overlap from
+A-amplification; (b) safe micro-opts on the naive kernel (float LUT + half2
+stores + vectorized 136-B block loads); (c) the real prize - Marlin-style
+register-fragment dequant (no fp16 smem staging for B at all).
+
+2026-12-16 evening, third window: **pipe2 = iteration 3, winner so far.**
+BN=64 naive geometry but BK 256->128, so the double-buffered smem fits in
+34,816 B (2 CTAs/SM, no opt-in - beats plan (a) above, which would have
+cost occupancy). Per tile: mma(t) issued BEFORE dequant(t+1) into the other
+buffer (TC/ALU overlap), ONE barrier per tile (naive has two), keeps pipe's
+float LUT + half2 stores (arithmetic identical, rounding bit-identical).
+Correctness bit-identical to naive: rel-L2 2.088e-04, maxabs 2.574e-04 -
+same values, not just within gate. Same-window A/B: median 0.326 ms ->
+**52.8 TFLOP/s** vs naive 49.3 (min 0.325 vs 0.346). The +7% confirms the
+overlap works, but the naive kernel's 2 CTAs/SM already interleaved
+dequant/mma across CTAs; the wall to tc_probe's 123-125 is dequant itself
+(L1 LUT traffic + LSU), not serialization. Decision: stop micro-tuning here
+- the E2E value is milestone 3, the fused routing + grouped GEMM + epilogue
+replacing mul_mat_q / mul_mat_vec_q_moe / topk_moe / quantize_mmq (~26% of
+decode GPU time per the nsys profile) plus the HtoD copy overhead, built on
+pipe2's dequant+GEMM core with the layer-0 ref/ captures as the correctness
+oracle. pipe (38.2) stays as the documented failure; naive (49.3) as
+fallback baseline.
+
+Arithmetic-intensity note (why the threshold in milestone 3 matters): per
+token per expert, gate+up+down = 6.29 MFLOP over ~1.70 MB of IQ4_XS/Q4_K
+weights -> AI = 3.7 FLOP/B at 1 token/expert, scaling linearly with n
+(tokens/expert; weights are reused across them). At 1 TB/s: the n=1
+ceiling is ~3.7 TFLOP/s and the scalar kernel's 2.3 is already at 62% of
+it, so TC buys only ~1.6x at decode-style n; n=8 ceiling ~29.5 TFLOP/s
+(~13x scalar); at n>=33 the TC probe peak (123 TFLOP/s, ~53x scalar)
+binds. The TC path's threshold in moe_kernel.cuh must sit where measured
+scalar time exceeds the n-scaled ceiling - milestone 4 benchmarks the
+crossover; it is not guessed here.

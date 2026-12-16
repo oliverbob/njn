@@ -1,0 +1,5 @@
+Explain the difference between a mutex and a semaphore in plain language. Give one concrete example for each, and describe a situation where using a semaphore instead of a mutex would be strictly better.
+Write a short professional email declining a meeting request, but proposing two alternative time slots next week. Mention that you reviewed the agenda and propose a shared document for notes. Keep it under 120 words.
+Summarize the tradeoffs between row-oriented and column-oriented storage for an analytics database. Give one concrete example where column-oriented storage is an order of magnitude faster, and explain why.
+Write a C function int is_prime(int n) that returns 1 if n is prime and 0 otherwise, handling edge cases. Then write a Python function top_k(nums, k) that returns the k largest numbers in descending order without using heapq.nlargest.
+Explain what a GPU kernel is, how launching one differs from calling a CPU function, and why memory coalescing matters for kernel performance. Answer in about five sentences, aimed at a backend engineer.

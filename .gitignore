@@ -21,4 +21,9 @@ __pycache__/
 /qwen4-engine/kernels/moe/capture_ref
 /qwen4-engine/kernels/moe/test_dequant
 /qwen4-engine/kernels/moe/test_dequant_real
+/qwen4-engine/kernels/moe/tc_probe
+/qwen4-engine/kernels/moe/test_moe
+/qwen4-engine/kernels/moe/iq4_gemm
+/qwen4-engine/kernels/moe/iq4_gemm_pipe
+/qwen4-engine/kernels/moe/iq4_gemm_pipe2
 /qwen4-engine/kernels/moe/*.o
