@@ -1,0 +1,1 @@
+Write a C function `int is_prime(int n)` that returns 1 if n is prime and 0 otherwise. Include edge cases and a short explanation. Then write a Python function `def top_k(nums, k):` that returns the k largest numbers in descending order without using heapq.nlargest. Provide both implementations.
