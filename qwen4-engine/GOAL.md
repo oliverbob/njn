@@ -34,6 +34,12 @@ overflow, 24 GiB host-pin cap, suffix corpus from local agent history.
 | VRAM | 19.92 GiB | ~21.6-22 (full offload) | — |
 | plain decode anchor | 211.7 (3090, fp8 KV; no 4090 plain published) | 151.8 (4090) | engine gap even vs weaker GPU |
 
+Same-day parity window (23:07, dedicated; identical 5 short prompts, T=0,
+256 tok, usage-based counts): MTP d3 median 181.7 tok/s vs seppia 177.1 —
+short-burst decode is already at parity. seppia's remaining edges are TTFT
+(37 vs ~100 ms) and long-output domain throughput (its 557-1032 numbers come
+from the llm-serving-bench suite, not 256-tok bursts). Details: RESULTS.md.
+
 Milestones:
 
 - **M1 engine parity** — our MoE kernel path >= llama.cpp baseline at equal
@@ -85,6 +91,7 @@ Log every run and every sweep — including regressions.
 
 | date | area | change | decode tok/s | prefill tok/s | state | notes |
 |---|---|---|---|---|---|---|
+| 2026-12-16 | perf | parity window vs live seppia (5 prompts x 256 tok, T=0, dedicated) | 181.7 (mtp-d3) | — | dedicated | seppia median 177.1, TTFT 37 vs ~100 ms; df2+q8_0 KV t+d 164.5; RESULTS.md |
 | 2026-12-16 | kernel | iq4_gemm pipe2 (BK128 double-buffered) | — | — | shared | 52.8 TF/s, bit-identical to naive; current GEMM winner |
 | 2026-12-16 | kernel | iq4_gemm pipe (BN32) | — | — | shared | 38.2 TF/s regression; LSU-pressure hypothesis; kept as failure record |
 | 2026-12-16 | kernel | iq4_gemm naive | — | — | shared | 49.5 TF/s, rel-L2 2.09e-4 |

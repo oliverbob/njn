@@ -267,3 +267,46 @@ pass, and the draft head adds GPU work on a contended card. Final:
 VRAM: ~0.8 GiB free with cache 4096 alongside seppia (13 GB, stable all
 session) + ~2.4 GB other jobs. If seppia grows toward its 16 GB budget,
 drop to `--moe-cache-mib 3072` (~78 t/s predicted) or stop it.
+
+## Parity window vs live seppia (2026-12-16 23:07, dedicated)
+
+`scripts/parity_window.sh`: same machine, same day, identical workload —
+5 prompts (`prompts/parity_prompts.txt`), temp 0, max 256 tokens, OpenAI SSE
+with usage-based token counts; TTFT = first SSE delta. Phase A probed seppia
+live on :8003; phase B stopped seppia + sdxs-api for a dedicated njn window
+(llama-server :8085, -ngl 999, jinja template, 1 slot); phase D restored
+both. Raw: `logs/parity_window.20261216-230755.{log,summary}`.
+
+| config | decode median tok/s | TTFT med ms | all 5 (p1..p5) |
+|---|---:|---:|---|
+| seppia (seal2 KV + DFlash2 int8 + embed-host, live) | 177.1 | 37.0 | 146.4, 228.0, 176.0, 322.9, 177.1 |
+| njn MTP d3 | **181.7** | 100.8 | 174.2, 182.2, 181.7, 236.7, 148.1 |
+| njn DFlash2 + KV q8_0 (target+draft) | 164.5 | 104.0 | 133.1, 203.6, 164.5, 273.9, 134.8 |
+| njn DFlash2 + poll 100 ms | 160.1 | 104.4 | 154.5, 201.7, 160.1, 215.6, 139.3 |
+| njn DFlash2, f16 KV | 155.6 | 105.2 | 148.2, 197.2, 155.6, 207.7, 135.1 |
+| njn plain, f16 | 146.4 | 92.1 | 146.4, 147.6, 144.8, 146.8, 146.0 |
+| njn DFlash2 + KV q8_0 (target only) | 144.8 | 103.8 | 106.5, 173.0, 144.8, 269.4, 114.6 |
+
+Findings:
+
+- **Short-prompt decode is at parity**: MTP d3 median 181.7 vs seppia 177.1
+  tok/s (n=5). seppia wins 3/5 prompts and the mean (210.1 vs 184.6) — its
+  two fast prompts (228/323 tok/s) look like suffix-cache hits; our numbers
+  are uniform (148-237).
+- **TTFT is seppia's real edge**: 37 ms vs our 92-105 ms (~2.7x). Their
+  embed-host/prefix path vs our llama-server request handling + jinja
+  template + slot scheduling on top of a ~10 ms prefill for 60-76 tok.
+- **KV quant**: q8_0 on the target KV alone *hurt* DFlash2 (144.8 vs 155.6
+  f16); quantizing the draft KV too recovered it to 164.5 — the best DFlash2
+  variant, consistent with seppia's `draft=int8`. Still below MTP d3.
+- Draft poll interval 100 ms: small win (160.1 vs 155.6).
+- seppia's absolutes here are far below its published 557-1032 tok/s: those
+  come from the llm-serving-bench domain suite with long outputs. This window
+  is 256-token bursts where per-request overhead dominates — different regime,
+  not a contradiction.
+- All 256 seppia tokens streamed as `reasoning_content` (0 content deltas) —
+  thinking mode never closed inside the budget.
+- Caveats: n=5 prompts; seppia phase A ran while sdxs-api was still up
+  (stopped for phase B). Earlier f8_e4m3 KV attempts never loaded
+  (`logs/bench_window.20261216-223821.log`: all f8 KV configs failed context
+  creation); q8_0 KV loads fine.
