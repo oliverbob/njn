@@ -1,6 +1,7 @@
 # Qwen4-35B-A3B llama.cpp baseline (RTX 4090)
 
 **Status: partial / in-progress run (real measurements only).** No numbers invented; missing items are marked FAILED/BLOCKED with logs.
+Goal + live performance/tuning scorecard: [`GOAL.md`](GOAL.md).
 
 ## Environment
 - Date: 2026-12-16 (Wed)

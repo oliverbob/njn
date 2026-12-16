@@ -11,11 +11,22 @@ under `qwen4-engine/`:
    it on the same layer. Design, findings, results and attempt log:
    `qwen4-engine/kernels/moe/KERNEL.md`.
 
+## Goal
+
+Match seppia's recommended single-RTX-4090 serving config for this model —
+DFlash2 drafter + compressed KV + host-mapped PLE table + thinking
+guardrails (their published 4090 numbers: 557-1032 tok/s by domain, 804
+tok/s live-chat demo, 19.9 GiB VRAM). Goal statement, scoreboard, lever
+decomposition, measurement protocol, and the running performance/tuning log:
+[`qwen4-engine/GOAL.md`](qwen4-engine/GOAL.md). Current best here: 227.6
+tok/s (llama.cpp MTP d3) — the gap is tracked lever by lever.
+
 ## Layout
 
 ```
 qwen4-engine/
   RESULTS.md            baseline benchmarks + environment + bottleneck analysis
+  GOAL.md               seppia-match goal + scoreboard + performance/tuning log
   bench.sh              one-command baseline reproduction (see notes in RESULTS.md)
   scripts/              baseline harness (run_bench.py, matrix runner, env recorder)
   prompts/              fixed chat + code prompt sets (8k / 32k / 128k)
