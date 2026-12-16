@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# tune_window.sh - spec-decode tuning sweep (fork of parity_window.sh).
+# Goal: find the best llama.cpp dflash2/MTP knobs on the parity prompts.
+# Same gates/restore contract as parity_window.sh (seppia + services restored).
+#
+# Measures BOTH engines on the identical workload: prompts/parity_prompts.txt,
+# chat completions, temp 0, max 256 tokens; TTFT + decode tok/s are measured
+# from the SSE stream by scripts/parity_probe.py (usage-based token counts).
+#
+#   Phase A: probe the live seppia (:8003) - reference numbers, same machine/day.
+#   Phase B: stop seppia (run.sh stop), evict VRAM holders until the
+#            full-offload gate passes (same gates as bench_window.sh).
+#   Phase C: for each njn config: start llama-server (:8085, -ngl 999, jinja
+#            chat template, 1 slot), probe the same prompts, stop the server.
+#            Configs: plain | df2 f16 | df2+poll | df2 q8_0 KV | df2 q8_0 KV
+#            (draft KV q8_0 too) | mtp d3.
+#   Phase D: restore stopped services, restart seppia detached, print table.
+#
+# Self-healing: the EXIT trap always restores the machine (same contract as
+# bench_window.sh): stopped services restarted, seppia brought back up.
+#
+# Launch:  cd <repo>/qwen4-engine && setsid nohup bash scripts/tune_window.sh >/dev/null 2>&1 </dev/null &
+# Logs:    logs/parity_window.<stamp>.log            main log
+#          logs/parity_window.<stamp>.summary        one JSON line per probe run
+#          logs/parity_window.<stamp>.<cfg>.server.log  per-config llama-server log
+# Abort:   pkill -f parity_window.sh   (trap still restores seppia/services)
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+STAMP=$(date +%Y%m%d-%H%M%S)
+LOG="logs/tune_window.$STAMP.log"
+SUMMARY="logs/tune_window.$STAMP.summary"
+mkdir -p logs
+exec >>"$LOG" 2>&1
+
+REQUIRED_FREE=21950     # MiB - full offload: weights+compute + 8k KV
+GRACE=30                # seconds before touching seppia (let any turn finish)
+PORT=8085               # njn llama-server (avoid 8003 seppia, 8081 qwen4-chat)
+SEPPIA_URL="http://127.0.0.1:8003"
+STOPPED_SERVICES=()
+
+PROBE="$ROOT/scripts/parity_probe.py"
+PROMPTS="$ROOT/prompts/parity_prompts.txt"
+BIN_SERVER="$ROOT/llama.cpp/build/bin/llama-server"
+M="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+DRAFT="$HOME/repo/sophia/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
+
+log() { echo "[parity] $(date +%H:%M:%S) $*"; }
+free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' '; }
+
+probe_all() { # probe_all <label-prefix> <base-url> <model-name>
+  local tag="$1" base="$2" model="$3" prompt i=0
+  while IFS= read -r prompt || [ -n "$prompt" ]; do
+    [ -n "$prompt" ] || continue
+    i=$((i+1))
+    PARITY_MODEL="$3" PARITY_SUMMARY="$SUMMARY" \
+      python3 "$PROBE" "$base/v1/chat/completions" "$prompt" 256 "$tag-p$i"
+  done < "$PROMPTS"
+}
+
+run_cfg() { # run_cfg <name> <llama-server args...>
+  local name="$1"; shift
+  local srv_log="logs/tune_window.$STAMP.$name.server.log"
+  log "== cfg $name: $*"
+  if [ ! -x "$BIN_SERVER" ]; then log "cfg $name: SKIP (no $BIN_SERVER)"; return 1; fi
+  "$BIN_SERVER" -m "$M" --host 127.0.0.1 --port "$PORT" -np 1 \
+      -ngl 999 -t 8 -c 8192 --jinja "$@" >"$srv_log" 2>&1 &
+  local pid=$! i=0
+  until curl -sf -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1; do
+    if ! kill -0 "$pid" 2>/dev/null; then
+      log "cfg $name: server died during load; tail:"; tail -5 "$srv_log"; return 1
+    fi
+    sleep 2; i=$((i+2))
+    if [ "$i" -ge 300 ]; then log "cfg $name: load timeout (300s)"; kill "$pid" 2>/dev/null; return 1; fi
+  done
+  log "cfg $name: server ready after ${i}s; probing"
+  probe_all "$name" "http://127.0.0.1:$PORT" "parity"
+  kill "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  local j=0
+  while [ "$(free_mib)" -lt 20000 ] && [ "$j" -lt 60 ]; do sleep 2; j=$((j+2)); done
+  log "cfg $name: done (free=$(free_mib) MiB)"
+}
+
+stop_seppia() {
+  (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 || log "WARN: run.sh stop reported failure"
+  local i=0
+  while [ "$(free_mib)" -lt 4000 ] && [ "$i" -lt 180 ]; do sleep 2; i=$((i+2)); done
+  [ "$(free_mib)" -ge 4000 ] || log "WARN: VRAM not fully drained (free=$(free_mib) MiB)"
+}
+
+ensure_seppia() {
+  if pgrep -x seppia >/dev/null 2>&1; then log "seppia: already up"; return 0; fi
+  log "seppia: starting detached (cold load takes minutes)"
+  (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/seppia.window.log" 2>&1 </dev/null &)
+  sleep 8
+  pgrep -x seppia >/dev/null 2>&1 && log "seppia: process alive" \
+    || log "WARN: seppia not up - check ~/repo/sophia/seppia.window.log"
+}
+
+restore() {
+  log "=== restore phase ==="
+  local svc
+  for svc in "${STOPPED_SERVICES[@]:-}"; do
+    [ -n "$svc" ] || continue
+    log "restore: restarting $svc"
+    systemctl --user start "$svc" >/dev/null 2>&1 || log "WARN: failed to restart $svc"
+  done
+  ensure_seppia
+  log "restore: done"
+}
+trap restore EXIT
+trap 'log "INT/TERM received"; exit 130' INT TERM
+
+log "start (pid $$), log=$LOG, gate: free >= ${REQUIRED_FREE} MiB"
+log "grace sleep ${GRACE}s"
+sleep "$GRACE"
+
+# ---- phase A: live seppia reference -----------------------------------------
+if pgrep -x seppia >/dev/null 2>&1 && curl -sf -m 3 "$SEPPIA_URL/v1/models" >/dev/null 2>&1; then
+  log "phase A: probing live seppia at $SEPPIA_URL"
+  PARITY_MODEL=qwen4-dflash probe_all "seppia" "$SEPPIA_URL" "qwen4-dflash"
+else
+  log "phase A: seppia not reachable; skipping live reference"
+fi
+
+# ---- phase B: stop seppia, free VRAM ----------------------------------------
+log "phase B: stopping seppia"
+stop_seppia
+log "seppia stopped; free=$(free_mib) MiB"
+
+if [ "$(free_mib)" -lt "$REQUIRED_FREE" ]; then
+  for svc in sdxs-api.service wangp-dev; do
+    [ "$(free_mib)" -ge "$REQUIRED_FREE" ] && break
+    if systemctl --user is-active --quiet "$svc"; then
+      log "phase B: stopping $svc (will restart at the end)"
+      if systemctl --user stop "$svc"; then STOPPED_SERVICES+=("$svc"); fi
+      sleep 3
+      log "phase B: free=$(free_mib) MiB after $svc"
+    fi
+  done
+fi
+log "phase B result: free=$(free_mib) MiB (need >= $REQUIRED_FREE)"
+if [ "$(free_mib)" -lt "$REQUIRED_FREE" ]; then
+  log "ABORT: still short on VRAM; restoring"
+  exit 3
+fi
+
+# ---- phase C: njn config matrix ----------------------------------------------
+log "phase C: njn config matrix (server :$PORT, same prompts, temp 0, 256 tok)"
+KV8="-ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0"
+run_cfg "plain-f16"
+run_cfg "df2-n7"        --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 $KV8
+run_cfg "df2-n7-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 --spec-draft-p-min 0.10 $KV8
+run_cfg "df2-n7-pmin25" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 --spec-draft-p-min 0.25 $KV8
+run_cfg "df2-n4"        --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 $KV8
+run_cfg "df2-n8"        --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 8 $KV8
+run_cfg "df2-n7-faoff"  --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 7 -fa off $KV8
+run_cfg "mtp-d3-kvq8"   --spec-type draft-mtp --spec-draft-n-max 3 $KV8
+
+# ---- phase D: restore (trap) + summary --------------------------------------
+log "=== SUMMARY (median decode tok/s over 5 prompts) ==="
+python3 - "$SUMMARY" <<'EOF'
+import json, sys, statistics
+rows = {}
+ttfts = {}
+for ln in open(sys.argv[1]):
+    try:
+        r = json.loads(ln)
+    except Exception:
+        continue
+    if r.get("error") or r.get("decode_tok_s") is None:
+        continue
+    cfg = r["label"].rsplit("-p", 1)[0]
+    rows.setdefault(cfg, []).append(r["decode_tok_s"])
+    ttfts.setdefault(cfg, []).append(r.get("ttft_ms") or 0)
+for cfg in sorted(rows):
+    v = rows[cfg]
+    print("%-16s median=%7.1f tok/s  ttft_med=%6.1f ms  n=%d  all=%s"
+          % (cfg, statistics.median(v), statistics.median(ttfts[cfg]), len(v), v))
+EOF
+log "window complete (restore runs via trap)"

@@ -6,10 +6,11 @@
 # Does NOT restart seppia - not on exit, not on Ctrl-C. The exact command
 # to bring seppia back is printed before the server starts.
 #
-# Usage:   ./scripts/fullvram_serve.sh [plain|mtp3|df2]
+# Usage:   ./scripts/fullvram_serve.sh [plain|mtp3|df2|stop]
 #            mtp3 (default)  MTP speculative decoding, n-max 3   (~227 tok/s)
 #            plain           no speculation                      (~151 tok/s)
-#            df2             DFlash2 drafter, n-max 8            (~218 tok/s)
+#            stop            kill the server on $PORT and exit
+#            df2             DFlash2 drafter, n-max 7            (~164 tok/s parity; seppia drafts 7/block)
 # Env:     PORT=8081  CTX=8192
 #
 # Prereq:  >= 21950 MiB free VRAM after seppia stops - i.e. pause sdxs/wan2gp
@@ -17,13 +18,35 @@
 set -uo pipefail
 
 MODE="${1:-mtp3}"
-case "$MODE" in plain|mtp3|df2) ;; *) echo "usage: $0 [plain|mtp3|df2]"; exit 2 ;; esac
+case "$MODE" in plain|mtp3|df2|stop) ;; *) echo "usage: $0 [plain|mtp3|df2|stop]"; exit 2 ;; esac
 PORT="${PORT:-8081}"
 CTX="${CTX:-8192}"
-# seppia-parity KV tuning: their recommended 24 GiB config runs --quant kv=fp8
-# with draft=int8; mirror with fp8 target KV + int8 draft KV.
+# seppia-parity KV tuning: their 4090 config runs --quant kv=seal2,draft=int8.
+# llama.cpp has no seal2, and fp8 KV is NOT supported for arch qwen4exp
+# (context creation fails), so the closest match is q8_0 on target+draft -
+# the parity-window winner (df2-kvq8-dq8 164.5 vs df2-f16 155.6 tok/s median).
 # A/B against f16 with: KVFLAGS="-ctk f16 -ctv f16" ./scripts/fullvram_serve.sh df2
-KVFLAGS="${KVFLAGS:--ctk f8_e4m3 -ctv f8_e4m3 -ctkd q8_0 -ctvd q8_0}"
+KVFLAGS="${KVFLAGS:--ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0}"
+
+# ---- stop mode: kill whatever is serving on $PORT, touch nothing else ----
+if [ "$MODE" = stop ]; then
+  pids=$(ss -ltnp "sport = :$PORT" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+  if [ -z "$pids" ]; then
+    echo "[fullvram] nothing listening on :$PORT"
+    exit 0
+  fi
+  for pid in $pids; do
+    echo "[fullvram] stopping pid $pid ($(ps -o comm= -p "$pid" 2>/dev/null))"
+    kill "$pid" 2>/dev/null || true
+  done
+  sleep 2
+  for pid in $pids; do
+    kill -0 "$pid" 2>/dev/null && { echo "[fullvram] force killing $pid"; kill -9 "$pid" 2>/dev/null || true; }
+  done
+  echo "[fullvram] :$PORT is free. seppia is still STOPPED; bring it back with:"
+  echo "  cd $HOME/repo/sophia && ./run.sh start"
+  exit 0
+fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -71,7 +94,9 @@ fi
 SPEC=()
 case "$MODE" in
   mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max 3) ;;
-  df2)  SPEC=(--spec-type draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max 8) ;;
+  # seppia dflash2: block_size 8 -> 7 draft tokens (src/models/common/dflash2.h);
+  # parity_window.sh df2 configs all use --spec-draft-n-max 7
+  df2)  SPEC=(--spec-type draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max 7) ;;
 esac
 # extra spec-decode tuning, e.g. SPEC_EXTRA="--spec-draft-p-min 0.05 --spec-draft-n-min 1"
 [ -n "${SPEC_EXTRA:-}" ] && SPEC+=(${SPEC_EXTRA})
