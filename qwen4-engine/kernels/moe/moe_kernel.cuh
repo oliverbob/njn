@@ -22,6 +22,8 @@
 // rel-L2 < 5e-3 (tolerance fixed in KERNEL.md before any optimized run).
 #pragma once
 #include <cstdint>
+#include <cuda_fp16.h>
+#include <mma.h>
 #include "dequant.hpp"   // half_to_float, kIQ4NL, get_scale_min_k4 (MOE_DEVICE mode)
 
 #define MOE_IN   2048
@@ -167,24 +169,26 @@ __global__ void moe_router_kernel(const float* __restrict__ Wt,
     }
 }
 
-// ---- gate/up grouped GEMM + swiglu ------------------------------------------
+// ---- gate/up grouped GEMM + swiglu, scalar path -----------------------------
 // grid.x = MOE_NE * rs blocks, block = 256 threads (8 warps).
 // Block (e, split) computes act[t][o] = silu(gate_o . x_t) * (up_o . x_t) for
 // gate/up rows o in [split*rpb, (split+1)*rpb), rpb = MOE_FFN/rs, over every
 // token t routed to expert e (from the router buckets), in chunks of TC.
 // IQ4_XS decode is on-the-fly: lane owns k-window [64*lane, 64*lane+64) =
 // 2 x 32-value sub-blocks inside IQ4_XS block (lane>>2).
+// Experts with cnt[e] >= tc_min are owned by the tensor-core kernel below and
+// skipped here (tc_min = INT_MAX -> this kernel owns everything).
 #define MOE_GU_TC 4
 __global__ void moe_gateup_kernel(const uint8_t* __restrict__ gq,
                                   const uint8_t* __restrict__ uq,
                                   const float* __restrict__ X,
                                   const int* __restrict__ cnt,
                                   const int* __restrict__ bucket,
-                                  float* __restrict__ act, int rs) {
+                                  float* __restrict__ act, int rs, int tc_min) {
     const int e     = blockIdx.x / rs;
     const int split = blockIdx.x - e * rs;
     const int n     = cnt[e];
-    if (n == 0) return;
+    if (n == 0 || n >= tc_min) return;
     const int rpb  = MOE_FFN / rs;            // gate (and up) rows per block
     const int o0   = split * rpb;
     const int tid  = threadIdx.x;
@@ -257,6 +261,185 @@ __global__ void moe_gateup_kernel(const uint8_t* __restrict__ gq,
                 act[(size_t)packed * MOE_FFN + o] = silu_f(g) * u;
             }
         }
+    }
+}
+
+// ---- gate/up grouped GEMM + swiglu, tensor-core path (KERNEL.md m3) --------
+// Same dispatch contract as the scalar kernel above: block (e, split) owns
+// rpb = MOE_FFN/8 = 64 output rows of expert e and runs ONLY when
+// cnt[e] >= tc_min (scalar kernel takes the rest). Geometry is the pipe2
+// winner from iq4_gemm_pipe2.cu (52.8 TF/s, 2026-12-16): BM=64 tokens x
+// BN=64 rows, BK=128 k-tile, 128 threads = 4 warps in a 2x2 grid of 32x32
+// warp tiles. Three deltas vs standalone pipe2:
+//   (a) gate and up are FUSED - one gathered A tile feeds two B tiles
+//       (IQ4_XS-decoded on the fly) and two accumulator sets; the swiglu
+//       epilogue runs in registers/smem instead of a second pass;
+//   (b) A is gathered from bucket-scattered fp32 X rows and rounded to fp16
+//       into smem (pipe2 read pre-rounded fp16 A straight from gmem);
+//   (c) single-buffered (producers then consumers, 2 barriers per k-tile).
+//       Overlap/occupancy tuning is milestone 4; correctness first.
+// Precision: fp16 A + fp16 W (RN) + fp32 accumulate - the exact combination
+// pipe2 measured at rel-L2 2.09e-4 vs the full-float reference (gate 5e-3).
+#define MOE_TC_BM 64
+#define MOE_TC_BN 64
+#define MOE_TC_BK 128
+#define MOE_TC_LDS (MOE_TC_BK + 8)                       // 136 halves: 16B-aligned rows
+#define MOE_TC_SMEM (3 * MOE_TC_BM * MOE_TC_LDS * 2)    // A + Bg + Bu = 52,224 B
+
+// float mirror of moe::kIQ4NL (ggml kvalues_iq4nl) - identical values, skips
+// the int8->float conversion per element. (Same table as iq4_gemm_pipe2.cu.)
+__device__ const float kIQ4NLf[16] = {
+    -127.f, -104.f, -83.f, -65.f, -49.f, -35.f, -22.f, -10.f,
+    1.f, 13.f, 25.f, 38.f, 53.f, 69.f, 89.f, 113.f
+};
+
+// Decode k-tile kt (IQ4_XS block kt>>1, sub-blocks (kt&1)*4 .. +3) of 64 rows
+// into buf[BN][LDS]. dr = tid>>1 (row 0..63), ds = tid&1 handles the tile's
+// two sub-block pairs (64 columns each). Arithmetic identical to the scalar
+// kernel's decode (same ls/dl products, RN rounding to half, packed via
+// __float22half2_rn). Copied from iq4_gemm_pipe2.cu (bit-identical output).
+__device__ __forceinline__ void moe_deq_tile128(const uint8_t* __restrict__ W,
+                                                int bn, int kt, int rowstride,
+                                                __half* __restrict__ buf, int tid) {
+    const int dr = tid >> 1;
+    const int ds = tid & 1;
+    const uint8_t* blk = W + (size_t)(bn + dr) * rowstride
+                             + (size_t)(kt >> 1) * 136;
+    const uint8_t* sl = blk + 4;
+    const float dv = moe::half_to_float((uint16_t)(blk[0] | (blk[1] << 8)));
+    const uint32_t sh = (uint32_t)(blk[2] | (blk[3] << 8));
+    __half* dst = buf + dr * MOE_TC_LDS + ds * 64;
+    #pragma unroll
+    for (int ib = 0; ib < 2; ib++) {
+        const int ibg = (kt & 1) * 4 + ds * 2 + ib;   // global sub-block 0..7
+        const int ls = ((sl[ibg >> 1] >> (4 * (ibg & 1))) & 0xf) |
+                       (((sh >> (2 * ibg)) & 3) << 4);
+        const float dl = dv * (float)(ls - 32);
+        const uint8_t* q = blk + 8 + ibg * 16;
+        #pragma unroll
+        for (int i = 0; i < 8; i++) {
+            const uint8_t q0 = q[2 * i], q1 = q[2 * i + 1];
+            *reinterpret_cast<__half2*>(dst + 2 * i) =
+                __float22half2_rn(make_float2(dl * kIQ4NLf[q0 & 0xf],
+                                              dl * kIQ4NLf[q1 & 0xf]));
+            *reinterpret_cast<__half2*>(dst + 16 + 2 * i) =
+                __float22half2_rn(make_float2(dl * kIQ4NLf[q0 >> 4],
+                                              dl * kIQ4NLf[q1 >> 4]));
+        }
+        dst += 32;
+    }
+}
+
+// Requires rs == 8 (rpb = 64 = BN). Dynamic smem = MOE_TC_SMEM (opt-in >48KB:
+// the launcher must cudaFuncSetAttribute MaxDynamicSharedMemorySize).
+__global__ void moe_gateup_tc_kernel(const uint8_t* __restrict__ gq,
+                                     const uint8_t* __restrict__ uq,
+                                     const float* __restrict__ X,
+                                     const int* __restrict__ cnt,
+                                     const int* __restrict__ bucket,
+                                     float* __restrict__ act, int tc_min) {
+    const int e     = blockIdx.x >> 3;          // rs = 8
+    const int split = blockIdx.x & 7;
+    const int n     = cnt[e];
+    if (n == 0 || n < tc_min) return;
+    const int o0   = split * MOE_TC_BN;
+    const int tid  = threadIdx.x;
+    const int warp = tid >> 5;
+    const int wm   = (warp >> 1) * 32;          // warp row offset (tokens)
+    const int wn   = (warp & 1) * 32;           // warp col offset (out rows)
+
+    extern __shared__ __half smem[];
+    __half* As = smem;                           // [BM][LDS] gathered A tile
+    __half* Bg = smem + MOE_TC_BM * MOE_TC_LDS; // [BN][LDS] gate weights
+    __half* Bu = Bg + MOE_TC_BM * MOE_TC_LDS;   // [BN][LDS] up weights
+
+    const uint8_t* gbase = gq + (size_t)e * MOE_FFN * 1088;
+    const uint8_t* ubase = uq + (size_t)e * MOE_FFN * 1088;
+
+    for (int c0 = 0; c0 < n; c0 += MOE_TC_BM) {
+        const int ct = min(MOE_TC_BM, n - c0);
+        nvcuda::wmma::fragment<nvcuda::wmma::accumulator, 16, 16, 16, float>
+            accg[2][2], accu[2][2];
+        #pragma unroll
+        for (int i = 0; i < 2; i++)
+            #pragma unroll
+            for (int j = 0; j < 2; j++) {
+                nvcuda::wmma::fill_fragment(accg[i][j], 0.0f);
+                nvcuda::wmma::fill_fragment(accu[i][j], 0.0f);
+            }
+        for (int kt = 0; kt < MOE_IN / MOE_TC_BK; kt++) {
+            // ---- producers: gather A tile (fp32->fp16) + decode gate/up B
+            {   // A: 2 threads per token row, 64 contiguous f32 each (16x f4)
+                const int i = tid >> 1, j0 = (tid & 1) * 64;
+                __half* dst = As + i * MOE_TC_LDS + j0;
+                if (i < ct) {
+                    const int packed = bucket[(size_t)e * MOE_MAXT + c0 + i];
+                    const float* xr = X + (size_t)(packed >> 3) * MOE_IN
+                                          + kt * MOE_TC_BK + j0;
+                    #pragma unroll
+                    for (int v = 0; v < 16; v++) {
+                        const float4 f = *reinterpret_cast<const float4*>(xr + 4 * v);
+                        dst[4 * v + 0] = __float2half(f.x);
+                        dst[4 * v + 1] = __float2half(f.y);
+                        dst[4 * v + 2] = __float2half(f.z);
+                        dst[4 * v + 3] = __float2half(f.w);
+                    }
+                } else {
+                    #pragma unroll
+                    for (int j = 0; j < 64; j++) dst[j] = __float2half(0.f);
+                }
+            }
+            moe_deq_tile128(gbase, o0, kt, 1088, Bg, tid);
+            moe_deq_tile128(ubase, o0, kt, 1088, Bu, tid);
+            __syncthreads();
+            // ---- consumers: mma (A shared by gate and up)
+            #pragma unroll
+            for (int kk = 0; kk < MOE_TC_BK; kk += 16) {
+                nvcuda::wmma::fragment<nvcuda::wmma::matrix_a, 16, 16, 16,
+                                       __half, nvcuda::wmma::row_major> af[2];
+                nvcuda::wmma::fragment<nvcuda::wmma::matrix_b, 16, 16, 16,
+                                       __half, nvcuda::wmma::col_major> bfg[2], bfu[2];
+                nvcuda::wmma::load_matrix_sync(af[0], As + (wm      ) * MOE_TC_LDS + kk, MOE_TC_LDS);
+                nvcuda::wmma::load_matrix_sync(af[1], As + (wm + 16 ) * MOE_TC_LDS + kk, MOE_TC_LDS);
+                nvcuda::wmma::load_matrix_sync(bfg[0], Bg + (wn      ) * MOE_TC_LDS + kk, MOE_TC_LDS);
+                nvcuda::wmma::load_matrix_sync(bfg[1], Bg + (wn + 16 ) * MOE_TC_LDS + kk, MOE_TC_LDS);
+                nvcuda::wmma::load_matrix_sync(bfu[0], Bu + (wn      ) * MOE_TC_LDS + kk, MOE_TC_LDS);
+                nvcuda::wmma::load_matrix_sync(bfu[1], Bu + (wn + 16 ) * MOE_TC_LDS + kk, MOE_TC_LDS);
+                #pragma unroll
+                for (int i = 0; i < 2; i++)
+                    #pragma unroll
+                    for (int j = 0; j < 2; j++) {
+                        nvcuda::wmma::mma_sync(accg[i][j], af[i], bfg[j], accg[i][j]);
+                        nvcuda::wmma::mma_sync(accu[i][j], af[i], bfu[j], accu[i][j]);
+                    }
+            }
+            __syncthreads();
+        }
+        // ---- epilogue: swiglu. Frags -> smem scratch (A/Bg regions, now
+        // free: 64x68 f32 = 17,408 B each, exact fit), then scatter to act.
+        float* gs = reinterpret_cast<float*>(As);
+        float* us = reinterpret_cast<float*>(Bg);
+        #pragma unroll
+        for (int i = 0; i < 2; i++)
+            #pragma unroll
+            for (int j = 0; j < 2; j++) {
+                nvcuda::wmma::store_matrix_sync(
+                    gs + (wm + i * 16) * 68 + wn + j * 16,
+                    accg[i][j], 68, nvcuda::wmma::mem_row_major);
+                nvcuda::wmma::store_matrix_sync(
+                    us + (wm + i * 16) * 68 + wn + j * 16,
+                    accu[i][j], 68, nvcuda::wmma::mem_row_major);
+            }
+        __syncthreads();
+        for (int idx = tid; idx < MOE_TC_BM * MOE_TC_BN; idx += 128) {
+            const int r = idx >> 6, c = idx & 63;
+            if (r < ct) {
+                const int packed = bucket[(size_t)e * MOE_MAXT + c0 + r];
+                const float g = gs[r * 68 + c], u = us[r * 68 + c];
+                act[(size_t)packed * MOE_FFN + o0 + c] = silu_f(g) * u;
+            }
+        }
+        __syncthreads();   // scratch/As reused by the next token chunk
     }
 }
 

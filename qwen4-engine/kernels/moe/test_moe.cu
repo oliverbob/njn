@@ -24,6 +24,7 @@
 #include <cuda_runtime.h>
 #include <array>
 #include <set>
+#include <climits>
 #include "moe_kernel.cuh"
 
 #define CU(e) do { cudaError_t _e = (e); if (_e != cudaSuccess) { \
@@ -259,12 +260,17 @@ static void dev_alloc(DevBufs& d, const Weights& w, int Tmax) {
     CU(cudaMemcpy(d.wsh, w.gate_inp_sh.data(), w.gate_inp_sh.size(), cudaMemcpyHostToDevice));
 }
 
-static void run_kernel(DevBufs& d, int T) {
+static void run_kernel(DevBufs& d, int T, int tc_min = INT_MAX) {
     CU(cudaMemsetAsync(d.cnt, 0, 256 * 4));
     moek::moe_router_kernel<<<(T + 15) / 16, 256>>>(
         d.Wt, d.X, T, d.topk_ids, d.topk_w, d.cnt, d.bucket);
+    // tc_min = tokens-per-expert at/which the TC kernel takes over:
+    //   INT_MAX -> scalar gate/up only (historical behavior)
+    //   1       -> TC gate/up for every non-empty expert
     moek::moe_gateup_kernel<<<256 * RS_GU, 256>>>(
-        d.gate_exps, d.up_exps, d.X, d.cnt, d.bucket, d.act, RS_GU);
+        d.gate_exps, d.up_exps, d.X, d.cnt, d.bucket, d.act, RS_GU, tc_min);
+    moek::moe_gateup_tc_kernel<<<256 * 8, 128, MOE_TC_SMEM>>>(
+        d.gate_exps, d.up_exps, d.X, d.cnt, d.bucket, d.act, tc_min);
     CU(cudaMemsetAsync(d.moe, 0, (size_t)T * 2048 * 4));
     moek::moe_down_kernel<<<256 * RS_DN, 256>>>(
         d.down_exps, d.act, d.topk_w, d.cnt, d.bucket, d.moe, RS_DN);
@@ -447,6 +453,10 @@ int main(int argc, char** argv) {
     DevBufs d{};
     dev_alloc(d, w, MOE_MAXT);
     CU(cudaMemcpy(d.Wt, Wt.data(), Wt.size() * 4, cudaMemcpyHostToDevice));
+    // TC gate/up kernel needs 52,224 B dynamic smem (> 48 KB default limit)
+    CU(cudaFuncSetAttribute(moek::moe_gateup_tc_kernel,
+                            cudaFuncAttributeMaxDynamicSharedMemorySize,
+                            MOE_TC_SMEM));
 
     const float* Wraw = reinterpret_cast<const float*>(w.gate_inp.data());
     std::mt19937 rng(1234);
@@ -516,25 +526,32 @@ int main(int argc, char** argv) {
     }
 
     if (mode == "bench") {
-        // timing: balanced routing, warmup + median of 10, cuda events
+        // timing: balanced routing, warmup + median of 10, cuda events.
+        // Both gate/up paths measured per T (scalar-only vs TC-for-all) so the
+        // tokens/expert crossover can be read off directly.
         printf("\n== timing (balanced routing; needs an idle GPU for valid numbers) ==\n");
         cudaEvent_t ev0, ev1;
         CU(cudaEventCreate(&ev0)); CU(cudaEventCreate(&ev1));
         for (int T : {1, 8, 64, 512, 2048}) {
             std::vector<float> x = make_balanced(T, rng);
             CU(cudaMemcpy(d.X, x.data(), x.size() * 4, cudaMemcpyHostToDevice));
-            for (int i = 0; i < 3; i++) run_kernel(d, T);
-            std::vector<float> ms;
-            for (int i = 0; i < 10; i++) {
-                CU(cudaEventRecord(ev0));
-                run_kernel(d, T);
-                CU(cudaEventRecord(ev1));
-                CU(cudaEventSynchronize(ev1));
-                float f = 0; CU(cudaEventElapsedTime(&f, ev0, ev1));
-                ms.push_back(f);
+            struct { const char* name; int tc_min; } variants[2] = {
+                { "scalar", INT_MAX }, { "tc-all", 1 } };
+            for (auto& v : variants) {
+                for (int i = 0; i < 3; i++) run_kernel(d, T, v.tc_min);
+                std::vector<float> ms;
+                for (int i = 0; i < 10; i++) {
+                    CU(cudaEventRecord(ev0));
+                    run_kernel(d, T, v.tc_min);
+                    CU(cudaEventRecord(ev1));
+                    CU(cudaEventSynchronize(ev1));
+                    float f = 0; CU(cudaEventElapsedTime(&f, ev0, ev1));
+                    ms.push_back(f);
+                }
+                std::sort(ms.begin(), ms.end());
+                printf("T=%-5d %-8s median=%8.3f ms  min=%8.3f ms\n",
+                       T, v.name, ms[ms.size() / 2], ms[0]);
             }
-            std::sort(ms.begin(), ms.end());
-            printf("T=%-5d median=%8.3f ms  min=%8.3f ms\n", T, ms[ms.size() / 2], ms[0]);
         }
         return 0;
     }
@@ -548,6 +565,10 @@ int main(int argc, char** argv) {
     };
     int fails = 0;
     printf("\n== correctness matrix (tolerance: rel-L2 < 5e-3) ==\n");
+    // dispatch modes: scalar-only (historical), TC for every non-empty expert,
+    // mixed (experts with >= 64 tokens go TC - exercises the threshold itself)
+    const int modes[3] = { INT_MAX, 1, 64 };
+    const char* mode_names[3] = { "scalar", "tc-all", "tc-mix" };
     for (const Case& c : cases) {
         std::vector<float> x;
         if (c.kind[0] == 'b') x = make_balanced(c.T, rng);
@@ -556,18 +577,21 @@ int main(int argc, char** argv) {
             x = make_worst(w, c.T, rng, Wraw + (size_t)e0 * 2048);
         }
         CU(cudaMemcpy(d.X, x.data(), x.size() * 4, cudaMemcpyHostToDevice));
-        run_kernel(d, c.T);
-        std::vector<float> kout((size_t)c.T * 2048);
-        CU(cudaMemcpy(kout.data(), d.out, kout.size() * 4, cudaMemcpyDeviceToHost));
 
         RefResult rr;
         ref_forward(w, cache, shf, x.data(), c.T, rr);
-        double ma = 0;
-        double rl = rel_l2(kout.data(), rr.out.data(), kout.size(), &ma);
-        bool ok = rl < 5e-3;
-        if (!ok) fails++;
-        printf("T=%-5d %-8s rel-L2=%.3e maxabs=%.3e  %s\n",
-               c.T, c.kind, rl, ma, ok ? "PASS" : "FAIL");
+
+        for (int m = 0; m < 3; m++) {
+            run_kernel(d, c.T, modes[m]);
+            std::vector<float> kout((size_t)c.T * 2048);
+            CU(cudaMemcpy(kout.data(), d.out, kout.size() * 4, cudaMemcpyDeviceToHost));
+            double ma = 0;
+            double rl = rel_l2(kout.data(), rr.out.data(), kout.size(), &ma);
+            bool ok = rl < 5e-3;
+            if (!ok) fails++;
+            printf("T=%-5d %-8s %-8s rel-L2=%.3e maxabs=%.3e  %s\n",
+                   c.T, c.kind, mode_names[m], rl, ma, ok ? "PASS" : "FAIL");
+        }
         // worst-case sanity: all tokens must share the same top-8 set
         if (c.kind[0] == 'w' && c.T > 1) {
             std::set<int> s0(rr.topk_ids.begin(), rr.topk_ids.begin() + 8);
