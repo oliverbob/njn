@@ -19,15 +19,27 @@ PROMPT_32K="$ROOT/prompts/long_32k.txt"
 WARMUP=1; RUNS=3; TOKENS=512; THREADS=8; NGL=999; SEED=3407; TEMP=0
 
 # ---- GPU idle gate -----------------------------------------------------------
-# Not "zero used" (other idle jobs hold ~2GB); we need: enough FREE VRAM for the
-# model (~22GB) and nothing actively computing (low util) for clean timings.
+# Gate on FREE MiB, not "used <= N": weights+compute need ~21.3-21.9 GB
+# (measured bound 2026-12-16) and the KV cache grows with ctx (640 MiB @ 32k,
+# ~160 MiB @ 8k). A flat used-threshold false-passed the 32k run at 2615 MiB
+# used -> OOM on the KV alloc. Requirements:
+#   ctx <= 8192 : free >= 22000 MiB (observed success at 22010 MiB free)
+#   ctx >  8192 : free >= 22700 MiB (32k OOM'd at 21949 free; bound + margin)
+# Override with BENCH_FREE_NEEDED=<MiB>.
+TOTAL=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')
 used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 | tr -d ' ')
 util=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | head -1 | tr -d ' ')
-echo "[gate] GPU used=${used} MiB util=${util}%"
-if [ "$used" -gt 4000 ] || [ "$util" -gt 15 ]; then
-  echo "[gate] FAIL: GPU not ready (need used<=4000 MiB so the ~22GB model fits, and util<=15% for clean timings)." >&2
-  echo "[gate] Stop seppia serve (scripts/test_and_recover.sh does this) and any active GPU job, then rerun." >&2
+free=$(( $(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ') - used ))
+maxctx=$(printf '%s\n' $CTX | sort -n | tail -1)
+if [ "$maxctx" -gt 8192 ]; then need=22700; else need=22000; fi
+need=${BENCH_FREE_NEEDED:-$need}
+echo "[gate] GPU used=${used} MiB free=${free} MiB util=${util}% (ctx=${maxctx}, need free>=${need} MiB)"
+if [ "$free" -lt "$need" ] || [ "$util" -gt 15 ]; then
+  echo "[gate] FAIL: need free>=${need} MiB (have ${free}) and util<=15% (have ${util}%)." >&2
+  echo "[gate] VRAM holders:" >&2
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader >&2 || true
+  echo "[gate] Stop seppia serve (scripts/test_and_recover.sh does this); pause idle GPU" >&2
+  echo "[gate] jobs listed above, or override: BENCH_FREE_NEEDED=<MiB> $0 $*" >&2
   exit 3
 fi
 echo "[gate] ok: GPU ready"

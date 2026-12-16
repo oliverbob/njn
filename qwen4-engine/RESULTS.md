@@ -185,3 +185,45 @@ GPU memops (cuda_gpu_mem_time_sum):
 - Kernel source, tests, bench.sh, and KERNEL.md with results and a log of every attempt, including failures.
 
 **Status:** recorded; following now (starting at Step 1 inspect).
+
+## 8k plain vs MTP — clean rerun via test-and-recover (2026-12-16)
+
+Rerun with `scripts/test_and_recover.sh` (stops seppia, frees GPU, benchmarks,
+auto-restarts seppia). 8k context, 1 warmup + 3 runs, median, temp 0, seed 3407,
+512 generated tokens. `decode` = generation-only tok/s (excludes model load and
+prefill); `prefill` = prompt-processing tok/s. All runs rc=0.
+
+| mode | decode tok/s (median) | prefill tok/s | speedup vs plain |
+|---|---:|---:|---:|
+| plain      | 151.8 | 7236 | 1.00x |
+| MTP d1     | 193.2 | 6554 | 1.27x |
+| MTP d2     | 220.3 | 6540 | 1.45x |
+| MTP d3     | 227.6 | 6562 | 1.50x |
+
+Raw: `results/iq4xs.c8192.{plain,mtp.d1,mtp.d2,mtp.d3}.json`,
+`logs/test_and_recover.20261216-192050.log`. MTP d3 gives +50% decode over plain.
+(The `iq4xs.chat.c8192.plain.json.stale-failed` file is an older failed attempt,
+not part of this run.)
+
+## 32k rerun via test-and-recover — FAILED, OOM (2026-12-16 19:47)
+
+`test_and_recover.sh` -> `rerun_plain_mtp.sh 32768`: the gate passed at
+**2615 MiB used**, then llama-server died 2.07s into load on the **640 MiB
+KV-cache alloc** (`logs/iq4xs.c32768.plain.server.log`:
+`cudaMalloc failed: out of memory` / `failed to allocate buffer for kv cache`).
+
+Root cause: the flat "used <= 4000 MiB" gate does not model actual VRAM need.
+Bounds from the two runs: weights+compute buffers are in (21309, 21949] MiB
+(32k failed with 21949 free; 8k succeeded with 22010 free and ~160 MiB KV),
+so 32k needs 21949-22589 MiB **free** depending on the exact weight footprint.
+The 8k run passed at 2554 MiB used only because its KV is ~4x smaller. Main
+contributor to the ~2.2 GB of desktop-held VRAM: an `sdxs` uvicorn GPU job
+(started 19:19, 1628 MiB) plus wan2gp (398 MiB), chromium, zed.
+
+Fix applied: `rerun_plain_mtp.sh` now gates on **free MiB vs a ctx-dependent
+requirement** (22000 for ctx<=8192, 22700 for ctx>8192; `BENCH_FREE_NEEDED`
+override), lists VRAM-holding processes on failure, and `bench.sh`'s idle check
+uses the same math. `test_and_recover.sh` recovery wait raised 300s->900s
+(observed cold seppia loads exceed 5 min).
+
+32k numbers: **not produced yet** — rerun pending GPU headroom (see attempt log).

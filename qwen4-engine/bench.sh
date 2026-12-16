@@ -28,11 +28,13 @@ build(){
 }
 
 check_gpu_idle(){
-  local used
+  local total used free
+  total=$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits | head -1 | tr -d ' ')
   used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 | tr -d ' ')
-  log "GPU memory used: ${used} MiB"
-  if [ "$used" -gt 4000 ]; then
-    log "WARNING: GPU has ${used} MiB used. Benchmark numbers may be contaminated or OOM. Stop other GPU processes for valid results."
+  free=$((total - used))
+  log "GPU memory: ${used} MiB used, ${free} MiB free"
+  if [ "$free" -lt 22700 ]; then
+    log "WARNING: only ${free} MiB free; runs need >=22700 MiB free (32k) / 22000 (8k). Numbers may be contaminated or OOM. Stop other GPU processes for valid results."
   fi
 }
 

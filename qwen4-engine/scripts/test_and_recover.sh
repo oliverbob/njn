@@ -52,14 +52,15 @@ start_seppia(){
       >> "$SEPPIA_LOG" 2>&1 &
   )
   log "RECOVER: waiting for :8003 to listen (model load can take a bit) ..."
-  for i in $(seq 1 150); do
+  # 900s: observed cold loads (16gb vram budget + drafter + kv-disk) exceed 5 min.
+  for i in $(seq 1 450); do
     if ss -ltn 2>/dev/null | grep -q ':8003 '; then
       log "RECOVER: seppia is LISTENING on :8003 (after ~$((i*2))s) - recovered"
       return 0
     fi
     sleep 2
   done
-  log "RECOVER: WARNING - not listening on :8003 after 300s; check $SEPPIA_LOG"
+  log "RECOVER: WARNING - not listening on :8003 after 900s; check $SEPPIA_LOG"
   return 1
 }
 trap start_seppia EXIT
@@ -99,11 +100,13 @@ if pgrep -f "seppia serve" >/dev/null 2>&1; then
 fi
 
 # ---- 2. wait for VRAM to free -----------------------------------------------
+# Only waits for seppia's own ~17-18 GB to drain; the strict "does the model
+# fit" check lives in rerun_plain_mtp.sh's gate (free-MiB based).
 if [ "$WAIT_GPU" = 1 ]; then
   for i in $(seq 1 60); do
     used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d ' ')
     log "GPU: ${used:-?} MiB used"
-    [ "${used:-99999}" -lt 4000 ] && { log "GPU: seppia VRAM freed (${used} MiB used by other jobs)"; break; }
+    [ "${used:-99999}" -lt 8000 ] && { log "GPU: seppia VRAM released (${used} MiB still held by other jobs)"; break; }
     sleep 2
   done
 fi

@@ -19,4 +19,6 @@ __pycache__/
 /qwen4-engine/kernels/moe/weights/
 /qwen4-engine/kernels/moe/ref/
 /qwen4-engine/kernels/moe/capture_ref
+/qwen4-engine/kernels/moe/test_dequant
+/qwen4-engine/kernels/moe/test_dequant_real
 /qwen4-engine/kernels/moe/*.o
