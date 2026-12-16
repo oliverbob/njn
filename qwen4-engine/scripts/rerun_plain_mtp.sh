@@ -19,16 +19,18 @@ PROMPT_32K="$ROOT/prompts/long_32k.txt"
 WARMUP=1; RUNS=3; TOKENS=512; THREADS=8; NGL=999; SEED=3407; TEMP=0
 
 # ---- GPU idle gate -----------------------------------------------------------
+# Not "zero used" (other idle jobs hold ~2GB); we need: enough FREE VRAM for the
+# model (~22GB) and nothing actively computing (low util) for clean timings.
 used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 | tr -d ' ')
 util=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits | head -1 | tr -d ' ')
 echo "[gate] GPU used=${used} MiB util=${util}%"
-if [ "$used" -gt 2000 ] || [ "$util" -gt 10 ]; then
-  echo "[gate] FAIL: GPU is not idle (need used<=2000 MiB and util<=10%)." >&2
-  echo "[gate] Stop seppia serve (./run.sh stop in ~/repo/sophia) and any SD/other GPU job, then rerun." >&2
+if [ "$used" -gt 4000 ] || [ "$util" -gt 15 ]; then
+  echo "[gate] FAIL: GPU not ready (need used<=4000 MiB so the ~22GB model fits, and util<=15% for clean timings)." >&2
+  echo "[gate] Stop seppia serve (scripts/test_and_recover.sh does this) and any active GPU job, then rerun." >&2
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader >&2 || true
   exit 3
 fi
-echo "[gate] ok: GPU idle"
+echo "[gate] ok: GPU ready"
 
 run_one(){ # name ctx mode draft_n prompt
   local name="$1" ctx="$2" mode="$3" dn="$4" prompt="$5"
