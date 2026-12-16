@@ -103,7 +103,7 @@ if [ "$WAIT_GPU" = 1 ]; then
   for i in $(seq 1 60); do
     used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -d ' ')
     log "GPU: ${used:-?} MiB used"
-    [ "${used:-99999}" -lt 2000 ] && { log "GPU: freed (${used} MiB)"; break; }
+    [ "${used:-99999}" -lt 4000 ] && { log "GPU: seppia VRAM freed (${used} MiB used by other jobs)"; break; }
     sleep 2
   done
 fi
