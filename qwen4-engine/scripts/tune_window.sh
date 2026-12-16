@@ -34,7 +34,8 @@ mkdir -p logs
 exec >>"$LOG" 2>&1
 
 REQUIRED_FREE=21950     # MiB - full offload: weights+compute + 8k KV
-GRACE=30                # seconds before touching seppia (let any turn finish)
+GRACE="${GRACE:-30}"    # seconds before touching seppia (let any turn finish)
+GEN_TOKENS="${GEN_TOKENS:-256}"  # generation length per probe prompt
 # fast-loop knobs for active tuning:
 #   PROBE_SEPPIA=0  skip the live-seppia reference probe (phase A)
 #   KEEP_DOWN=1     do NOT restart seppia in the restore phase
@@ -59,7 +60,7 @@ probe_all() { # probe_all <label-prefix> <base-url> <model-name>
     [ -n "$prompt" ] || continue
     i=$((i+1))
     PARITY_MODEL="$3" PARITY_SUMMARY="$SUMMARY" \
-      python3 "$PROBE" "$base/v1/chat/completions" "$prompt" 256 "$tag-p$i"
+      python3 "$PROBE" "$base/v1/chat/completions" "$prompt" "$GEN_TOKENS" "$tag-p$i"
   done < "$PROMPTS"
 }
 
@@ -68,6 +69,13 @@ run_cfg() { # run_cfg <name> <llama-server args...>
   local srv_log="logs/tune_window.$STAMP.$name.server.log"
   log "== cfg $name: $*"
   if [ ! -x "$BIN_SERVER" ]; then log "cfg $name: SKIP (no $BIN_SERVER)"; return 1; fi
+  # hard gate: never start a config unless the full-offload budget is free
+  local g=0
+  while [ "$(free_mib)" -lt "$REQUIRED_FREE" ] && [ "$g" -lt 180 ]; do sleep 2; g=$((g+2)); done
+  if [ "$(free_mib)" -lt "$REQUIRED_FREE" ]; then
+    log "cfg $name: SKIP (free=$(free_mib) MiB < $REQUIRED_FREE; a VRAM holder reappeared)"
+    return 1
+  fi
   "$BIN_SERVER" -m "$M" --host 127.0.0.1 --port "$PORT" -np 1 \
       -ngl 999 -t 8 -c 8192 --jinja "$@" >"$srv_log" 2>&1 &
   local pid=$! i=0
@@ -139,7 +147,7 @@ stop_seppia
 log "seppia stopped; free=$(free_mib) MiB"
 
 if [ "$(free_mib)" -lt "$REQUIRED_FREE" ]; then
-  for svc in sdxs-api.service wangp-dev; do
+  for svc in sdxs-api.service sdxs-studio.service wangp.service; do
     [ "$(free_mib)" -ge "$REQUIRED_FREE" ] && break
     if systemctl --user is-active --quiet "$svc"; then
       log "phase B: stopping $svc (will restart at the end)"
@@ -158,12 +166,11 @@ fi
 # ---- phase C: njn config matrix ----------------------------------------------
 log "phase C: njn config matrix (server :$PORT, same prompts, temp 0, 256 tok)"
 KV8="-ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0"
-run_cfg "df2-n4-pmin05" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.05 $KV8
-run_cfg "df2-n4-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10 $KV8
-run_cfg "df2-n4-pmin25" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.25 $KV8
-run_cfg "df2-n5-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 5 --spec-draft-p-min 0.10 $KV8
-run_cfg "df2-n6-pmin10" --spec-type draft-dflash2 -md "$DRAFT" --spec-draft-n-max 6 --spec-draft-p-min 0.10 $KV8
-run_cfg "mtp-d3-pmin10" --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10 $KV8
+# Validation set: reference vs combined cache2g+ttft pack. 2026-12-17 result:
+# combo +4% at 256 tok, wash at 512 (-1.3%) -> not baked; kept for re-checks.
+# Set GEN_TOKENS=512 for the full-output-length confirmation.
+run_cfg "mtp-d3-p10"    --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10 $KV8
+run_cfg "mtp-combo"     --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10 --moe-cache-mib 2048 -b 4096 -ub 1024 --poll 100 --poll-draft 1 $KV8
 
 # ---- phase D: restore (trap) + summary --------------------------------------
 log "=== SUMMARY (median decode tok/s over 5 prompts) ==="

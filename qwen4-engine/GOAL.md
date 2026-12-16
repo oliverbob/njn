@@ -91,6 +91,10 @@ Log every run and every sweep — including regressions.
 
 | date | area | change | decode tok/s | prefill tok/s | state | notes |
 |---|---|---|---|---|---|---|
+| 2026-12-17 | tuning | 512-tok confirmation (15 probes): combo vs ref | 201.2 combo / 203.8 ref | — | shared | combo wash at 512 (-1.3%, means 219.3/215.7); moe-cache+ttft pack NOT baked; ref stays mtp3+pmin0.10 |
+| 2026-12-17 | tuning | 3-pass validation (15 probes/cfg, 256 tok): combo (cache2g+ttft pack) vs ref | 216.4 combo, 212.9 cache2g, 207.9 ref, 202.9 ttft | — | shared | combo beat ref on all 5 prompt positions at 256 (+4.1%); ttft pack alone neutral; acc 0.51; 512-tok wash -> not baked |
+| 2026-12-17 | tuning | Tier-1 rerun (fixed stop-list + hard per-config VRAM gate): ttft pack / moe-cache 2048 / n-sweep | 219.8 ttft, 216.0 cache2g, 190.7 n2, 190.1 ref, 181.0 n4 | — | shared | 5-prompt screen, same window; acc 0.51 ttft/cache2g (= ref), n2 0.57, n4 0.41; ttft+cache2g winners -> 3-pass validation |
+| 2026-12-17 | tuning | Tier-1 first pass: ngram-map-k, ngram-mod, df2+ngram-map-k, q4_0 KV | 142.7 / 153.9 / 158.1 / 141.6 | — | shared | 00:38 window, no same-window ref; q4_0 KV p3 outlier 8.6 tok/s; 4 configs OOM'd (sdxs-studio/wangp held VRAM) — stop-list + gate fixed in script |
 | 2026-12-16 | perf | parity window vs live seppia (5 prompts x 256 tok, T=0, dedicated) | 181.7 (mtp-d3) | — | dedicated | seppia median 177.1, TTFT 37 vs ~100 ms; df2+q8_0 KV t+d 164.5; RESULTS.md |
 | 2026-12-16 | kernel | iq4_gemm pipe2 (BK128 double-buffered) | — | — | shared | 52.8 TF/s, bit-identical to naive; current GEMM winner |
 | 2026-12-16 | kernel | iq4_gemm pipe (BN32) | — | — | shared | 38.2 TF/s regression; LSU-pressure hypothesis; kept as failure record |
