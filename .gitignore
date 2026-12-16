@@ -3,7 +3,6 @@
 /qwen4-engine/models/
 /qwen4-engine/logs/
 /qwen4-engine/profiles/
-/qwen4-engine/results/*.json
 /tmp/
 
 # python
