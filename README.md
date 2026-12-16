@@ -62,3 +62,34 @@ python3 explore_layout.py          # confirm expert-weight byte layout
   `GGML_CUDA=ON`, `CMAKE_CUDA_ARCHITECTURES=89`)
 
 Full details in `qwen4-engine/results/env.txt` and `RESULTS.md`.
+
+## Results (measured)
+
+### Qwen4-35B-A3B UD-IQ4_XS on RTX 4090 — 8k context
+
+`llama-cli`, temp 0, seed 3407, 512 generated tokens, 1 warmup + 3 runs (median
+reported). `decode` = generation tok/s only (excludes model load and prefill);
+`prefill` = prompt-processing tok/s. Produced by `scripts/test_and_recover.sh`
+(stop seppia → benchmark on the free GPU → auto-restart seppia).
+
+| mode | decode tok/s | prefill tok/s | decode vs plain |
+|---|---:|---:|---:|
+| plain | 151.8 | 7236.2 | 1.00x |
+| MTP depth 1 | 193.2 | 6553.7 | 1.27x |
+| MTP depth 2 | 220.3 | 6539.7 | 1.45x |
+| MTP depth 3 | 227.6 | 6561.7 | 1.50x |
+
+Raw: `qwen4-engine/results/iq4xs.c8192.*.json`; logs:
+`qwen4-engine/logs/test_and_recover.*.log`. The 128k context OOMs on a 24 GB
+card (KV-cache alloc); the fuller baseline matrix (llama-bench, 8k/32k/128k) is
+in `qwen4-engine/RESULTS.md`.
+
+### MoE CUDA kernel (in progress)
+
+- Layer-0 MoE math verified against captured llama.cpp tensors (router softmax,
+  top-8, normalized weights, swiglu, shared-expert gate, final add).
+- Quant decoders (IQ4_XS / Q4_K / Q8_0) are **bit-exact vs ggml** on all 256
+  real layer-0 experts + shared (768/768 tensors, max abs diff 0).
+- Reference = full-float; tolerance fixed at **rel-L2 < 5e-3** before any
+  optimized run (see `kernels/moe/KERNEL.md`).
+- The CUDA kernel itself is not written yet.
