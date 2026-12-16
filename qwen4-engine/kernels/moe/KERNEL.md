@@ -302,3 +302,23 @@ it, so TC buys only ~1.6x at decode-style n; n=8 ceiling ~29.5 TFLOP/s
 binds. The TC path's threshold in moe_kernel.cuh must sit where measured
 scalar time exceeds the n-scaled ceiling - milestone 4 benchmarks the
 crossover; it is not guessed here.
+
+## 2026-12-17: milestone 3 part 1 E2E timing (test_moe bench, idle GPU)
+
+`./test_moe bench` (balanced routing, warmup x3 + median of 10, cuda events),
+scalar (tc_min=INT_MAX) vs TC gate/up (tc_min=1):
+
+| T | scalar | tc-all | speedup |
+|---|---:|---:|---:|
+| 1 | 1.408 ms | 1.287 ms | 1.09x |
+| 8 | 1.639 ms | 1.674 ms | 0.98x |
+| 64 | 3.275 ms | 2.895 ms | 1.13x |
+| 512 | 12.412 ms | 7.122 ms | 1.74x |
+| 2048 | 46.587 ms | 22.964 ms | 2.03x |
+
+Crossover sits at ~T=64 (TC ties at T=8, wins by T=64, doubles by T=2048).
+Down projection is still the scalar `moe_down_kernel` (MOE_DN_TC=8), and
+nothing is wired into llama.cpp yet (no ggml-cuda hook): serving throughput
+is unaffected until the fused op replaces mul_mat_id + swiglu + weighted
+reduce. Correctness from the same binary: all cases PASS, TC rel-L2 2.7-3.0e-4
+balanced / 4.0-4.2e-5 worst (gate 5e-3).

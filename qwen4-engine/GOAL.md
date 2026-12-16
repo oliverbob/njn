@@ -91,6 +91,7 @@ Log every run and every sweep — including regressions.
 
 | date | area | change | decode tok/s | prefill tok/s | state | notes |
 |---|---|---|---|---|---|---|
+| 2026-12-17 | kernel | moe_kernel.cuh TC gate/up E2E layer-0 bench (idle GPU, balanced, median of 10) | — | — | idle | T=2048 46.6->23.0 ms (2.03x), T=512 12.4->7.1 (1.74x), T=64 3.28->2.90 (1.13x), T=8 1.64->1.67 (0.98x); crossover ~64; down still scalar; not wired into llama.cpp |
 | 2026-12-17 | tuning | 512-tok confirmation (15 probes): combo vs ref | 201.2 combo / 203.8 ref | — | shared | combo wash at 512 (-1.3%, means 219.3/215.7); moe-cache+ttft pack NOT baked; ref stays mtp3+pmin0.10 |
 | 2026-12-17 | tuning | 3-pass validation (15 probes/cfg, 256 tok): combo (cache2g+ttft pack) vs ref | 216.4 combo, 212.9 cache2g, 207.9 ref, 202.9 ttft | — | shared | combo beat ref on all 5 prompt positions at 256 (+4.1%); ttft pack alone neutral; acc 0.51; 512-tok wash -> not baked |
 | 2026-12-17 | tuning | Tier-1 rerun (fixed stop-list + hard per-config VRAM gate): ttft pack / moe-cache 2048 / n-sweep | 219.8 ttft, 216.0 cache2g, 190.7 n2, 190.1 ref, 181.0 n4 | — | shared | 5-prompt screen, same window; acc 0.51 ttft/cache2g (= ref), n2 0.57, n4 0.41; ttft+cache2g winners -> 3-pass validation |
