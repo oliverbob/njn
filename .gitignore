@@ -40,3 +40,6 @@ __pycache__/
 
 # generated telemetry stats (written by qwen4-engine/scripts/stats_collector.sh)
 /web/v1/
+
+# compiled test binary
+/qwen4-engine/tests/test_convert_scratch

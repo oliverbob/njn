@@ -1,0 +1,190 @@
+From 816c4220d84adc325ff9ab387eb30c4b8f66f8a9 Mon Sep 17 00:00:00 2001
+From: Oliver Bob <oliverbob@example.com>
+Date: Fri, 18 Dec 2026 00:32:06 +0800
+Subject: [PATCH] cuda: enable convert-scratch (pre-quantized MMVQ consumers)
+ under GGML_CUDA_GRAPH_OPT=1
+
+The RMS_NORM->MUL producer-written q8_1 scratch lets every quantized matmul
+consuming that activation reuse one quantization instead of launching its own
+quantize_q8_1 kernel (~453 onsite launches/token, 0.47 ms/tok in the window-10
+trace). It was disabled under graph optimization because concurrent-stream
+reordering can move matmuls past a node-range scratch end.
+
+- graph_optimize: register scratches with whole-graph lifetime when
+  GGML_CUDA_GRAPH_OPT=1 (nothing can outlive them); node-range lifetimes kept
+  when it is off.
+- norm.cu: the producer writes the q8_1 rows on whatever stream the MUL runs
+  on; consumers are topologically downstream, so the backend's stream/fork-join
+  ordering makes the write visible before any read.
+- mmvq.cu + context: GGML_CUDA_QUANT_STATS=1 counters (onsite vs scratch-served)
+  to measure the dedup effect in the next dedicated window.
+
+Scheduler-level test in the parent repo: qwen4-engine/tests/test_convert_scratch.cpp
+---
+ ggml/src/ggml-cuda/common-context.cuh |  8 ++++++++
+ ggml/src/ggml-cuda/fusion.cu          | 19 +++++++++++++++++--
+ ggml/src/ggml-cuda/fusion.cuh         |  5 ++++-
+ ggml/src/ggml-cuda/ggml-cuda.cu       | 22 ++++++++++++++++++----
+ ggml/src/ggml-cuda/mmvq.cu            |  3 +++
+ ggml/src/ggml-cuda/norm.cu            |  6 +++++-
+ 6 files changed, 55 insertions(+), 8 deletions(-)
+
+diff --git a/ggml/src/ggml-cuda/common-context.cuh b/ggml/src/ggml-cuda/common-context.cuh
+index 5d581c0..013c293 100644
+--- a/ggml/src/ggml-cuda/common-context.cuh
++++ b/ggml/src/ggml-cuda/common-context.cuh
+@@ -197,6 +197,14 @@ struct ggml_backend_cuda_context {
+     // [TAG_CONVERT_SCRATCH] convert scratches written in the current graph_compute call
+     std::vector<ggml_tensor *> convert_written;
+ 
++    // [TAG_CONVERT_SCRATCH] MMVQ activation-quantize stats (GGML_CUDA_QUANT_STATS=1 prints them):
++    //   quant_onsite  = activations quantized inside the matmul op (one quantize kernel per matmul)
++    //   quant_scratch = matmuls served from a producer-written q8_1 scratch (dedup hit)
++    // Counted on host-side op dispatch (graph capture / non-graph evals; pure CUDA-graph
++    // replays do not re-dispatch, so steady-state replays are not counted).
++    uint64_t quant_onsite  = 0;
++    uint64_t quant_scratch = 0;
++
+     // at the producer: nrows rows of type were written to the scratch
+     void convert_scratch_set(ggml_tensor * scratch, const int64_t nrows, const ggml_type type) {
+         GGML_ASSERT(nrows > 0 && nrows <= INT32_MAX);
+diff --git a/ggml/src/ggml-cuda/fusion.cu b/ggml/src/ggml-cuda/fusion.cu
+index 450c4f0..60be5da 100644
+--- a/ggml/src/ggml-cuda/fusion.cu
++++ b/ggml/src/ggml-cuda/fusion.cu
+@@ -2773,7 +2773,7 @@ static int ggml_cuda_convert_chain_end(const ggml_cgraph * cgraph, int j) {
+     return end;
+ }
+ 
+-void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params) {
++void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params, bool whole_graph_lifetime) {
+     static const bool enabled = [] {
+         const char * env = getenv("GGML_CUDA_CONVERT_SCRATCH");
+         return env == nullptr || atoi(env) != 0;
+@@ -2823,6 +2823,15 @@ void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_opti
+         }
+     }
+ 
++    static const bool convert_debug = getenv("GGML_CUDA_CONVERT_DEBUG") != nullptr;
++    if (convert_debug) {
++        fprintf(stderr, "convert_dbg: producers=%zu\n", producers.size());
++        for (const auto & [producer, info] : producers) {
++            fprintf(stderr, "convert_dbg:   producer ne0=%lld last=%d\n",
++                    (long long) producer->ne[0], info.last);
++        }
++    }
++
+     for (auto & [producer, info] : producers) {
+         if (info.last < 0) {
+             continue;
+@@ -2830,7 +2839,13 @@ void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_opti
+         // sized for the largest MMVQ batch, so the size does not depend on the batch size
+         const int64_t ne0_padded = GGML_PAD(producer->ne[0], MATRIX_ROW_PADDING);
+         const size_t  nbytes     = (size_t) MMVQ_MAX_BATCH_SIZE * ne0_padded/QK8_1 * sizeof(block_q8_1);
+-        ggml_tensor * scratch = params->add_scratch(params->user_data, nbytes, cgraph->nodes[info.norm], cgraph->nodes[info.last]);
++        // under concurrent-stream reordering a matmul can be moved past the
++        // node-range scratch end; with graph optimization on, keep the scratch
++        // for the whole graph so no reader can outlive it
++        ggml_tensor * last_node = whole_graph_lifetime
++                ? cgraph->nodes[cgraph->n_nodes - 1]
++                : cgraph->nodes[info.last];
++        ggml_tensor * scratch = params->add_scratch(params->user_data, nbytes, cgraph->nodes[info.norm], last_node);
+         const_cast<ggml_tensor *>(producer)->extra = scratch;
+         scratch->extra = const_cast<ggml_tensor *>(producer);
+     }
+diff --git a/ggml/src/ggml-cuda/fusion.cuh b/ggml/src/ggml-cuda/fusion.cuh
+index 5756178..e11ef90 100644
+--- a/ggml/src/ggml-cuda/fusion.cuh
++++ b/ggml/src/ggml-cuda/fusion.cuh
+@@ -33,7 +33,10 @@ int ggml_cuda_try_fuse(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgrap
+ void ggml_cuda_fusion_add_alloc_deps(ggml_backend_cuda_context * cuda_ctx, ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params);
+ 
+ // [TAG_CONVERT_SCRATCH] reserve the converted copy of producer outputs read by quantized matmuls (called from graph_optimize)
+-void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params);
++// whole_graph_lifetime: keep the scratch until the end of the graph instead of
++// freeing it after the last reader — required under concurrent-stream reordering
++// (GGML_CUDA_GRAPH_OPT=1), which can move matmuls past a node-range scratch end.
++void ggml_cuda_convert_add_scratch(ggml_cgraph * cgraph, ggml_backend_graph_optimize_params * params, bool whole_graph_lifetime);
+ 
+ // [TAG_CONVERT_SCRATCH] the rows of src1 as type, written by its producer in this evaluation, or nullptr
+ const void * ggml_cuda_convert_lookup(const ggml_backend_cuda_context & ctx, const ggml_tensor * src1, ggml_type type);
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index bb8bbac..202c25a 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -2969,6 +2969,18 @@ static enum ggml_status ggml_backend_cuda_graph_compute(ggml_backend_t backend,
+ 
+     ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
+ 
++    ggml_cuda_graph_evaluate_and_capture(cuda_ctx, cgraph, use_cuda_graph, cuda_graph_update_required, graph_key);
++
++    // [TAG_CONVERT_SCRATCH]
++    // MMVQ activation-quantize stats (GGML_CUDA_QUANT_STATS=1): onsite = quantize
++    // kernels launched inside matmul ops; scratch = matmuls served from a
++    // producer-written q8_1 scratch (each scratch hit removes one onsite launch).
++    static const bool quant_stats = getenv("GGML_CUDA_QUANT_STATS") != nullptr;
++    if (quant_stats) {
++        fprintf(stderr, "quant_stats: onsite=%llu scratch=%llu\n",
++                (unsigned long long) cuda_ctx->quant_onsite,
++                (unsigned long long) cuda_ctx->quant_scratch);
++    }
+     // [TAG_CONVERT_SCRATCH]
+     cuda_ctx->convert_scratch_clear();
+ 
+@@ -3013,10 +3025,12 @@ static void ggml_backend_cuda_graph_optimize(ggml_backend_t backend, ggml_cgraph
+         // TODO: consolidate fusion paths in graph_optimize and graph_compute
+         ggml_cuda_fusion_add_alloc_deps(cuda_ctx, cgraph, params);
+ 
+-        // the concurrent-stream reordering can move the matmuls past the end of the scratch lifetime
+-        if (!enable_graph_optimization) {
+-            ggml_cuda_convert_add_scratch(cgraph, params);
+-        }
++        // [TAG_CONVERT_SCRATCH] pre-quantized (q8_1) activations shared by the MMVQ
++        // consumers. With graph optimization the scratch lifetime spans the whole
++        // graph: concurrent-stream reordering can move matmuls past the end of a
++        // node-range scratch (the reason this was disabled under GRAPH_OPT); a
++        // whole-graph scratch cannot be outlived.
++        ggml_cuda_convert_add_scratch(cgraph, params, enable_graph_optimization);
+     }
+ 
+ #ifdef USE_CUDA_GRAPH
+diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index e27db82..95a4f3f 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -1765,12 +1765,15 @@ void ggml_cuda_mul_mat_vec_q(
+     const void * src1_q8_1_d = ggml_cuda_convert_lookup(ctx, src1, GGML_TYPE_Q8_1);
+     ggml_cuda_pool_alloc<char> src1_q8_1(ctx.pool());
+     if (src1_q8_1_d == nullptr) {
++        ctx.quant_onsite++;
+         src1_q8_1.alloc(ne13*ne12 * ne11*ne10_padded * sizeof(block_q8_1)/QK8_1);
+         const int64_t s11 = src1->nb[1] / ts_src1;
+         const int64_t s12 = src1->nb[2] / ts_src1;
+         const int64_t s13 = src1->nb[3] / ts_src1;
+         quantize_row_q8_1_cuda(src1->data, src1->type, src1_q8_1.get(), ne10, s11, s12, s13, ne10_padded, ne11, ne12, ne13, stream);
+         src1_q8_1_d = src1_q8_1.get();
++    } else {
++        ctx.quant_scratch++;
+     }
+ 
+     const int64_t s01 = src0->nb[1] / ts_src0;
+diff --git a/ggml/src/ggml-cuda/norm.cu b/ggml/src/ggml-cuda/norm.cu
+index 912903f..0e18095 100644
+--- a/ggml/src/ggml-cuda/norm.cu
++++ b/ggml/src/ggml-cuda/norm.cu
+@@ -998,7 +998,11 @@ void ggml_cuda_op_rms_norm_fused(ggml_backend_cuda_context & ctx, ggml_tensor *
+ 
+     // [TAG_CONVERT_SCRATCH] also write the q8_1 rows for the matmuls linked by graph_optimize
+     ggml_tensor * scratch = ggml_cuda_convert_scratch(mul_tensor);
+-    if (scratch != nullptr && ctx.curr_stream_no == 0) {
++    // The scratch is written by this node on whatever stream it runs on: every
++    // consumer is topologically downstream of the MUL, so the backend's stream /
++    // fork-join ordering makes the write visible before any read (this includes
++    // the concurrent-stream reordering under GGML_CUDA_GRAPH_OPT=1).
++    if (scratch != nullptr) {
+         const int64_t nrows = ne01*ne02*ne03;
+ 
+         rms_norm_convert_dst<block_q8_1> convert;
+-- 
+2.56.1
+
