@@ -76,24 +76,38 @@ pub fn render_lines(app: &App, width: usize) -> Render {
     for (ei, entry) in app.entries.iter().enumerate() {
         match entry.role {
             state::Role::User => {
-                let mut first = true;
-                for w in wrap_owned(&entry.text, width.saturating_sub(6)) {
-                    let prefix = if first { "you> " } else { "      " };
-                    first = false;
-                    lines.push(Line::from(vec![
-                        Span::styled(
-                            prefix,
-                            Style::default().fg(theme::SECONDARY).add_modifier(Modifier::BOLD),
-                        ),
-                        Span::raw(w),
-                    ]));
+                // C++ style: a sent message renders as a full-width composer-like
+                // box — blue ┃ bar + panel bg with padding rows top/bottom — so it
+                // reads as a distinct block rather than inline "you>" text.
+                let panel = theme::PANEL_BG;
+                let bar = || Span::styled("┃", Style::default().fg(theme::SECONDARY));
+                let text_w = width.saturating_sub(4);
+                lines.push(Line::from(vec![
+                    bar(),
+                    Span::styled(
+                        " ".repeat(width.saturating_sub(1)),
+                        Style::default().bg(panel),
+                    ),
+                ]));
+                for w in wrap_owned(&entry.text, text_w) {
+                    let mut spans = vec![
+                        bar(),
+                        Span::styled("  ", Style::default().bg(panel)),
+                        Span::styled(w, Style::default().fg(theme::TEXT).bg(panel)),
+                    ];
+                    let used = 2 + spans[2].content.chars().count();
+                    spans.push(Span::styled(
+                        " ".repeat(width.saturating_sub(1).saturating_sub(used)),
+                        Style::default().bg(panel),
+                    ));
+                    lines.push(Line::from(spans));
                 }
                 if !entry.attachments.is_empty() {
                     let row = lines.len();
-                    let mut spans: Vec<Span> = vec![Span::styled(
-                        "  📎 ",
-                        Style::default().fg(Color::DarkGray),
-                    )];
+                    let mut spans: Vec<Span> = vec![
+                        bar(),
+                        Span::styled("  📎 ", Style::default().fg(theme::DIM).bg(panel)),
+                    ];
                     let mut col = 5usize;
                     for (ci, a) in entry.attachments.iter().enumerate() {
                         let label = if let Some(p) = a.strip_prefix("imagefile:") {
@@ -124,14 +138,22 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                     }
                     lines.push(Line::from(spans));
                 }
+                lines.push(Line::from(vec![
+                    bar(),
+                    Span::styled(
+                        " ".repeat(width.saturating_sub(1)),
+                        Style::default().bg(panel),
+                    ),
+                ]));
+                lines.push(Line::from(Span::raw("")));
             }
             state::Role::Assistant => {
                 if !entry.reasoning.is_empty() {
                     let row = lines.len();
                     let mark = if entry.think_open { "▾" } else { "▸" };
                     lines.push(Line::from(Span::styled(
-                        format!("· Thought {mark} (click or Tab+Enter)"),
-                        Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
+                        format!("{mark} Thought"),
+                        Style::default().fg(theme::LABEL),
                     )));
                     thought_hits.push((row, ei));
                     selectables.push(SelId::Thought(ei));
@@ -326,12 +348,18 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         // composer box + footer), mirroring the legacy C++ TUI.
         draw_welcome(f, app, body);
     } else {
-        let [transcript, composer, status] = Layout::vertical([
+        // Chat view: main pane + optional 30-col right sidebar (C++ parity —
+        // the sidebar carries the session title, context-token usage, license,
+        // and cwd:branch).
+        let side_w = if body.width >= 100 { 30 } else { 0 };
+        let main_w = body.width.saturating_sub(side_w);
+        let main = Rect::new(body.x, body.y, main_w, body.height);
+        let [transcript, composer, footer] = Layout::vertical([
             Constraint::Fill(1),
-            Constraint::Length(3),
+            Constraint::Length(5),
             Constraint::Length(1),
         ])
-        .areas(body);
+        .areas(main);
 
         let width = transcript.width.saturating_sub(2) as usize;
         let render = render_lines(app, width);
@@ -345,42 +373,16 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         let window: Vec<Line> = render.lines[start..end].to_vec();
         f.render_widget(Paragraph::new(window).wrap(Wrap { trim: false }), transcript);
 
-        f.render_widget(
-            Paragraph::new(composer_line(app)).block(Block::bordered().title(" input ")),
-            composer,
-        );
+        draw_composer(f, app, composer);
+        draw_footer(f, app, footer);
 
-        let mode = if app.agent_mode { "build" } else { "plan" };
-        let mic = match app.mic_mode {
-            MicMode::Recording => {
-                let secs = app.mic_start.map(|s| s.elapsed().as_secs()).unwrap_or(0);
-                format!(" · ● {}:{:02}", secs / 60, secs % 60)
-            }
-            MicMode::Transcribing => " · …".to_string(),
-            MicMode::Idle => String::new(),
-        };
-        let ctx = if app.ctx_tokens > 0 {
-            format!(" · {} ({}%)", fmt_k(app.ctx_tokens), app.ctx_tokens * 100 / app.ctx_max.max(1))
-        } else {
-            String::new()
-        };
-        let tail = if app.busy {
-            format!(" · {}", app.status)
-        } else {
-            String::new()
-        };
-        let model = if app.cfg.model.is_empty() {
-            "(server default)"
-        } else {
-            app.cfg.model.as_str()
-        };
-        f.render_widget(
-            Paragraph::new(Line::from(Span::styled(
-                format!(" {mode} · {model}{tail}{mic}{ctx}"),
-                Style::default().fg(theme::DIM),
-            ))),
-            status,
-        );
+        if side_w > 0 {
+            draw_sidebar(
+                f,
+                app,
+                Rect::new(body.x + main_w, body.y, side_w, body.height),
+            );
+        }
     }
 
     if app.mention_open {
@@ -478,6 +480,232 @@ pub fn tab_bar(
     spans.push(Span::styled("+", Style::default().fg(theme::SECONDARY)));
     hits.push((col, col + 1, TabHit::Plus));
     (spans, hits)
+}
+
+/// Comma-grouped integer, e.g. 541729 -> "541,729" (matches the C++ sidebar).
+fn fmt_commas(n: u64) -> String {
+    let s = n.to_string();
+    let bytes: Vec<u8> = s.into_bytes();
+    let mut out = String::with_capacity(bytes.len() + bytes.len() / 3);
+    for (i, b) in bytes.iter().enumerate().rev() {
+        if i != 0 && (bytes.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(*b as char);
+    }
+    out.chars().rev().collect()
+}
+
+/// Composer: a ┃-accented panel box (C++ style) holding the input — or the
+/// "Ask anything…" placeholder when empty — plus a `mode · model` + mic meta
+/// row. Five rows: top pad, input, gap, meta, bottom pad.
+fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
+    let w = area.width as usize;
+    if w < 8 {
+        return;
+    }
+    let inner = w - 1; // content width after the ┃ bar
+    let bg = theme::PANEL_BG;
+    let bar = || Span::styled("┃", Style::default().fg(theme::SECONDARY));
+    let pad = || Span::styled(" ".repeat(inner), Style::default().bg(bg));
+    let mut lines: Vec<Line> = Vec::new();
+
+    lines.push(Line::from(vec![bar(), pad()])); // top padding
+
+    // Input row.
+    let mut input: Vec<Span> = vec![
+        bar(),
+        Span::styled("  ", Style::default().bg(bg)),
+    ];
+    if app.composer.is_empty() {
+        let ph = "Ask anything…  \"Fix a TODO in the codebase\"";
+        let avail = inner.saturating_sub(2);
+        let text: String = ph.chars().take(avail).collect();
+        let text_w = text.chars().count();
+        input.push(Span::styled(
+            text,
+            Style::default().fg(theme::DIM).bg(bg),
+        ));
+        let used = 2 + text_w;
+        input.push(Span::styled(
+            " ".repeat(inner.saturating_sub(used)),
+            Style::default().bg(bg),
+        ));
+    } else {
+        let caret = app.caret.min(app.composer.chars().count());
+        let before: String = app.composer.chars().take(caret).collect();
+        let after: String = app.composer.chars().skip(caret).collect();
+        let before_w = before.chars().count();
+        let after_w = after.chars().count();
+        input.push(Span::styled(
+            before,
+            Style::default().fg(theme::TEXT).bg(bg),
+        ));
+        input.push(Span::styled(
+            " ",
+            Style::default().bg(Color::Gray).fg(Color::Black),
+        ));
+        input.push(Span::styled(
+            after,
+            Style::default().fg(theme::TEXT).bg(bg),
+        ));
+        let used = 2 + before_w + 1 + after_w;
+        input.push(Span::styled(
+            " ".repeat(inner.saturating_sub(used)),
+            Style::default().bg(bg),
+        ));
+    }
+    lines.push(Line::from(input));
+
+    lines.push(Line::from(vec![bar(), pad()])); // gap
+
+    // Meta row: mode · model on the left, mic on the right.
+    let mode = if app.agent_mode { "Build" } else { "Plan" };
+    let model = if app.cfg.model.is_empty() {
+        "(server default)"
+    } else {
+        app.cfg.model.as_str()
+    };
+    let mic = match app.mic_mode {
+        MicMode::Recording => "●",
+        MicMode::Transcribing => "…",
+        MicMode::Idle => "🎤",
+    };
+    let mic_w = if mic == "🎤" { 2 } else { mic.chars().count() };
+    let gap = inner.saturating_sub(
+        2 + mode.chars().count() + 3 + model.chars().count() + mic_w + 2,
+    );
+    lines.push(Line::from(vec![
+        bar(),
+        Span::styled("  ", Style::default().bg(bg)),
+        Span::styled(
+            mode.to_string(),
+            Style::default().fg(theme::PRIMARY).bg(bg),
+        ),
+        Span::styled(" · ", Style::default().fg(theme::DIM).bg(bg)),
+        Span::styled(
+            model.to_string(),
+            Style::default().fg(theme::MUTED).bg(bg),
+        ),
+        Span::styled(" ".repeat(gap), Style::default().bg(bg)),
+        Span::styled(
+            mic.to_string(),
+            Style::default().fg(theme::MUTED).bg(bg),
+        ),
+        Span::styled("  ", Style::default().bg(bg)),
+    ]));
+
+    lines.push(Line::from(vec![bar(), pad()])); // bottom padding
+
+    f.render_widget(Paragraph::new(lines), area);
+}
+
+/// Footer: token usage on the left, busy status when streaming, key hints on
+/// the right (C++ parity).
+fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
+    let w = area.width as usize;
+    let usage = if app.ctx_tokens > 0 {
+        format!(
+            "{} ({}%)",
+            fmt_commas(app.ctx_tokens),
+            app.ctx_tokens * 100 / app.ctx_max.max(1)
+        )
+    } else {
+        String::new()
+    };
+    let hints = "shift+tab agents   / commands   @ files   ctrl+p";
+    let mut spans = vec![Span::styled(
+        usage.clone(),
+        Style::default().fg(theme::TEXT),
+    )];
+    let mut left_w = usage.chars().count();
+    if app.busy {
+        let status = if app.status.is_empty() {
+            "Thinking…"
+        } else {
+            app.status.as_str()
+        };
+        spans.push(Span::styled(
+            format!("  {status}  "),
+            Style::default().fg(theme::MUTED),
+        ));
+        left_w += status.chars().count() + 4;
+    }
+    let hints_w = hints.chars().count();
+    if w >= left_w + hints_w + 2 {
+        let gap = w - left_w - hints_w;
+        spans.push(Span::raw(" ".repeat(gap)));
+        spans.push(Span::styled(
+            hints.to_string(),
+            Style::default().fg(theme::DIM),
+        ));
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), area);
+}
+
+/// Right-hand sidebar: session title, context-token usage, license notice, and
+/// cwd:branch — on the darker sidebar background (C++ parity).
+fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
+    let w = area.width as usize;
+    if w < 8 {
+        return;
+    }
+    let h = area.height as usize;
+    let bg = theme::SIDEBAR_BG;
+    let text_w = w.saturating_sub(4);
+    let row = |content: String, fg: Color, bold: bool| -> Line<'static> {
+        let mut style = Style::default().fg(fg).bg(bg);
+        if bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        let content_w = content.chars().count();
+        let mut spans = vec![Span::styled("  ", Style::default().bg(bg))];
+        spans.push(Span::styled(content, style));
+        spans.push(Span::styled(
+            " ".repeat(w.saturating_sub(2 + content_w)),
+            Style::default().bg(bg),
+        ));
+        Line::from(spans)
+    };
+
+    let mut lines: Vec<Line> = Vec::new();
+    let title = app
+        .tabs
+        .get(app.active)
+        .map(|t| t.title.clone())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| "New session".to_string());
+    for l in wrap_owned(&title, text_w) {
+        lines.push(row(l, theme::TEXT, true));
+    }
+    lines.push(row(String::new(), theme::TEXT, false));
+    lines.push(row("Context".to_string(), theme::DIM, false));
+    lines.push(row(
+        format!("{} tokens", fmt_commas(app.ctx_tokens)),
+        theme::TEXT,
+        false,
+    ));
+    if app.ctx_max > 0 {
+        lines.push(row(
+            format!("{}% used", app.ctx_tokens * 100 / app.ctx_max),
+            theme::TEXT,
+            false,
+        ));
+    }
+
+    let license = "Sophia Code is Sophia Business License 1.0 (SBL-1.0) by Bob Reyes @oliverbob on github. Non-commercial or small business use only for companies not exceeding $1M capital. For usage beyond $1M business, requires an enterprise license.";
+    let lic_lines = wrap_owned(license, text_w);
+    let cwd = welcome_cwd();
+    let blanks = h.saturating_sub(lines.len() + lic_lines.len() + 1);
+    for _ in 0..blanks {
+        lines.push(row(String::new(), theme::DIM, false));
+    }
+    for l in lic_lines {
+        lines.push(row(l, theme::DIM, false));
+    }
+    lines.push(row(cwd, theme::DIM, false));
+
+    f.render_widget(Paragraph::new(lines), area);
 }
 
 /// The opencode-style welcome view: centered wordmark in the upper third, a
@@ -691,17 +919,6 @@ fn read_head(head: &std::path::Path) -> Option<String> {
         .trim()
         .strip_prefix("ref: refs/heads/")
         .map(|b| b.to_string())
-}
-
-fn composer_line(app: &App) -> Line<'static> {
-    let caret = app.caret.min(app.composer.chars().count());
-    let before: String = app.composer.chars().take(caret).collect();
-    let after: String = app.composer.chars().skip(caret).collect();
-    Line::from(vec![
-        Span::raw(before),
-        Span::styled(" ", Style::default().bg(Color::Gray).fg(Color::Black)),
-        Span::raw(after),
-    ])
 }
 
 fn fmt_k(v: u64) -> String {
