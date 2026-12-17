@@ -178,6 +178,10 @@ direct test of the serialization hypothesis. `scripts/concurrency_ab.sh` A/Bs
 tg tok/s off vs on (guarded on >=22000 MiB free; needs seppia + the 4 VRAM
 holders stopped, recover-wrapped).
 
+**Measured (2026-12-17, recover-wrapped A/B):** GGML_OPT on vs off =
+decode **155.2 vs 141.5 t/s (+9.7%)**, prefill **263.6 vs 183.8 (+43%)**.
+Confirms serialization; bake into serve defaults as a no-code lever.
+
 ## Consolidated read (2026-12-17)
 
 Per-class the stack is near parity or we win; the 1.47x wall gap is mostly

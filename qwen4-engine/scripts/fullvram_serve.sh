@@ -28,6 +28,9 @@ CTX="${CTX:-8192}"
 # the parity-window winner (df2-kvq8-dq8 164.5 vs df2-f16 155.6 tok/s median).
 # A/B against f16 with: KVFLAGS="-ctk f16 -ctv f16" ./scripts/fullvram_serve.sh df2
 KVFLAGS="${KVFLAGS:--ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0}"
+# concurrent-stream graph: overlap independent ops on up to 8 streams.
+# Measured +9.7% decode / +43% prefill (2026-12-17). Override with GGML_CUDA_GRAPH_OPT=0.
+export GGML_CUDA_GRAPH_OPT="${GGML_CUDA_GRAPH_OPT:-1}"
 
 # ---- stop mode: kill whatever is serving on $PORT, touch nothing else ----
 if [ "$MODE" = stop ]; then
