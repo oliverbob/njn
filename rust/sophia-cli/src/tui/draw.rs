@@ -73,6 +73,9 @@ pub fn render_lines(app: &App, width: usize) -> Render {
     let mut attach_hits = Vec::new();
     let mut selectables: Vec<SelId> = Vec::new();
 
+    // A little breathing room between the tab bar and the first message.
+    lines.push(Line::from(""));
+
     for (ei, entry) in app.entries.iter().enumerate() {
         match entry.role {
             state::Role::User => {
