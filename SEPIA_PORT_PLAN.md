@@ -192,8 +192,11 @@ Live seppia dflash2 reads 411.5 on the agent suite (practical target > plain).
 **Op histogram (GGML_CUDA_OP_HIST, in ignored llama.cpp checkout):** per decode
 step = 5405 nodes: 515 MUL_MAT + 120 MUL_MAT_ID + 214 norm. The ~453/token
 quantize_q8_1 are one per q8_0 dense matmul (activation re-quantized per matmul).
-Fix = route decode q8_0 matmuls through the vec path (fuses quantize) or
-quantize-once; that removes the 0.47 ms/tok overhead class.
+Correction: mmvq.cu:1772 quantizes each matmul's activation once (not a wasted
+re-quantize) - ~453 matmuls/tok => ~453 quantizes, inherent to a
+quantized-activation GEMV. seppia's edge is its s8tc TC GEMV fuses the quantize
+into the kernel + int8 tensor-core dots. So the remaining lever is porting the
+s8tc fused TC GEMV (large), not a dispatch tweak.
 
 ## Consolidated read (2026-12-17)
 
