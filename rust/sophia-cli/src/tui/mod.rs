@@ -934,8 +934,17 @@ impl App {
         }
         match k.code {
             KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                // Ctrl-C: cancel an in-flight generation; otherwise clear the
+                // composer; quit when idle with nothing typed. Matches the C++
+                // TUI, where ctrl-c clears the input and quits if it's empty.
                 if self.busy {
                     self.cancel();
+                } else if !self.composer.is_empty() {
+                    self.push_undo();
+                    self.composer.clear();
+                    self.caret = 0;
+                } else {
+                    self.quit = true;
                 }
             }
             KeyCode::Char('d') if k.modifiers.contains(KeyModifiers::CONTROL) => {

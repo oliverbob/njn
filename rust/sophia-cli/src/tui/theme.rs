@@ -84,45 +84,27 @@ fn logo_spans(row: &str, fg: Color, bold: bool) -> Vec<Span<'static>> {
     spans
 }
 
-fn centered(text: &str, width: usize, style: Style) -> Line<'static> {
-    let pad = width.saturating_sub(text.chars().count()) / 2;
-    Line::from(vec![
-        Span::raw(" ".repeat(pad)),
-        Span::styled(text.to_string(), style),
-    ])
-}
-
-/// The opencode-style welcome: centered wordmark, tagline, and key hints.
-/// Rendered in the transcript area while the session has no entries yet.
-pub fn welcome(width: usize) -> Vec<Line<'static>> {
-    let mut block_w = 0usize;
-    for r in 0..4 {
-        let lw = LOGO_LEFT[r].chars().count().max(LEFT_PAD);
-        let rw = LOGO_RIGHT[r].chars().count();
-        block_w = block_w.max(lw + 1 + rw);
-    }
-
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    for r in 0..4 {
-        let pad = width.saturating_sub(block_w) / 2;
-        let mut spans: Vec<Span<'static>> = vec![Span::raw(" ".repeat(pad))];
-        spans.extend(logo_spans(LOGO_LEFT[r], DIM, false));
-        let lw = LOGO_LEFT[r].chars().count();
-        if lw < LEFT_PAD {
-            spans.push(Span::raw(" ".repeat(LEFT_PAD - lw)));
-        }
-        spans.push(Span::raw(" "));
-        spans.extend(logo_spans(LOGO_RIGHT[r], TEXT, true));
-        lines.push(Line::from(spans));
-    }
-
-    lines.push(Line::from(Span::raw("")));
-    lines.push(centered("sophia code", width, Style::default().fg(MUTED)));
-    lines.push(Line::from(Span::raw("")));
-    lines.push(centered(
-        "type to chat   ·   / commands   ·   @ mentions   ·   Ctrl-T new tab",
-        width,
-        Style::default().fg(DIM),
-    ));
-    lines
+/// The centered SOPHIA wordmark (4 rows) as standalone lines, with the
+/// horizontal centering baked in. Used by the welcome view.
+pub fn logo_lines(width: usize) -> Vec<Line<'static>> {
+    let block_w = (0..4)
+        .map(|r| {
+            LOGO_LEFT[r].chars().count().max(LEFT_PAD) + 1 + LOGO_RIGHT[r].chars().count()
+        })
+        .max()
+        .unwrap_or(LEFT_PAD + 20);
+    let pad = width.saturating_sub(block_w) / 2;
+    (0..4)
+        .map(|r| {
+            let mut spans: Vec<Span<'static>> = vec![Span::raw(" ".repeat(pad))];
+            spans.extend(logo_spans(LOGO_LEFT[r], DIM, false));
+            let lw = LOGO_LEFT[r].chars().count();
+            if lw < LEFT_PAD {
+                spans.push(Span::raw(" ".repeat(LEFT_PAD - lw)));
+            }
+            spans.push(Span::raw(" "));
+            spans.extend(logo_spans(LOGO_RIGHT[r], TEXT, true));
+            Line::from(spans)
+        })
+        .collect()
 }

@@ -307,14 +307,9 @@ fn text_line(text: &str) -> (Line<'static>, Vec<String>) {
 
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
-    let [tabbar, transcript, composer, status] = Layout::vertical([
-        Constraint::Length(1),
-        Constraint::Fill(1),
-        Constraint::Length(3),
-        Constraint::Length(1),
-    ])
-    .areas(area);
 
+    // Tab bar (top row, always shown).
+    let tabbar = Rect::new(area.x, area.y, area.width, 1);
     let mut spans: Vec<Span> = Vec::new();
     let widths = state::tab_widths(&app.tabs);
     for (i, tab) in app.tabs.iter().enumerate() {
@@ -336,24 +331,26 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     }
     f.render_widget(Paragraph::new(Line::from(spans)), tabbar);
 
-    let width = transcript.width.saturating_sub(2) as usize;
+    let body = Rect::new(
+        area.x,
+        area.y + 1,
+        area.width,
+        area.height.saturating_sub(1),
+    );
+
     if app.entries.is_empty() {
-        // opencode-style welcome: centered wordmark + hints while the session
-        // has no messages yet (mirrors the legacy C++ TUI welcome view).
-        let wl = theme::welcome(transcript.width as usize);
-        let h = (wl.len() as u16).min(transcript.height);
-        let y = transcript.y + transcript.height.saturating_sub(h) / 2;
-        app.selectable_ids.clear();
-        f.render_widget(
-            Paragraph::new(wl),
-            Rect {
-                x: transcript.x,
-                y,
-                width: transcript.width,
-                height: h,
-            },
-        );
+        // Fresh session: the welcome view owns the whole screen (wordmark +
+        // composer box + footer), mirroring the legacy C++ TUI.
+        draw_welcome(f, app, body);
     } else {
+        let [transcript, composer, status] = Layout::vertical([
+            Constraint::Fill(1),
+            Constraint::Length(3),
+            Constraint::Length(1),
+        ])
+        .areas(body);
+
+        let width = transcript.width.saturating_sub(2) as usize;
         let render = render_lines(app, width);
         let total = render.lines.len();
         let visible = transcript.height as usize;
@@ -364,6 +361,43 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         let end = (start + visible).min(total);
         let window: Vec<Line> = render.lines[start..end].to_vec();
         f.render_widget(Paragraph::new(window).wrap(Wrap { trim: false }), transcript);
+
+        f.render_widget(
+            Paragraph::new(composer_line(app)).block(Block::bordered().title(" input ")),
+            composer,
+        );
+
+        let mode = if app.agent_mode { "build" } else { "plan" };
+        let mic = match app.mic_mode {
+            MicMode::Recording => {
+                let secs = app.mic_start.map(|s| s.elapsed().as_secs()).unwrap_or(0);
+                format!(" · ● {}:{:02}", secs / 60, secs % 60)
+            }
+            MicMode::Transcribing => " · …".to_string(),
+            MicMode::Idle => String::new(),
+        };
+        let ctx = if app.ctx_tokens > 0 {
+            format!(" · {} ({}%)", fmt_k(app.ctx_tokens), app.ctx_tokens * 100 / app.ctx_max.max(1))
+        } else {
+            String::new()
+        };
+        let tail = if app.busy {
+            format!(" · {}", app.status)
+        } else {
+            String::new()
+        };
+        let model = if app.cfg.model.is_empty() {
+            "(server default)"
+        } else {
+            app.cfg.model.as_str()
+        };
+        f.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                format!(" {mode} · {model}{tail}{mic}{ctx}"),
+                Style::default().fg(theme::DIM),
+            ))),
+            status,
+        );
     }
 
     if app.mention_open {
@@ -397,43 +431,173 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             area,
         );
     }
+}
 
-    f.render_widget(
-        Paragraph::new(composer_line(app)).block(Block::bordered().title(" input ")),
-        composer,
-    );
+/// The opencode-style welcome view: centered wordmark in the upper third, a
+/// composer box (blue ┃ accent + panel bg) with the "Ask anything…" placeholder
+/// or the live input, a `mode · model` meta line, a cwd+hints footer, and a
+/// version badge bottom-right. Mirrors the legacy C++ TUI welcome.
+#[allow(non_snake_case)] // W/H mirror the C++ reference's width/height locals
+fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
+    let W = area.width as usize;
+    let H = area.height as usize;
+    app.selectable_ids.clear();
+    if W < 12 || H < 12 {
+        return;
+    }
+    let accent = || Style::default().fg(theme::SECONDARY);
+    let panel = || Style::default().bg(theme::PANEL_BG);
 
-    let mode = if app.agent_mode { "build" } else { "plan" };
-    let mic = match app.mic_mode {
-        MicMode::Recording => {
-            let secs = app.mic_start.map(|s| s.elapsed().as_secs()).unwrap_or(0);
-            format!(" · ● {}:{:02}", secs / 60, secs % 60)
+    // Wordmark, upper third (C++ ltop = (H - 8) / 3).
+    let ltop = H.saturating_sub(8) / 3;
+    for (r, line) in theme::logo_lines(W).into_iter().enumerate() {
+        let y = area.y + ltop as u16 + r as u16;
+        if y < area.y + area.height {
+            f.render_widget(
+                Paragraph::new(line),
+                Rect::new(area.x, y, area.width, 1),
+            );
         }
-        MicMode::Transcribing => " · …".to_string(),
-        MicMode::Idle => String::new(),
+    }
+
+    // Composer box (C++ ctop = ltop + 7).
+    let cw = std::cmp::min(W.saturating_sub(8), 72);
+    let cl = W.saturating_sub(cw) / 2;
+    let ctop = ltop + 7;
+    let inner = cw.saturating_sub(1); // panel content width after the ┃
+
+    let mut box_lines: Vec<Line<'static>> = Vec::new();
+    let row = |content: Vec<Span<'static>>| -> Line<'static> {
+        let mut spans = vec![Span::raw(" ".repeat(cl)), Span::styled("┃", accent())];
+        spans.extend(content);
+        Line::from(spans)
     };
-    let ctx = if app.ctx_tokens > 0 {
-        format!(" · {} ({}%)", fmt_k(app.ctx_tokens), app.ctx_tokens * 100 / app.ctx_max.max(1))
+    let fill = || row(vec![Span::styled(" ".repeat(inner), panel())]);
+
+    box_lines.push(fill()); // top accent
+    if app.composer.is_empty() {
+        let ph = "Ask anything…  \"What is the tech stack of this project?\"";
+        let avail = inner.saturating_sub(2);
+        let text: String = ph.chars().take(avail).collect();
+        let used = 2 + text.chars().count();
+        box_lines.push(row(vec![
+            Span::styled("  ", panel()),
+            Span::styled(
+                text,
+                Style::default().fg(theme::DIM).bg(theme::PANEL_BG),
+            ),
+            Span::styled(" ".repeat(inner.saturating_sub(used)), panel()),
+        ]));
     } else {
-        String::new()
-    };
-    let tail = if app.busy {
-        format!(" · {}", app.status)
-    } else {
-        String::new()
-    };
+        let caret = app.caret.min(app.composer.chars().count());
+        let before: String = app.composer.chars().take(caret).collect();
+        let after: String = app.composer.chars().skip(caret).collect();
+        let used = 2 + before.chars().count() + 1 + after.chars().count();
+        box_lines.push(row(vec![
+            Span::styled("  ", panel()),
+            Span::styled(
+                before,
+                Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
+            ),
+            Span::styled(" ", Style::default().bg(Color::Gray).fg(Color::Black)),
+            Span::styled(
+                after,
+                Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
+            ),
+            Span::styled(" ".repeat(inner.saturating_sub(used)), panel()),
+        ]));
+    }
+    box_lines.push(fill()); // mid accent
+    let mode = if app.agent_mode { "Build" } else { "Plan" };
     let model = if app.cfg.model.is_empty() {
         "(server default)"
     } else {
         app.cfg.model.as_str()
     };
-    f.render_widget(
-        Paragraph::new(Line::from(Span::styled(
-            format!(" {mode} · {model}{tail}{mic}{ctx}"),
-            Style::default().fg(theme::DIM),
-        ))),
-        status,
-    );
+    let mic = match app.mic_mode {
+        MicMode::Recording => "●",
+        MicMode::Transcribing => "…",
+        MicMode::Idle => "🎤",
+    };
+    box_lines.push(row(vec![
+        Span::styled("  ", panel()),
+        Span::styled(
+            mode.to_string(),
+            Style::default().fg(theme::RED).bg(theme::PANEL_BG),
+        ),
+        Span::styled(" · ", Style::default().fg(theme::DIM).bg(theme::PANEL_BG)),
+        Span::styled(
+            model.to_string(),
+            Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
+        ),
+        Span::styled(
+            format!("  {mic}"),
+            Style::default().fg(theme::MUTED).bg(theme::PANEL_BG),
+        ),
+    ]));
+    box_lines.push(fill()); // bottom accent
+
+    let nbox = box_lines.len();
+    for (i, line) in box_lines.into_iter().enumerate() {
+        let y = area.y + ctop as u16 + i as u16;
+        if y < area.y + area.height {
+            f.render_widget(Paragraph::new(line), Rect::new(area.x, y, area.width, 1));
+        }
+    }
+
+    // Footer: cwd(:branch) left, key hints right (within the composer width).
+    let footer_y = area.y + (ctop + nbox) as u16;
+    if footer_y < area.y + area.height {
+        let loc = welcome_cwd();
+        let loc_w = loc.chars().count();
+        let hints = "shift+tab agents   / commands   @ files   ctrl+p";
+        let mut fspans = vec![
+            Span::raw(" ".repeat(cl)),
+            Span::styled(loc, Style::default().fg(theme::DIM)),
+        ];
+        let hints_w = hints.chars().count();
+        if cw >= loc_w + hints_w + 2 {
+            fspans.push(Span::raw(" ".repeat(cw - loc_w - hints_w)));
+            fspans.push(Span::styled(hints.to_string(), Style::default().fg(theme::DIM)));
+        }
+        f.render_widget(
+            Paragraph::new(Line::from(fspans)),
+            Rect::new(area.x, footer_y, area.width, 1),
+        );
+    }
+
+    // Version badge, bottom-right.
+    let ver = env!("CARGO_PKG_VERSION");
+    if W >= 64 && H >= 1 {
+        let vy = area.y + H as u16 - 1;
+        let col = W.saturating_sub(2 + ver.chars().count());
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::raw(" ".repeat(col)),
+                Span::styled(ver.to_string(), Style::default().fg(theme::DIM)),
+            ])),
+            Rect::new(area.x, vy, area.width, 1),
+        );
+    }
+}
+
+/// Current directory (home-abbreviated) plus the git branch, if any — the
+/// welcome footer's left-hand label.
+fn welcome_cwd() -> String {
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut out = cwd.to_string_lossy().to_string();
+    if let Ok(home) = std::env::var("HOME") {
+        if let Some(rest) = out.strip_prefix(home.as_str()) {
+            out = format!("~{rest}");
+        }
+    }
+    if let Ok(head) = std::fs::read_to_string(cwd.join(".git/HEAD")) {
+        let head = head.trim();
+        if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
+            out = format!("{out}:{branch}");
+        }
+    }
+    out
 }
 
 fn composer_line(app: &App) -> Line<'static> {
