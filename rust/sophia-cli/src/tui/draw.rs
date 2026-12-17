@@ -202,6 +202,69 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                 }
                             }
                         }
+                        md::Block::Heading { level, text } => {
+                            let style = match level {
+                                1..=2 => Style::default()
+                                    .fg(theme::PRIMARY)
+                                    .add_modifier(Modifier::BOLD),
+                                3 => Style::default()
+                                    .fg(theme::ACCENT)
+                                    .add_modifier(Modifier::BOLD),
+                                _ => Style::default()
+                                    .fg(theme::TEXT)
+                                    .add_modifier(Modifier::BOLD),
+                            };
+                            for w in wrap_owned(&text, width) {
+                                lines.push(Line::from(Span::styled(w, style)));
+                            }
+                        }
+                        md::Block::HRule => {
+                            let rule = "─".repeat(width.min(100));
+                            lines.push(Line::from(Span::styled(
+                                rule,
+                                Style::default().fg(theme::DIM),
+                            )));
+                        }
+                        md::Block::Quote(qlines) => {
+                            for q in qlines {
+                                for w in wrap_owned(&q, width.saturating_sub(2)) {
+                                    lines.push(Line::from(vec![
+                                        Span::styled(
+                                            "▎ ",
+                                            Style::default().fg(theme::ACCENT),
+                                        ),
+                                        Span::styled(
+                                            w,
+                                            Style::default().fg(theme::MUTED),
+                                        ),
+                                    ]));
+                                }
+                            }
+                        }
+                        md::Block::List { items } => {
+                            for (marker, indent, content) in &items {
+                                let ind = (*indent).min(width.saturating_sub(4));
+                                let pad = " ".repeat(ind);
+                                let avail = width
+                                    .saturating_sub(ind + marker.chars().count() + 1)
+                                    .max(4);
+                                for (k, w) in wrap_owned(content, avail).iter().enumerate() {
+                                    let mut spans = vec![Span::styled(
+                                        if k == 0 {
+                                            format!("{pad}{marker} ")
+                                        } else {
+                                            format!("{pad}  ")
+                                        },
+                                        Style::default().fg(theme::SECONDARY),
+                                    )];
+                                    spans.extend(md::md_line(w, Style::default()));
+                                    lines.push(Line::from(spans));
+                                }
+                            }
+                        }
+                        md::Block::Table { rows } => {
+                            lines.extend(render_table(&rows, width));
+                        }
                     }
                 }
                 if !entry.tools.is_empty() {
@@ -287,6 +350,86 @@ pub fn render_lines(app: &App, width: usize) -> Render {
         attach_hits,
         selectables,
     }
+}
+
+/// Render a markdown table as a bordered grid that fits `width` columns.
+fn render_table(rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
+    if rows.is_empty() {
+        return Vec::new();
+    }
+    let ncols = rows.iter().map(|r| r.len()).max().unwrap_or(0);
+    if ncols == 0 {
+        return Vec::new();
+    }
+    // Natural column widths (content + 2 padding), min 3.
+    let mut colw: Vec<usize> = vec![3; ncols];
+    for r in rows {
+        for (c, cell) in r.iter().enumerate() {
+            if c < ncols {
+                colw[c] = colw[c].max(cell.chars().count() + 2);
+            }
+        }
+    }
+    // Shrink the widest column until the table fits.
+    while width > ncols + 1 {
+        let total: usize = colw.iter().sum::<usize>() + ncols + 1;
+        if total <= width {
+            break;
+        }
+        let widest = colw
+            .iter()
+            .enumerate()
+            .max_by_key(|&(_, w)| w)
+            .map(|(i, _)| i);
+        match widest {
+            Some(wi) if colw[wi] > 3 => colw[wi] -= 1,
+            _ => break,
+        }
+    }
+    let mut out: Vec<Line<'static>> = Vec::new();
+    let hline = |l: &str, m: &str, r: &str| -> Line<'static> {
+        let mut s = String::from(l);
+        for (i, w) in colw.iter().enumerate() {
+            s.push_str(&"─".repeat(*w));
+            s.push_str(if i + 1 == colw.len() { r } else { m });
+        }
+        Line::from(Span::styled(s, Style::default().fg(theme::DIM)))
+    };
+    out.push(hline("┌", "┬", "┐"));
+    for (ri, row) in rows.iter().enumerate() {
+        let mut spans: Vec<Span> =
+            vec![Span::styled("│", Style::default().fg(theme::DIM))];
+        for (c, w) in colw.iter().enumerate() {
+            let cell = row.get(c).map(|s| s.as_str()).unwrap_or("");
+            let avail = w.saturating_sub(2);
+            let text: String = if cell.chars().count() > avail {
+                let mut t: String = cell.chars().take(avail.saturating_sub(1)).collect();
+                t.push('…');
+                t
+            } else {
+                cell.to_string()
+            };
+            let pad = avail.saturating_sub(text.chars().count());
+            let style = if ri == 0 {
+                Style::default()
+                    .fg(theme::TEXT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme::TEXT)
+            };
+            spans.push(Span::styled(
+                format!(" {text}{} ", " ".repeat(pad)),
+                style,
+            ));
+            spans.push(Span::styled("│", Style::default().fg(theme::DIM)));
+        }
+        out.push(Line::from(spans));
+        if ri == 0 {
+            out.push(hline("├", "┼", "┤"));
+        }
+    }
+    out.push(hline("└", "┴", "┘"));
+    out
 }
 
 fn text_line(text: &str) -> (Line<'static>, Vec<String>) {
