@@ -101,6 +101,7 @@ pub struct App {
     scroll: u16,
     agent_mode: bool,
     busy: bool,
+    blink: bool,
     status: String,
     quit: bool,
     closed: bool,
@@ -160,6 +161,7 @@ impl App {
             scroll: 0,
             agent_mode: false,
             busy: false,
+            blink: true,
             status: String::new(),
             quit: false,
             closed: true,
@@ -1240,6 +1242,8 @@ async fn run_app(
     events: &mut crossterm::event::EventStream,
 ) -> Result<()> {
     use tokio_stream::StreamExt;
+    let mut blink_ticker = tokio::time::interval(std::time::Duration::from_millis(500));
+    blink_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         terminal.draw(|f| {
             app.term_w = f.area().width;
@@ -1260,6 +1264,9 @@ async fn run_app(
                     Some(Ok(crossterm::event::Event::Paste(s))) => app.handle_paste(&s),
                     _ => {}
                 }
+            }
+            _ = blink_ticker.tick() => {
+                app.blink = !app.blink;
             }
         }
         if app.quit {

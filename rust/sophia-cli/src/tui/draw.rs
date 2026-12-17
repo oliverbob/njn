@@ -543,7 +543,11 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
         ));
         input.push(Span::styled(
             " ",
-            Style::default().bg(Color::Gray).fg(Color::Black),
+            if app.blink {
+                Style::default().bg(Color::Gray).fg(Color::Black)
+            } else {
+                Style::default()
+            },
         ));
         input.push(Span::styled(
             after,
@@ -774,7 +778,14 @@ fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
                 before,
                 Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
             ),
-            Span::styled(" ", Style::default().bg(Color::Gray).fg(Color::Black)),
+            Span::styled(
+                " ",
+                if app.blink {
+                    Style::default().bg(Color::Gray).fg(Color::Black)
+                } else {
+                    Style::default()
+                },
+            ),
             Span::styled(
                 after,
                 Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
