@@ -109,6 +109,8 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                         Span::styled("  📎 ", Style::default().fg(theme::DIM).bg(panel)),
                     ];
                     let mut col = 5usize;
+                    // display columns used so far: ┃(1) + "  📎 "(5, emoji=2)
+                    let mut used = 6usize;
                     for (ci, a) in entry.attachments.iter().enumerate() {
                         // (label, fg, bg) per attachment kind. Clipboard text
                         // matches the composer's blue [Text · N lines] chip;
@@ -155,7 +157,17 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                             Style::default().fg(fg).bg(bg),
                         ));
                         col += label.chars().count() + 2;
+                        used += 2 + label.chars().count();
                         attach_hits.push((row, ei, ci, start, label.chars().count() + 2));
+                    }
+                    // Extend the panel bg across the full row so the attachment
+                    // line matches the text rows above/below (no bg gap at right).
+                    let pad = width.saturating_sub(used);
+                    if pad > 0 {
+                        spans.push(Span::styled(
+                            " ".repeat(pad),
+                            Style::default().bg(panel),
+                        ));
                     }
                     lines.push(Line::from(spans));
                 }
