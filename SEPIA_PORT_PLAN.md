@@ -44,6 +44,30 @@ permit personal use; this repo's local hub keeps artifacts local anyway.
 - Log every port + regression in `qwen4-engine/GOAL.md` table; commit; push to
   `origin` (~/localhub/njn).
 
+## Target sheet — sophia `engine/prof_eager.sqlite` (eager capture, digested 2026-12-17)
+
+| kernel | total ms | calls | avg us | role |
+|---|---|---|---|---|
+| gemm_iq4xs_kernel<8> | 1977.6 | 5680 | 348 | INT4 tensor-core GEMM (dominant) |
+| repack_iq4xs_kernel | 1410.0 | 80 | 17625 | **one-time startup repack** |
+| gemm_inout_q_kernel<8> | 757.3 | 6300 | 120 | in/out quantized GEMM |
+| repack_q4k_kernel | 646.3 | 40 | 16159 | **one-time startup repack** |
+| gemm_q4k_kernel<8> | 508.1 | 2840 | 179 | Q4_K TC GEMM |
+| gemm_inout_q_kernel<13> | 473.8 | 1890 | 251 | attn-path GEMM (type 13) |
+| grouped_moe_gemm_kernel<8> | 471.4 | 8520 | 55 | grouped MoE GEMM (decode unit) |
+| hc_norm_down + hc_up_mix | 470.1 | 11502 | — | hyper-connection pair |
+| gdn_recur_b_kernel | 200.9 | 1890 | 106 | GDN recurrence |
+| qsa_select_b + qsa_attend_b | 241.8 | 1260 | — | QSA attention |
+| moe_route_topk_b | 109.0 | 2520 | 43 | routing |
+| gemv_inout_q_kernel<8> | 101.2 | 800 | 127 | decode GEMV |
+
+Reads: (1) backbone = IQ4_XS TC GEMM + grouped MoE GEMM + in/out GEMM family —
+our lever-2 port list, in priority order; (2) `repack_*` are startup-only
+(80+40 calls), so steady-state decode pays no repack cost — consistent with
+the head-repack A/B refutation (head variant stays dead; full-model repack is
+their standard); (3) 55us grouped-MoE GEMM avg is the per-call target the
+QEngine moe path must meet/beat.
+
 ## Immediate next steps
 
 - [ ] Rerun `scripts/engine_floor_window.sh` (C2 fixed: no `--suffix-corpus`
