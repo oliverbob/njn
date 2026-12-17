@@ -203,6 +203,13 @@ on dense at decode. At M=1 a GEMV is memory-bound; int8-TC MMA wastes the TC
 => Porting s8tc for decode would REGRESS. Do not. The decode lever remains
 kernel-count/epilogue fusion (partly captured by concurrency), not the GEMV.
 
+**Fusion ceiling (b):** mmvq.cu:1765 already reuses a producer-written q8_1; the
+453 quantize are DISTINCT activations (no reuse), so quantize is inherent.
+Fusable slice = norm/scale/elementwise (~0.8M of 1.68M ns/tok) ~= 13% kernel
+time. The dominant serialization lever was concurrency (done). Remaining upside
+from further fusion is modest (~13%); not worth a large rewrite unless paired
+with more concurrency.
+
 ## Consolidated read (2026-12-17)
 
 Per-class the stack is near parity or we win; the 1.47x wall gap is mostly
