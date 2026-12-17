@@ -120,6 +120,9 @@ pub struct App {
     task: Option<tokio::task::JoinHandle<()>>,
     evt_tx: tokio::sync::mpsc::UnboundedSender<Evt>,
     total_lines: usize,
+    /// Screen column where the transcript/composer content begins (left margin),
+    /// so column-based hit regions map correctly.
+    content_x: usize,
     visible_h: usize,
     term_w: u16,
     term_h: u16,
@@ -183,6 +186,7 @@ impl App {
             evt_tx,
             total_lines: 0,
             visible_h: 0,
+            content_x: 0,
             term_w: 80,
             term_h: 24,
             selectable_ids: Vec::new(),
@@ -1279,11 +1283,16 @@ impl App {
                         if !self.collapsed_code.insert(*hash) {
                             self.collapsed_code.remove(hash);
                         }
-                    } else if let Some(hit) = render.attach_hits.iter().find(|(r, _, _, c0, l)| {
-                        *r == idx
-                            && (m.column as usize) >= *c0
-                            && (m.column as usize) < *c0 + *l
-                    }) {
+                    } else if let Some(hit) = render
+                        .attach_hits
+                        .iter()
+                        .find(|(r, _, _, c0, l)| {
+                            // m.column is a screen column; attach hit regions are
+                            // relative to the content's left margin.
+                            let col = (m.column as usize).saturating_sub(self.content_x);
+                            *r == idx && col >= *c0 && col < *c0 + *l
+                        })
+                    {
                         let att = self
                             .entries
                             .get(hit.1)

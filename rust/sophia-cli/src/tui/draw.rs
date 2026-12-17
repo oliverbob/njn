@@ -935,8 +935,12 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         // One-column gutter between the main pane and the sidebar (C++ parity:
         // main_w = W - side_w - 1) so the composer doesn't butt against it.
         let gutter = if side_w > 0 { 1 } else { 0 };
-        let main_w = body.width.saturating_sub(side_w + gutter);
-        let main = Rect::new(body.x, body.y, main_w, body.height);
+        // Mirror the gutter on the left so the pane isn't flush against the
+        // screen edge — the left and right gaps match.
+        let left = gutter;
+        let main_w = body.width.saturating_sub(side_w + gutter + left);
+        let main = Rect::new(body.x + left, body.y, main_w, body.height);
+        app.content_x = main.x as usize;
         let [transcript, composer, footer] = Layout::vertical([
             Constraint::Fill(1),
             Constraint::Length(5),
@@ -965,7 +969,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             draw_sidebar(
                 f,
                 app,
-                Rect::new(body.x + main_w + gutter, body.y, side_w, body.height),
+                Rect::new(body.x + left + main_w + gutter, body.y, side_w, body.height),
             );
         }
     }
