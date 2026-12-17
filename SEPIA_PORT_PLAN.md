@@ -194,9 +194,14 @@ step = 5405 nodes: 515 MUL_MAT + 120 MUL_MAT_ID + 214 norm. The ~453/token
 quantize_q8_1 are one per q8_0 dense matmul (activation re-quantized per matmul).
 Correction: mmvq.cu:1772 quantizes each matmul's activation once (not a wasted
 re-quantize) - ~453 matmuls/tok => ~453 quantizes, inherent to a
-quantized-activation GEMV. seppia's edge is its s8tc TC GEMV fuses the quantize
-into the kernel + int8 tensor-core dots. So the remaining lever is porting the
-s8tc fused TC GEMV (large), not a dispatch tweak.
+quantized-activation GEMV. seppia's edge is its s8tc TC GEMV fusing quantize + int8 TC dots.
+
+**s8tc evaluation (window-11 classes):** seppiaph dense-tc = 3.72M ns/tok vs our
+dense family (q8 1.42 + q5k 0.63 + head 0.80) = 2.85M ns/tok. seppia spends MORE
+on dense at decode. At M=1 a GEMV is memory-bound; int8-TC MMA wastes the TC
+(tiny M) + adds quant overhead. s8tc wins at large M (prefill/batch), NOT decode.
+=> Porting s8tc for decode would REGRESS. Do not. The decode lever remains
+kernel-count/epilogue fusion (partly captured by concurrency), not the GEMV.
 
 ## Consolidated read (2026-12-17)
 
