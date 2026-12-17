@@ -120,6 +120,26 @@ Reads:
 4. Port priority 3: moe_q.cu repack+SIMT fused GEMM (small, ~0.12).
 5. Do NOT port their dense TC path blindly — we are already faster there.
 
+## Kernel-name map (window-10 dumps) + host_gap.py
+
+host_gap.py: both GPUs ~100% busy (0% host idle) -> the gap is WORK SHAPE, not
+launch stalls: **2125 kernels/token @2.9us avg (njn) vs 667 @7.8us (seppia)**.
+Fusion (fewer, fatter kernels) is the lever; graphing alone won't help.
+
+njn top: mul_mat_vec_q Q8_0 0.55ms/tok (923k calls), Q5_K 0.60, IQ4_XS 0.54,
+Q4_K 0.29, Q6_K head 0.44+0.35, mul_mat_vec_f 0.33, **quantize_q8_1 0.47
+(2.32M calls = 453/tok = KV q8_0 quantized as separate kernels; seppia fuses
+its KV codec into attention)**, rms_norm/topk/gdn separate.
+
+seppia top (names carry the design): s8tc_gemv_16r(_sk/_splitk_fused) int8-TC
+GEMV, s8tc_silu_q8_fused, s8tc_swiglu_q8_fused, s8tc_gated_mix_m1,
+router_softmax_256_fused, moe_up_q8_m1_fast, moe_down_q4k_m1_direct,
+gdn recurrent conv+norm+gated, **head::pruned pass1 0.14ms/tok (vs our 0.44)**.
+
+Port order: (1) fused activation/mix/router epilogues (kill the elementwise+
+quant stack); (2) pruned head; (3) KV codec fused into attention (seal2-style);
+(4) moe up/down direct kernels.
+
 ## Immediate next steps
 
 - [x] Rerun `scripts/engine_floor_window.sh` (C2 fixed) — window 10 complete,
