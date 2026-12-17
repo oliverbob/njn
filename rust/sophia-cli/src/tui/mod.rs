@@ -1190,11 +1190,14 @@ impl App {
                     }
                     return;
                 }
-                let th = self.term_h.saturating_sub(5);
-                if (m.row as usize) >= 1 && (m.row as usize) < th as usize {
+                // Use the transcript's real height (kept in sync by draw) so the
+                // clicked screen row maps to the right line — term_h-5 was off by
+                // the tab bar + footer, making every click hit land 2 rows high.
+                let th = self.visible_h;
+                if (m.row as usize) >= 1 && (m.row as usize) <= th {
                     let width = self.term_w.saturating_sub(2) as usize;
                     let render = draw::render_lines(self, width);
-                    let start = render.lines.len().saturating_sub(th as usize + self.scroll as usize);
+                    let start = render.lines.len().saturating_sub(th + self.scroll as usize);
                     let idx = start + (m.row as usize - 1);
                     if let Some((_, ei, ti)) = render.tool_hits.iter().find(|(l, _, _)| *l == idx) {
                         if let Some(tool) =
