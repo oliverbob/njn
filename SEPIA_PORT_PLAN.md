@@ -1,10 +1,15 @@
 # SEPIA_PORT_PLAN — parity by copying the implementation
 
 Goal (2026-12-17 directive): reach `~/repo/seppia` performance by copying its
-implementation directly. Binary decoding is **not** needed: `~/repo/sophia`
-(git `0b567b7`, sole committer oliverbob) is the source tree that builds the
-running `build/sm89/seppia` binary. Licenses (seppia BSL-1.1 / Sophia SBL-1.0)
-permit personal use; this repo's local hub keeps artifacts local anyway.
+implementation directly. **Seppia is our pattern** — our own reference
+implementation; copying it into njn is the intended work.
+
+Naming: `~/repo/seppia` is the notes dir (WHY-FAST.md + empty `build/sm89`
+skeleton; no binary on disk anywhere). The one seppia implementation on this
+machine is `~/repo/sophia` (github `oliverbob/sophia`, git `0b567b7`), which
+builds the running `build/sm89/seppia` binary — that tree is the copy source.
+Licenses (seppia BSL-1.1 / Sophia SBL-1.0) permit personal use; this repo's
+local hub keeps artifacts local anyway.
 
 ## Assets
 
