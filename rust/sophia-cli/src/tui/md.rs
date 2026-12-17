@@ -441,6 +441,8 @@ pub fn md_line(line: &str, base: Style) -> Vec<Span<'static>> {
 /// One rendered block of markdown.
 pub enum Block {
     Code { lang: String, lines: Vec<String> },
+    /// A ```diff fence — rendered as a green/red diff card (C++ render_diff_block).
+    Diff { lines: Vec<String> },
     Text(String),
     Heading { level: usize, text: String },
     HRule,
@@ -559,10 +561,14 @@ pub fn blocks(text: &str) -> Vec<Block> {
                 code_lines.push(lines[i].to_string());
                 i += 1;
             }
-            out.push(Block::Code {
-                lang,
-                lines: code_lines,
-            });
+            if lang == "diff" {
+                out.push(Block::Diff { lines: code_lines });
+            } else {
+                out.push(Block::Code {
+                    lang,
+                    lines: code_lines,
+                });
+            }
             if i < n {
                 i += 1; // skip the closing fence
             }

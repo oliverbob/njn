@@ -265,6 +265,9 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                         md::Block::Table { rows } => {
                             lines.extend(render_table(&rows, width));
                         }
+                        md::Block::Diff { lines: dl } => {
+                            lines.extend(render_diff_block(&dl, width));
+                        }
                     }
                 }
                 if !entry.tools.is_empty() {
@@ -429,6 +432,300 @@ fn render_table(rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
         }
     }
     out.push(hline("└", "┴", "┘"));
+    out
+}
+
+/// Right-align a diff line number in `numw` columns (blanks when absent).
+fn clipnum(n: i64, numw: usize) -> String {
+    if n < 0 {
+        " ".repeat(numw)
+    } else {
+        let s = n.to_string();
+        " ".repeat(numw.saturating_sub(s.chars().count())) + &s
+    }
+}
+
+/// Truncate to `w` columns, appending `…` when clipped.
+fn clip_cols(s: &str, w: usize) -> String {
+    if w == 0 {
+        return String::new();
+    }
+    if s.chars().count() <= w {
+        s.to_string()
+    } else {
+        let mut t: String = s.chars().take(w - 1).collect();
+        t.push('…');
+        t
+    }
+}
+
+/// One diff pane cell: dimmed `<num>` gutter + content, padded to `pane_w`, on `bg`.
+fn diff_cell(
+    num: i64,
+    content: &str,
+    numw: usize,
+    pane_w: usize,
+    code_w: usize,
+    bg: Color,
+) -> Vec<Span<'static>> {
+    let c = clip_cols(content, code_w);
+    let gutter = format!(" {} ", clipnum(num, numw));
+    let pad = pane_w.saturating_sub(1 + numw + 1 + c.chars().count());
+    vec![
+        Span::styled(gutter, Style::default().bg(bg).add_modifier(Modifier::DIM)),
+        Span::styled(
+            format!("{c}{}", " ".repeat(pad)),
+            Style::default().bg(bg),
+        ),
+    ]
+}
+
+/// Render a ```diff block as a contained card (port of C++ `render_diff_block`).
+/// Width >= 100 → side-by-side old|new panes with line-number gutters; narrower →
+/// a single banded column. Removed lines get a maroon band, added lines an olive
+/// band, sitting on a dark card with top/bottom margins.
+fn render_diff_block(lines: &[String], width: usize) -> Vec<Line<'static>> {
+    struct Entry {
+        kind: char,
+        oldn: i64,
+        newnum: i64,
+        content: String,
+    }
+    let mut es: Vec<Entry> = Vec::new();
+    for ln in lines {
+        let ch: Vec<char> = ln.chars().collect();
+        let mut e = Entry {
+            kind: 'C',
+            oldn: -1,
+            newnum: -1,
+            content: String::new(),
+        };
+        let tagged = ch.len() > 1 && matches!(ch[0], 'C' | 'D' | 'A') && ch[1] == ' ';
+        if tagged {
+            let bar = ch.iter().position(|&c| c == '|');
+            let (head, content) = match bar {
+                Some(b) => (
+                    ch[1..b].iter().collect::<String>(),
+                    ch[b + 1..].iter().collect::<String>(),
+                ),
+                None => (ch[1..].iter().collect::<String>(), String::new()),
+            };
+            let mut nums: Vec<i64> = Vec::new();
+            let mut cur: i64 = 0;
+            let mut in_num = false;
+            for c in head.chars() {
+                if c.is_ascii_digit() {
+                    cur = cur * 10 + (c as i64 - 48);
+                    in_num = true;
+                } else if in_num {
+                    nums.push(cur);
+                    cur = 0;
+                    in_num = false;
+                }
+            }
+            if in_num {
+                nums.push(cur);
+            }
+            e.kind = ch[0];
+            if e.kind == 'C' && nums.len() >= 2 {
+                e.oldn = nums[0];
+                e.newnum = nums[1];
+            } else if e.kind == 'D' && !nums.is_empty() {
+                e.oldn = nums[0];
+                e.newnum = nums[0];
+            } else if e.kind == 'A' && !nums.is_empty() {
+                e.newnum = nums[0];
+                e.oldn = nums[0];
+            }
+            e.content = content;
+        } else {
+            // plain unified line (model-authored): sign + content, no numbering
+            e.kind = if ln.is_empty() || ln.starts_with(' ') {
+                'C'
+            } else if ln.starts_with('-') {
+                'D'
+            } else if ln.starts_with('+') {
+                'A'
+            } else {
+                'C'
+            };
+            e.content = if ln.is_empty() {
+                String::new()
+            } else {
+                ln.chars().skip(1).collect()
+            };
+        }
+        es.push(e);
+    }
+    if es.is_empty() || width < 12 {
+        return Vec::new();
+    }
+
+    let numw = es
+        .iter()
+        .map(|e| {
+            let a = if e.oldn >= 0 {
+                e.oldn.to_string().chars().count()
+            } else {
+                0
+            };
+            let b = if e.newnum >= 0 {
+                e.newnum.to_string().chars().count()
+            } else {
+                0
+            };
+            a.max(b)
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1);
+
+    let box_bg = Color::Rgb(24, 25, 30); // #18191e dark card
+    let add_bg = Color::Rgb(30, 52, 34); // #1e3422 olive (added)
+    let del_bg = Color::Rgb(58, 30, 32); // #3a1e20 maroon (removed)
+
+    let mut out: Vec<Line<'static>> = Vec::new();
+    out.push(Line::from(Span::styled(
+        " ".repeat(width),
+        Style::default().bg(box_bg),
+    )));
+
+    if width >= 100 {
+        // Side-by-side: old file left, new file right.
+        let pad = 1usize;
+        let gap = 3usize;
+        let pane_w = (width - 2 * pad - gap) / 2;
+        let right_pad = width - pad - gap - 2 * pane_w;
+        let code_w = pane_w.saturating_sub(numw + 2);
+        let mut i = 0;
+        while i < es.len() {
+            if es[i].kind == 'C' {
+                let mut spans = vec![Span::styled(
+                    " ".repeat(pad),
+                    Style::default().bg(box_bg),
+                )];
+                spans.extend(diff_cell(
+                    es[i].oldn,
+                    &es[i].content,
+                    numw,
+                    pane_w,
+                    code_w,
+                    box_bg,
+                ));
+                spans.push(Span::styled(
+                    " ".repeat(gap),
+                    Style::default().bg(box_bg),
+                ));
+                spans.extend(diff_cell(
+                    es[i].newnum,
+                    &es[i].content,
+                    numw,
+                    pane_w,
+                    code_w,
+                    box_bg,
+                ));
+                spans.push(Span::styled(
+                    " ".repeat(right_pad),
+                    Style::default().bg(box_bg),
+                ));
+                out.push(Line::from(spans));
+                i += 1;
+            } else {
+                // A run of removes/adds: pair them row by row.
+                let mut dels: Vec<&Entry> = Vec::new();
+                let mut adds: Vec<&Entry> = Vec::new();
+                while i < es.len() && es[i].kind != 'C' {
+                    if es[i].kind == 'D' {
+                        dels.push(&es[i]);
+                    } else {
+                        adds.push(&es[i]);
+                    }
+                    i += 1;
+                }
+                let rows = dels.len().max(adds.len());
+                for r in 0..rows {
+                    let mut spans = vec![Span::styled(
+                        " ".repeat(pad),
+                        Style::default().bg(box_bg),
+                    )];
+                    match dels.get(r) {
+                        Some(d) => spans.extend(diff_cell(
+                            d.oldn,
+                            &d.content,
+                            numw,
+                            pane_w,
+                            code_w,
+                            del_bg,
+                        )),
+                        None => spans.push(Span::styled(
+                            " ".repeat(pane_w),
+                            Style::default().bg(box_bg),
+                        )),
+                    }
+                    spans.push(Span::styled(
+                        " ".repeat(gap),
+                        Style::default().bg(box_bg),
+                    ));
+                    match adds.get(r) {
+                        Some(a) => spans.extend(diff_cell(
+                            a.newnum,
+                            &a.content,
+                            numw,
+                            pane_w,
+                            code_w,
+                            add_bg,
+                        )),
+                        None => spans.push(Span::styled(
+                            " ".repeat(pane_w),
+                            Style::default().bg(box_bg),
+                        )),
+                    }
+                    spans.push(Span::styled(
+                        " ".repeat(right_pad),
+                        Style::default().bg(box_bg),
+                    ));
+                    out.push(Line::from(spans));
+                }
+            }
+        }
+    } else {
+        // Single-column fallback: banded lines on the card.
+        for e in &es {
+            let bgc = if e.kind == 'D' {
+                del_bg
+            } else if e.kind == 'A' {
+                add_bg
+            } else {
+                box_bg
+            };
+            let marker = if e.kind == 'D' {
+                '-'
+            } else if e.kind == 'A' {
+                '+'
+            } else {
+                ' '
+            };
+            let n = if e.kind == 'A' { e.newnum } else { e.oldn };
+            let c = clip_cols(&e.content, width.saturating_sub(numw + 6));
+            let vis = 1 + 1 + 1 + numw + 3 + c.chars().count();
+            let pad = if vis < width { width - vis } else { 0 };
+            out.push(Line::from(vec![
+                Span::styled(format!(" {marker} "), Style::default().bg(bgc)),
+                Span::styled(
+                    clipnum(n, numw),
+                    Style::default().bg(bgc).add_modifier(Modifier::DIM),
+                ),
+                Span::styled(
+                    format!(" | {c}{}", " ".repeat(pad)),
+                    Style::default().bg(bgc),
+                ),
+            ]));
+        }
+    }
+    out.push(Line::from(Span::styled(
+        " ".repeat(width),
+        Style::default().bg(box_bg),
+    )));
     out
 }
 
