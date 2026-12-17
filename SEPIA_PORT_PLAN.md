@@ -157,6 +157,17 @@ is mostly **serialization + per-kernel count**, not kernel speed. Redirect:
 3. Keep epilogue fusion only where it removes a FULL kernel (quant into GEMM),
    not the micro elementwise chain.
 
+## Head + KV-quant findings (2026-12-17)
+
+- **Pruned head is a MODEL-FORMAT change, not a kernel port.** seppia's
+  `head/pruned_unembed` is a ternary/b1-xor quantized head (k_hidden=2304,
+  pruned-vocab index planes). It presupposes a repacked+pruned head tensor we
+  do not have. Dropped as a first port; revisit only with a head-repack pass.
+- The 453/token `quantize_q8_1` (0.47 ms/tok) is the **KV q8_0 codec** in the
+  flash-attn path (fattn-vec / quantize_q8_1_to_shared). seppia fuses its KV
+  codec into attention; fusing ours removes a whole kernel class. Next port
+  candidate (invasive: llama.cpp fattn KV-write path).
+
 ## Immediate next steps
 
 - [x] Rerun `scripts/engine_floor_window.sh` (C2 fixed) — window 10 complete,
