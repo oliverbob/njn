@@ -333,6 +333,15 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                 }
             }
         }
+
+        // Trailing gap after each message; never stack two blank lines
+        // (C++ parity: `if (lines.empty() || !lines.back().empty())`).
+        let last_blank = lines
+            .last()
+            .map_or(false, |l| l.spans.iter().all(|s| s.content.is_empty()));
+        if lines.is_empty() || !last_blank {
+            lines.push(Line::from(""));
+        }
     }
 
     let mut jump_line = None;
@@ -340,7 +349,8 @@ pub fn render_lines(app: &App, width: usize) -> Render {
         jump_line = Some(lines.len());
         lines.push(Line::from(Span::styled(
             "  ↓ jump to latest",
-            Style::default().fg(Color::Blue).add_modifier(Modifier::UNDERLINED),
+            // C++ md_link: #56b6c2 teal, foreground only.
+            Style::default().fg(Color::Rgb(86, 182, 194)),
         )));
     }
 
@@ -359,6 +369,8 @@ pub fn render_lines(app: &App, width: usize) -> Render {
 }
 
 /// Render a markdown table as a bordered grid that fits `width` columns.
+/// Body cells are inline-rendered (math / code / bold / links — C++ `md_inline`);
+/// the header row is bold raw text (C++ `md_bold`).
 fn render_table(rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
     if rows.is_empty() {
         return Vec::new();
@@ -367,12 +379,31 @@ fn render_table(rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
     if ncols == 0 {
         return Vec::new();
     }
-    // Natural column widths (content + 2 padding), min 3.
+    let body_base = Style::default().fg(theme::TEXT);
+    let head_base = Style::default()
+        .fg(theme::TEXT)
+        .add_modifier(Modifier::BOLD);
+    let rendered: Vec<Vec<Vec<Span<'static>>>> = rows
+        .iter()
+        .enumerate()
+        .map(|(ri, row)| {
+            row.iter()
+                .map(|cell| {
+                    if ri == 0 {
+                        vec![Span::styled(cell.clone(), head_base)]
+                    } else {
+                        md::md_line(cell, body_base)
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    // Natural column widths (rendered content + 2 padding), min 3.
     let mut colw: Vec<usize> = vec![3; ncols];
-    for r in rows {
-        for (c, cell) in r.iter().enumerate() {
+    for row_spans in rendered.iter() {
+        for (c, spans) in row_spans.iter().enumerate() {
             if c < ncols {
-                colw[c] = colw[c].max(cell.chars().count() + 2);
+                colw[c] = colw[c].max(span_width(spans) + 2);
             }
         }
     }
@@ -402,30 +433,30 @@ fn render_table(rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
         Line::from(Span::styled(s, Style::default().fg(theme::DIM)))
     };
     out.push(hline("┌", "┬", "┐"));
-    for (ri, row) in rows.iter().enumerate() {
+    for (ri, row) in rendered.iter().enumerate() {
         let mut spans: Vec<Span> =
             vec![Span::styled("│", Style::default().fg(theme::DIM))];
         for (c, w) in colw.iter().enumerate() {
-            let cell = row.get(c).map(|s| s.as_str()).unwrap_or("");
             let avail = w.saturating_sub(2);
-            let text: String = if cell.chars().count() > avail {
-                let mut t: String = cell.chars().take(avail.saturating_sub(1)).collect();
-                t.push('…');
-                t
+            let cell_spans = row.get(c).cloned().unwrap_or_default();
+            let cell_out: Vec<Span<'static>> = if span_width(&cell_spans) <= avail {
+                cell_spans
             } else {
-                cell.to_string()
+                // Too wide after shrinking: truncate the rendered text.
+                let flat: String =
+                    cell_spans.iter().flat_map(|s| s.content.chars()).collect();
+                let mut t: String = flat.chars().take(avail.saturating_sub(1)).collect();
+                if avail >= 1 {
+                    t.push('…');
+                }
+                vec![Span::styled(t, Style::default().fg(theme::TEXT))]
             };
-            let pad = avail.saturating_sub(text.chars().count());
-            let style = if ri == 0 {
-                Style::default()
-                    .fg(theme::TEXT)
-                    .add_modifier(Modifier::BOLD)
-            } else {
-                Style::default().fg(theme::TEXT)
-            };
+            let pad = avail.saturating_sub(span_width(&cell_out));
+            spans.push(Span::styled(" ", Style::default().fg(theme::TEXT)));
+            spans.extend(cell_out);
             spans.push(Span::styled(
-                format!(" {text}{} ", " ".repeat(pad)),
-                style,
+                " ".repeat(pad + 1),
+                Style::default().fg(theme::TEXT),
             ));
             spans.push(Span::styled("│", Style::default().fg(theme::DIM)));
         }
@@ -436,6 +467,11 @@ fn render_table(rows: &[Vec<String>], width: usize) -> Vec<Line<'static>> {
     }
     out.push(hline("└", "┴", "┘"));
     out
+}
+
+/// Total display width (in chars) of a run of spans.
+fn span_width(spans: &[Span]) -> usize {
+    spans.iter().map(|s| s.content.chars().count()).sum()
 }
 
 /// Right-align a diff line number in `numw` columns (blanks when absent).
@@ -760,7 +796,8 @@ fn text_line(text: &str) -> (Line<'static>, Vec<String>) {
         urls.push(url.to_string());
         spans.push(Span::styled(
             url.to_string(),
-            base.fg(Color::Blue).add_modifier(Modifier::UNDERLINED),
+            // C++ md_link: #56b6c2 teal, foreground only.
+            base.fg(Color::Rgb(86, 182, 194)),
         ));
         rest = &after[end..];
     }

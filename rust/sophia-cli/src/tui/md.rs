@@ -335,7 +335,9 @@ pub fn md_line(line: &str, base: Style) -> Vec<Span<'static>> {
                 let code: String = chars[start..j].iter().collect();
                 spans.push(Span::styled(
                     code,
-                    Style::default().fg(Color::Yellow).bg(Color::DarkGray),
+                    // C++ md_code: #7fd88f green, foreground only (readable;
+                    // the old yellow-on-dark-gray was low contrast).
+                    Style::default().fg(Color::Rgb(127, 216, 143)),
                 ));
                 i = j + 1;
                 continue;
@@ -409,7 +411,13 @@ pub fn md_line(line: &str, base: Style) -> Vec<Span<'static>> {
             if j + 1 < chars.len() {
                 flush(&mut plain, &mut spans);
                 let inner: String = chars[start..j].iter().collect();
-                spans.push(Span::styled(inner, base.add_modifier(Modifier::BOLD)));
+                spans.push(Span::styled(
+                    inner,
+                    // C++ md_strong: #f5a742 orange + bold.
+                    Style::default()
+                        .fg(Color::Rgb(245, 167, 66))
+                        .add_modifier(Modifier::BOLD),
+                ));
                 i = j + 2;
                 continue;
             }
@@ -423,7 +431,13 @@ pub fn md_line(line: &str, base: Style) -> Vec<Span<'static>> {
             if j < chars.len() {
                 flush(&mut plain, &mut spans);
                 let inner: String = chars[start..j].iter().collect();
-                spans.push(Span::styled(inner, base.add_modifier(Modifier::ITALIC)));
+                spans.push(Span::styled(
+                    inner,
+                    // C++ md_emph: #e5c07b tan + italic.
+                    Style::default()
+                        .fg(Color::Rgb(229, 192, 123))
+                        .add_modifier(Modifier::ITALIC),
+                ));
                 i = j + 1;
                 continue;
             }
