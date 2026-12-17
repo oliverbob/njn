@@ -28,7 +28,15 @@ __pycache__/
 /qwen4-engine/kernels/moe/iq4_gemm_pipe2
 /qwen4-engine/kernels/moe/*.o
 
+# dense_gemm kernel: compiled binaries (sources tracked)
+/qwen4-engine/kernels/dense_gemm/test_dense_gemm
+/qwen4-engine/kernels/dense_gemm/bench_dense_gemm
+/qwen4-engine/kernels/dense_gemm/*.o
+
 # local engine build + compiled tools
 /engine/build/
 /qwen4-engine/scripts/repack-head
 /qwen4-engine/kernels/moe/test_dn_tc
+
+# generated telemetry stats (written by qwen4-engine/scripts/stats_collector.sh)
+/web/v1/
