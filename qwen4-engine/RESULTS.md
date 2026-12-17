@@ -79,6 +79,17 @@ Command:
 ```
 Status: **PARTIAL** (one measured run; not full 3-run/3-context matrix; 32k/128k DFlash2 not measured).
 
+Provenance (verified 2026-12-17, `scripts/verify_drafter_provenance.py`): all 81 tensors of
+`~/repo/sophia/Qwen4-35B-A3B/DFlash2/model.safetensors` — the checkpoint seppia loads via
+`--drafter-path` — match this GGUF: norms bit-exact (rel-L2 0.0), Q8_0 tensors rel-L2 median 0.0054 /
+max 0.0068 = quantization noise. The conversion keeps byte order and transposes declared shapes
+(HF `(out,in)` -> GGUF `(in,out)`). So njn's df2 drafter and seppia's drafter are the same weights;
+differences are the quant container (Q8_0 GGUF vs seppia's load-time `draft=int8` requant), draft
+count (n-max 4 vs 7), and seppia's suffix-corpus graft, which njn lacks.
+(Superseded 2026-12-17: njn later added --spec-corpus and tested the graft in
+windows 6-7; position-matched effect +0.8-1.0% = noise. See GOAL.md log and
+RESEARCH_REVIEW.md.)
+
 ## MoE cache
 `llama-cli --help` confirms: `--moe-cache-mib` = "GPU cache size in MiB for the MoE experts kept in the CPU" (and `--moe-cache-cpu-share`). With `-ngl 999` (all layers on GPU) a 512 MiB cache run completed but produced no MoE-cache allocation/log line in output (`logs/moe_cache_512.log`, no "moe"/"cache" matches). A proper sweep requires partial CPU offload (`-ncmoe`/reduced ngl) to be meaningful; **not completed as a valid offload-cache comparison**.
 
@@ -310,3 +321,44 @@ Findings:
   (stopped for phase B). Earlier f8_e4m3 KV attempts never loaded
   (`logs/bench_window.20261216-223821.log`: all f8 KV configs failed context
   creation); q8_0 KV loads fine.
+
+## Q4_K output-head repack — ABBA window (2026-12-17 15:44, dedicated)
+
+Hypothesis (from the 15:26 deep-dive): `output.weight` Q6_K→Q4_K cuts the
+~17%-of-decode-time head by 31% of bytes → +3-5% decode if bandwidth-bound.
+Design: `scripts/ab_head_window.sh` — ABBA (orig1, q4k1, q4k2, orig2) cancels
+first-order drift; 20-prompt agent suite, 256 tok, champion config; GPU smoke
+gate before the suites.
+
+| suite | decode median (tok/s) | MTP acceptance | TTFT median |
+|---|---:|---|---|
+| orig1 | 199.2 | 0.52-0.59 | 120 ms |
+| q4k1 | 89.1 | 0.00000 (mean len 1.00) | 90 ms |
+| q4k2 | 88.1 | 0.00000 | 89 ms |
+| orig2 | 221.2 | 0.42-0.50 | 96 ms |
+
+(q4k1 median 89.1; orig1 row above.) Paired per-prompt ratio (q4k/orig):
+median 0.423 → **-57.7%**. Within-window drift: orig +11.5% (matches the
+documented position gradient), q4k -0.6% — ABBA did its job; the regression is
+real and far above the ±11% noise band.
+
+Mechanism: the repacked model is *degraded*, not just slower. The smoke gen
+(plain llama-cli, no spec) is a run of `/` characters with no prose — the
+rc-only gate passed it (the "eyeball coherence" step never happened; the gate
+now counts alpha chars in the generation). Suite probes: 256/256 reasoning
+deltas, 0 content, on all 20 prompts ×2. The MTP drafter can't match the
+degenerate target → 0% acceptance → every round pays draft+verify for 1 token
+→ 88 tok/s, *below* the 143.9 plain floor (pure spec overhead on a broken
+target). TTFT unaffected (prefill path fine).
+
+Verdict: **head-bytes lever CLOSED at Q4_K.** The head kernel already runs at
+~92% of peak bandwidth; the only remaining variant is a draft-side-only
+low-precision head (output-neutral by construction, ~3-4% ceiling, needs
+separate head copy + draft-graph routing) — low EV, and today's result says
+head quality is fragile. The Q4KHEAD model dir (19 GB) is kept for
+post-mortem; safe to delete.
+
+Artifacts: `logs/ab_head_window.20261217-154405.{log,summary,smoke.log,*.server.log}`.
+Script bug fixed: the built-in summary grouped labels as "orig1"/"q4k1"
+(`split("-")[0]` keeps the suite digit) and printed nothing; numbers above are
+recomputed from the `.summary` jsonl.

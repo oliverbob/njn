@@ -4,6 +4,12 @@
 throughput of seppia's recommended 24 GiB serving config — and keep a running
 performance & tuning log against it (table at the bottom).
 
+**Directive update (2026-12-17):** parity is to be achieved by copying seppia's
+implementation directly — reading/porting from the local seppia tree
+(`~/repo/sophia`: sources + unstripped binary with `.nv_fatbin`, and
+`~/repo/seppia`) is explicitly in scope, binary decoding included. Artifacts
+push to the local hub (`~/localhub/njn`), **not** github.
+
 Reference config (upstream README, "Recommended 24 GiB serving"):
 
 ```
@@ -51,7 +57,7 @@ Milestones:
 
 | # | lever | mechanism (evidence) | our status | work item |
 |---|---|---|---|---|
-| 1 | DFlash2 block-diffusion drafter (RadixArk, 754 MB, int8) | drafts ~7-token blocks in parallel; target verifies in one batched pass -> MoE weight reads amortized over accepted tokens. 149 -> 470.9 tok/s on 16 GiB; 207.9 -> 337.3 on Inkling 4090; code domain 1031.9 | MTP d3 = 1.50x (227.6); DFlash2 GGUF draft = 218.7, acceptance 0.322 | biggest lever: raise effective acceptance (block drafting, draft=int8, suffix corpus from agent history); spec-aware expert cache (MTP was net-negative with the 4 GiB cache: ~4x expert slots -> misses) |
+| 1 | DFlash2 block-diffusion drafter (RadixArk, 754 MB, int8) | drafts ~7-token blocks in parallel; target verifies in one batched pass -> MoE weight reads amortized over accepted tokens. 149 -> 470.9 tok/s on 16 GiB; 207.9 -> 337.3 on Inkling 4090; code domain 1031.9 | MTP d3 = 1.50x (227.6); DFlash2 GGUF draft = 218.7, acceptance 0.322 | biggest lever: raise effective acceptance (block drafting, draft=int8, suffix corpus from agent history); spec-aware expert cache (MTP was net-negative with the 4 GiB cache: ~4x expert slots -> misses) [superseded 2026-12-17: windows 6-8 - graft = noise under position matching, AIMD = regression, n-max sweep null; spec track CLOSED per window 8, same-suite upside ~1.15-1.2x; see RESEARCH_REVIEW.md] |
 | 2 | Fused sm_89 kernels | Marlin-style register INT4->TC fragments, CUDA graphs, 0 reg spills (cuobjdump-verified), no Python; ~1.4-2x llama.cpp-class at equal residency (their 3090 plain 211.7 > our 4090 plain 151.8) | tc_probe 123 TF/s ceiling; iq4_gemm pipe2 52.8 TF/s (GEMM level); integration open | KERNEL.md milestones 3-4: pipe2 core into moe_kernel.cuh behind tokens/expert threshold; fuse swiglu epilogue + grouped GEMM + graphs |
 | 3 | PLE n-gram table (20.5B params) at 0.00 GiB VRAM | pinned UVA / hugepage mmap; rows stream over PCIe behind layer 0, 0.005 ms GPU cost | `-ot per_layer_token_embd=CPU` = plain mmap; page-cache sensitive (2x swings) | pinned + prefetch pipeline; frees ~10.7 GiB VRAM for KV/cache |
 | 4 | KV precision ladder + elastic VMM | bf16/fp8/int8/seal2 (2.41-bit); kv-grow maps only active slabs; seal2 saves 3.3-3.6 GiB @512K at 98% of k8v4 speed | unmeasured on our path | -ctk/-ctv fp8 (or q8_0) decode + max-ctx runs |
@@ -67,8 +73,14 @@ speculation to amortize weight reads across verified draft tokens — lever 1
 is the dominant term; lever 2 multiplies everything under it and dominates at
 prefill, where n is large (their 21K prefill vs our 7.2K).
 
-Path arithmetic from current best: 227.6 x ~2 (spec) x ~1.5-1.8 (kernel +
-KV/embed headroom) ~= 700-800 tok/s. M2/M3 track it.
+Path arithmetic (corrected 2026-12-17, research review - see
+RESEARCH_REVIEW.md): the earlier "227.6 x ~2 (spec) x ~1.5-1.8 (kernel +
+KV/embed headroom) ~= 700-800 tok/s" stacked unvalidated multipliers.
+Measured decomposition (agent suite): total gap 2.03x = ~1.7x engine floor
+(seppia published plain 245-257 vs our 143.9) x ~1.15-1.2x spec (seppia
+~1.8-1.9x vs our 1.59x). Spec parity alone caps at ~260-275 tok/s;
+reaching seppia's ~466 agent-suite level requires the engine floor. M2/M3
+remain the targets but ride on the engine program, not on spec.
 
 ## Measurement protocol
 
@@ -91,6 +103,26 @@ Log every run and every sweep — including regressions.
 
 | date | area | change | decode tok/s | prefill tok/s | state | notes |
 |---|---|---|---|---|---|---|
+| date | area | change | decode tok/s | prefill tok/s | state | notes |
+|---|---|---|---|---|---|---|
+| date | area | change | decode tok/s | prefill tok/s | state | notes |
+|---|---|---|---|---|---|---|
+| 2026-12-17 | perf | engine-floor window 9: live seppia (dflash2) + njn plain x2, agent suite n=20 | 154.3 njn2 / 131.9 njn1 (nsys) / warm seppia-df2 ~105 | — | dedicated | seppia p1-p3 TTFT 88.9/24.9/15.4 s then 0.2-1.0 s = cold-start artifact, not systemic; nsys overhead ~15% (131.9 vs 154.3); C2 seppia-plain died on `--suffix-corpus` + `--drafter none` (fixed) -> plain-vs-plain floor still missing, rerun queued; logs/engine_floor_window.20261217-170358.* |
+| 2026-12-17 | perf | Q4_K head repack A/B (ABBA window, scripts/ab_head_window.sh) | 88.6-89.1 vs 199.2-221.2 orig; -57.7% paired-median | — | dedicated | Q4_K head repack REFUTED: MTP acceptance 0.42-0.59 → 0.00000 (mean len 1.00), smoke gen degenerate (slash-run; rc-only gate passed it), all-reasoning suite probes; 88 tok/s < 143.9 plain floor = pure spec overhead on degraded target; TTFT unaffected; head-bytes lever CLOSED (kernel already ~92% peak BW; draft-side-only variant remains, ~3-4% ceiling); smoke gate now checks output quality; logs/ab_head_window.20261217-154405.* |
+| 2026-12-17 | perf | champion decode profile deep-dive (fattn_probe nsys, last-15% kernel window) | - | - | dedicated | output projection = ~17% of decode GPU time: output.weight Q6_K [2048,248320] ~413 MB read at ~925 GB/s (92% of peak, grid 248320); per MTP round = 3 draft GEMVs (447 us) + 1 verify few-GEMM (515 us, grid 15520) = 1.86 ms; 100% of decode kernels graph-launched (launch overhead is NOT the gap); PLE decode traffic ~38 KB/step HtoD (negligible; 2x swing = RAM-pressure artifact, pinned-PLE = stability-only lever); dense-int8 repack predicted NEGATIVE for decode (bytes +40-70% on bandwidth-bound GEMV; Q5_K attn path only 6.6%); MoE expert matvecs 23%, Q8_0 dense matvecs 14% |
+| 2026-12-17 | perf | L2 evict-first probe: nsys of champion config (MTP d3 + q8_0 KV + moe-cache 2048, 8k prompt, 256 gen) | - | - | dedicated | scripts/fattn_probe.sh, logs/fattn_probe.20261217-152614.*; total kernel time 0.84 s; attention family 16.1% (gdn_single 4.7%, flash_attn_ext_f16 2.6%, flash_attn_ext_vec 1.0%, top_k_rows 1.3%, indexer 0.5%); the KV-streaming part (vec+mma) = 3.6% of GPU time -> L2 evict-first upside <= ~1% end-to-end, below the ~1% position-matched noise floor -> lever WITHDRAWN, no patch written; seppia restored healthy |
+| 2026-12-17 | review | research review of RESULTS/GOAL/WHY-FAST claims (RESEARCH_REVIEW.md) | - | - | - | "2.31x vs 1.50x" spec gap is cross-suite (seppia short+code vs njn llama-bench); same-suite agent: njn 1.59x vs seppia ~1.8-1.9x, engine floor ~1.7x, spec gap ~1.15-1.2x -> spec-parity ceiling ~260-275 (not ~350); "dense already int8" WITHDRAWN (attn_qkv_gate = Q5_K type 13, not Q8_K=15; Q8_K absent from model); PDL inert on sm_89 both engines (gated >= 900); MMQ int8-TC verified live; window 7 decomposition (75-80% engine) reproduced independently; new anchor: Strata 313.6 MTP on same GPU/harness; window 8 "spec track CLOSED" stands |
+| 2026-12-17 | tuning | DFlash2 n-max sweep (n=4,6,7,8,10,12 + default), 5 prompts x 512 tok | 168.8 best (n=4) | - | dedicated | logs/tune_window.20261217-145432.summary; n>=6 medians 144-149; df2 stays below mtp-combo champion 229; supports spec-track closure |
+| 2026-12-17 | tuning | window 8: length sensitivity, 512-tok gens, agent suite n=20 | 229.6 combo / 204.4 d3-p10 (pos-1) | — | dedicated | gap length-invariant: seppia 469.1 @512 vs 466.2 @256, ours 229.6 vs 229.4 -> 2.04x at both lengths; combo-vs-d3 delta at 512 not position-controlled (d3 ran 1st, ~-10% bias) and matches parity-suite "wash at 512" within uncertainty; spec track CLOSED - remaining gap is engine floor (kernel track) |
+| 2026-12-17 | tuning | window 7: reversal test + plain floor, agent suite n=20 | 229.4 anchor / 205.8 ncorpus / 143.9 plain | — | dedicated | reversal FLIPS window 6: position-matched graft effect on champion = +0.8-1.0% (noise) -> window 6's +13.5% was an ordering artifact; window 5 shows monotonic position gradient 186->230 across 6 configs (+23% position 1->6) -> within-window A/Bs unreliable; plain floor 143.9 gives our spec multiplier 1.60x; gap to seppia 2.03x decomposes ~75-80% engine floor (kernel track) / ~20-25% spec multiplier |
+| 2026-12-17 | tuning | window 6: combo+graft probe, agent suite n=20 (reversal pending window 7) | 231.2 ncorpus / 214.2 ngram / 203.7 anchor | — | dedicated | graft on mtp-combo champion: +13.5% w/ corpus, +5.2% live-map-only; corpus load verified in-server (SEPSUF01 3,582,738 tok / 1,620,579 keys); seppia warm ref 467.2 @ TTFT 44.7ms; same-config cross-window spread +-11% -> reversal window + plain floor queued |
+| 2026-12-17 | tuning | window 5: variant-B floor + mtp fill-in, agent suite n=20 | 229.9 mtp-combo (champion) | — | dedicated | md2 199.1 / md3 199.4 vs corpus 197.9 = null result (floor stays default-off); chain-corpus +6.2% vs chain 186.4 (3-window record -3.5/+10.2/+6.2 = noise band); mtp-d3 203.9; seppia 464.6 @ 45.6ms; ginto-recovery.timer identified as the windows 3-4 mid-window VRAM holder |
+| 2026-12-17 | tuning | windows 3-4: 20-prompt held-out agent suite (sessions post corpus build) | 188.3/174.4 chain; 181.7/192.2 corpus | — | dedicated | corpus effect sign-flips across windows (noise band +-10%); seppia TTFT 1573ms median = cold-start artifact, warm = 45-47ms ("we win wall clock" retracted); df2-aimd regression reconfirmed (139.9 vs 167.4 base); 3 configs skipped by recovery-timer VRAM holders |
+| 2026-12-17 | engine | --spec-corpus-min-draft N: discard graft drafts < N tokens, fall through to the neural drafter (default 0 = off) | - | - | cpu | variant B; window 5: null effect on the df2 chain (+0.6-0.8%, noise); kept available for agent-traffic experiments |
+| 2026-12-17 | engine | SEPSUF01 binary corpus loader: --spec-corpus reads seppia agent.suffix.bin directly (magic sniff, segment-split on sentinel/OOV ids; clamp fix for SA-region over-read) | - | - | cpu | verified in-server: 3,582,738 tokens / 24,999 separators / 1,620,579 keys; pre-fix over-read logged 3,604,480 tok / 45,215 sep |
+| 2026-12-17 | engine | llama.cpp patch: --spec-corpus persistent suffix corpus for ngram-map-k/k4v (text or token-id file; consulted when the live map drafts nothing; seppia graft analogue) | - | - | cpu | tiny-model /completion test: 143-tok corpus -> 128 keys, corpus hit drafted 48 tok, draft_n 10 (control: 0 drafts without corpus); chat-mode caveat: template suffix tokens break the last-window match, raw completions OK; GPU matrix pending |
+| 2026-12-17 | tuning | df2 AIMD=1 first GPU probe (post segfault-fix) | 127.6 | 160.2 | dedicated | single 246-tok gen, 46-tok prompt, acc 0.343 (116/338), mean len 1.90, graphs 71/0; NOT suite-comparable vs 186.3/164.5; A/B pending |
+| 2026-12-17 | engine | llama.cpp patch: --spec-draft-aimd for the dflash family - draft length adapts per round (double when acc*4 >= prop*3, halve when acc*2 < prop, clamp [max(2,n_min), n_max]; seppia SuffixAimd rule) | - | - | cpu | CPU-verified on UD-IQ4_XS + DFlash2: window oscillates 2<->4 with acceptance, 48 tok coherent, 40% acceptance; enable via AIMD=1 ./run.sh df2; GPU-window measurement pending |
 | 2026-12-17 | kernel | moe_kernel.cuh TC gate/up E2E layer-0 bench (idle GPU, balanced, median of 10) | — | — | idle | T=2048 46.6->23.0 ms (2.03x), T=512 12.4->7.1 (1.74x), T=64 3.28->2.90 (1.13x), T=8 1.64->1.67 (0.98x); crossover ~64; down still scalar; not wired into llama.cpp |
 | 2026-12-17 | tuning | 512-tok confirmation (15 probes): combo vs ref | 201.2 combo / 203.8 ref | — | shared | combo wash at 512 (-1.3%, means 219.3/215.7); moe-cache+ttft pack NOT baked; ref stays mtp3+pmin0.10 |
 | 2026-12-17 | tuning | 3-pass validation (15 probes/cfg, 256 tok): combo (cache2g+ttft pack) vs ref | 216.4 combo, 212.9 cache2g, 207.9 ref, 202.9 ttft | — | shared | combo beat ref on all 5 prompt positions at 256 (+4.1%); ttft pack alone neutral; acc 0.51; 512-tok wash -> not baked |
