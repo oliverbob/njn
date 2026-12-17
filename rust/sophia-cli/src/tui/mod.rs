@@ -1073,11 +1073,13 @@ impl App {
             KeyCode::Char('z') if k.modifiers.contains(KeyModifiers::CONTROL) => self.undo(),
             KeyCode::Char('y') if k.modifiers.contains(KeyModifiers::CONTROL) => self.redo(),
             KeyCode::Char('Z') if k.modifiers.contains(KeyModifiers::CONTROL) => self.redo(),
-            // Ctrl+V / Shift+V: fetch the clipboard (image first, then text).
+            // Ctrl+V / Ctrl+Shift+V: fetch the clipboard (image first, then
+            // text), matching the C++ Key::Paste behavior. Requiring CONTROL
+            // (not SHIFT) keeps plain v/V typing intact.
             KeyCode::Char('v') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.paste_from_clipboard();
             }
-            KeyCode::Char('V') if k.modifiers.contains(KeyModifiers::SHIFT) => {
+            KeyCode::Char('V') if k.modifiers.contains(KeyModifiers::CONTROL) => {
                 self.paste_from_clipboard();
             }
             KeyCode::Tab => {
