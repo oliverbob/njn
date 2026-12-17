@@ -50,7 +50,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct TabState {
     #[serde(default)]
     pub title: String,
@@ -68,12 +68,34 @@ pub struct TabState {
     pub past_idx: Option<usize>,
     #[serde(default)]
     pub scroll: u16,
-    #[serde(default)]
+    // Build (tool-using agent) is the default, matching the C++ client's
+    // `plan_mode = false` default; a tab missing this field loads as Build.
+    #[serde(default = "default_true")]
     pub agent_mode: bool,
     #[serde(default)]
     pub pastes: Vec<String>,
     #[serde(default)]
     pub contexts: Vec<String>,
+}
+
+impl Default for TabState {
+    fn default() -> Self {
+        Self {
+            title: String::new(),
+            entries: Vec::new(),
+            history: Vec::new(),
+            composer: String::new(),
+            caret: 0,
+            past: Vec::new(),
+            past_idx: None,
+            scroll: 0,
+            // New tabs start in Build mode (tool-using agent), like the C++
+            // client's `plan_mode = false` default.
+            agent_mode: true,
+            pastes: Vec::new(),
+            contexts: Vec::new(),
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
