@@ -8,6 +8,7 @@
 #
 # Tweak the settings below (or override via environment, e.g. `DRAFTER=mtp ./run.sh`),
 # then run:  ./run.sh            start (default; foreground)
+#           ./run.sh stats      start with quant_stats instrumentation (see below)
 #           ./run.sh stop       gracefully stop the server
 #           ./run.sh restart    stop if running, then start again
 #
@@ -51,9 +52,20 @@ PORT="${PORT:-8003}"
 export PORT
 
 CMD="${1:-start}"
+STATS_MODE=0
 case "$CMD" in
   start)
     stop_ref_server || true  # Ensure clean start even if already running
+    ;;
+  stats)
+    # Same as start, plus quantize-path instrumentation: with
+    # GGML_CUDA_QUANT_STATS=1 the engine logs "quant_stats: onsite=N
+    # scratch=M" lines (per captured graph run) counting q8_1 quantize
+    # sites and the consumers served from the pre-quantized convert
+    # scratch (GGML_CUDA_CONVERT_SCRATCH, on by default; =0 disables).
+    # Lines land in qwen4-engine/logs/fullvram.<mode>.<ts>.log.
+    STATS_MODE=1
+    stop_ref_server || true
     ;;
   stop)
     # kill whatever serves on $PORT (our engine's llama-server, or a stray
@@ -65,15 +77,22 @@ case "$CMD" in
     "$SERVE" stop || true
     ;;
   -h|--help|help)
-    echo "usage: ./run.sh [start|stop|restart]   (tunables live in the settings block below)"
+    echo "usage: ./run.sh [start|stats|stop|restart]   (tunables live in the settings block below)"
+    echo "  stats = start with quant_stats instrumentation (onsite/scratch counters in the server log)"
     echo "clients: sophia = Rust TUI (default) · sophia-cpp = legacy C++ TUI · rust/ = client sources"
     exit 0
     ;;
   *)
-    echo "run.sh: unknown command '$CMD' (expected start|stop|restart)" >&2
+    echo "run.sh: unknown command '$CMD' (expected start|stats|stop|restart)" >&2
     exit 1
     ;;
 esac
+
+# stats mode: export the engine's quantize-path counters so fullvram_serve.sh
+# -> llama-server logs "quant_stats: onsite=N scratch=M" per captured graph run.
+if [ "$STATS_MODE" = 1 ]; then
+  export GGML_CUDA_QUANT_STATS=1
+fi
 
 # ─── settings ────────────────────────────────────────────────────────────────
 
