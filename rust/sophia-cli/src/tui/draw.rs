@@ -110,28 +110,49 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                     ];
                     let mut col = 5usize;
                     for (ci, a) in entry.attachments.iter().enumerate() {
-                        let label = if let Some(p) = a.strip_prefix("imagefile:") {
-                            format!(
-                                "img:{}",
-                                std::path::Path::new(p)
-                                    .file_name()
-                                    .map(|f| f.to_string_lossy().to_string())
-                                    .unwrap_or_else(|| p.to_string())
-                            )
-                        } else if let Some(p) = a.strip_prefix("file:") {
-                            std::path::Path::new(p)
-                                .file_name()
-                                .map(|f| f.to_string_lossy().to_string())
-                                .unwrap_or_else(|| p.to_string())
-                        } else if let Some(c) = a.strip_prefix("clip:") {
-                            format!("clip:{}", c.chars().take(30).collect::<String>())
-                        } else {
-                            a.clone()
-                        };
+                        // (label, fg, bg) per attachment kind. Clipboard text
+                        // matches the composer's blue [Text · N lines] chip;
+                        // files/images stay cyan.
+                        let (label, fg, bg) =
+                            if let Some(p) = a.strip_prefix("imagefile:") {
+                                (
+                                    format!(
+                                        "img:{}",
+                                        std::path::Path::new(p)
+                                            .file_name()
+                                            .map(|f| f.to_string_lossy().to_string())
+                                            .unwrap_or_else(|| p.to_string())
+                                    ),
+                                    Color::Black,
+                                    Color::Cyan,
+                                )
+                            } else if let Some(p) = a.strip_prefix("file:") {
+                                (
+                                    std::path::Path::new(p)
+                                        .file_name()
+                                        .map(|f| f.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| p.to_string()),
+                                    Color::Black,
+                                    Color::Cyan,
+                                )
+                            } else if let Some(c) = a.strip_prefix("clip:") {
+                                let lines = c.matches('\n').count() + 1;
+                                (
+                                    format!(
+                                        "[Text · {} {}]",
+                                        lines,
+                                        if lines == 1 { "line" } else { "lines" }
+                                    ),
+                                    Color::Rgb(18, 18, 18),
+                                    Color::Rgb(92, 156, 245),
+                                )
+                            } else {
+                                (a.clone(), Color::Black, Color::Cyan)
+                            };
                         let start = col;
                         spans.push(Span::styled(
                             format!(" {label} "),
-                            Style::default().fg(Color::Black).bg(Color::Cyan),
+                            Style::default().fg(fg).bg(bg),
                         ));
                         col += label.chars().count() + 2;
                         attach_hits.push((row, ei, ci, start, label.chars().count() + 2));
