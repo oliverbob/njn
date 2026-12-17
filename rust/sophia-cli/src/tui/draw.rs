@@ -1031,6 +1031,69 @@ fn fmt_commas(n: u64) -> String {
     out.chars().rev().collect()
 }
 
+/// Render composer text, expanding `[paste N]` tokens into labelled chips
+/// (C++ parity): clipboard images get a green `[Image · N KB]` chip, pasted
+/// text a blue `[Text · N lines]` chip. Non-token text uses `base`.
+fn composer_spans(text: &str, pastes: &[String], base: Style) -> Vec<Span<'static>> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut rest = text;
+    loop {
+        let Some(pos) = rest.find("[paste ") else {
+            if !rest.is_empty() {
+                spans.push(Span::styled(rest.to_string(), base));
+            }
+            break;
+        };
+        if pos > 0 {
+            spans.push(Span::styled(rest[..pos].to_string(), base));
+        }
+        let after = &rest[pos + 7..];
+        let close = after.find(']').unwrap_or(after.len());
+        let idx: usize = after[..close].trim().parse().unwrap_or(usize::MAX);
+        let (label, chip_bg) = match pastes.get(idx) {
+            Some(p) if p.starts_with("IMG:") => {
+                let c = p
+                    .get(4..)
+                    .and_then(|s| s.find(':'))
+                    .map(|i| i + 4)
+                    .unwrap_or(p.len());
+                let bytes = p.len().saturating_sub(c + 1) * 3 / 4;
+                let label = if bytes >= 1_048_576 {
+                    format!("[Image · {} MB]", bytes / 1_048_576)
+                } else {
+                    format!("[Image · {} KB]", (bytes + 1023) / 1024)
+                };
+                (label, Color::Rgb(127, 216, 143))
+            }
+            Some(p) => {
+                let lines = p.matches('\n').count() + 1;
+                (
+                    format!(
+                        "[Text · {} {}]",
+                        lines,
+                        if lines == 1 { "line" } else { "lines" }
+                    ),
+                    Color::Rgb(92, 156, 245),
+                )
+            }
+            None => ("[Text]".to_string(), Color::Rgb(92, 156, 245)),
+        };
+        spans.push(Span::styled(
+            label,
+            Style::default()
+                .fg(Color::Rgb(18, 18, 18))
+                .bg(chip_bg),
+        ));
+        let token_end = pos + 7 + close + 1;
+        rest = if token_end <= rest.len() {
+            &rest[token_end..]
+        } else {
+            ""
+        };
+    }
+    spans
+}
+
 /// Composer: a ┃-accented panel box (C++ style) holding the input — or the
 /// "Ask anything…" placeholder when empty — plus a `mode · model` + mic meta
 /// row. Five rows: top pad, input, gap, meta, bottom pad.
@@ -1079,12 +1142,12 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
         let caret = app.caret.min(app.composer.chars().count());
         let before: String = app.composer.chars().take(caret).collect();
         let after: String = app.composer.chars().skip(caret).collect();
-        let before_w = before.chars().count();
-        let after_w = after.chars().count();
-        input.push(Span::styled(
-            before,
-            Style::default().fg(theme::TEXT).bg(bg),
-        ));
+        let base = Style::default().fg(theme::TEXT).bg(bg);
+        let before_spans = composer_spans(&before, &app.pastes, base);
+        let after_spans = composer_spans(&after, &app.pastes, base);
+        let bw: usize = before_spans.iter().map(|s| s.content.chars().count()).sum();
+        let aw: usize = after_spans.iter().map(|s| s.content.chars().count()).sum();
+        input.extend(before_spans);
         input.push(Span::styled(
             " ",
             if app.blink {
@@ -1093,11 +1156,8 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
                 Style::default()
             },
         ));
-        input.push(Span::styled(
-            after,
-            Style::default().fg(theme::TEXT).bg(bg),
-        ));
-        let used = 2 + before_w + 1 + after_w;
+        input.extend(after_spans);
+        let used = 2 + bw + 1 + aw;
         input.push(Span::styled(
             " ".repeat(inner.saturating_sub(used)),
             Style::default().bg(bg),
@@ -1327,27 +1387,28 @@ fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
         let caret = app.caret.min(app.composer.chars().count());
         let before: String = app.composer.chars().take(caret).collect();
         let after: String = app.composer.chars().skip(caret).collect();
-        let used = 2 + before.chars().count() + 1 + after.chars().count();
-        box_lines.push(row(vec![
-            Span::styled("  ", panel()),
-            Span::styled(
-                before,
-                Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
-            ),
-            Span::styled(
-                " ",
-                if app.blink {
-                    Style::default().bg(Color::Gray).fg(Color::Black)
-                } else {
-                    Style::default()
-                },
-            ),
-            Span::styled(
-                after,
-                Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
-            ),
-            Span::styled(" ".repeat(inner.saturating_sub(used)), panel()),
-        ]));
+        let base = Style::default().fg(theme::TEXT).bg(theme::PANEL_BG);
+        let before_spans = composer_spans(&before, &app.pastes, base);
+        let after_spans = composer_spans(&after, &app.pastes, base);
+        let bw: usize = before_spans.iter().map(|s| s.content.chars().count()).sum();
+        let aw: usize = after_spans.iter().map(|s| s.content.chars().count()).sum();
+        let used = 2 + bw + 1 + aw;
+        let mut row_spans = vec![Span::styled("  ", panel())];
+        row_spans.extend(before_spans);
+        row_spans.push(Span::styled(
+            " ",
+            if app.blink {
+                Style::default().bg(Color::Gray).fg(Color::Black)
+            } else {
+                Style::default()
+            },
+        ));
+        row_spans.extend(after_spans);
+        row_spans.push(Span::styled(
+            " ".repeat(inner.saturating_sub(used)),
+            panel(),
+        ));
+        box_lines.push(row(row_spans));
     }
     box_lines.push(fill()); // mid accent
     let mode = if app.agent_mode { "Build" } else { "Plan" };
