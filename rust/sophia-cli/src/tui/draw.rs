@@ -959,14 +959,23 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
     ];
     if app.composer.is_empty() {
         let ph = "Ask anything…  \"Fix a TODO in the codebase\"";
-        let avail = inner.saturating_sub(2);
+        let avail = inner.saturating_sub(3);
         let text: String = ph.chars().take(avail).collect();
         let text_w = text.chars().count();
+        // Blinking block caret at the caret column (start of input), then the hint.
+        input.push(Span::styled(
+            " ",
+            if app.blink {
+                Style::default().bg(Color::Gray).fg(Color::Black)
+            } else {
+                Style::default().bg(bg)
+            },
+        ));
         input.push(Span::styled(
             text,
             Style::default().fg(theme::DIM).bg(bg),
         ));
-        let used = 2 + text_w;
+        let used = 2 + 1 + text_w;
         input.push(Span::styled(
             " ".repeat(inner.saturating_sub(used)),
             Style::default().bg(bg),
@@ -1196,11 +1205,20 @@ fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
     box_lines.push(fill()); // top accent
     if app.composer.is_empty() {
         let ph = "Ask anything…  \"What is the tech stack of this project?\"";
-        let avail = inner.saturating_sub(2);
+        let avail = inner.saturating_sub(3);
         let text: String = ph.chars().take(avail).collect();
-        let used = 2 + text.chars().count();
+        let used = 2 + 1 + text.chars().count();
         box_lines.push(row(vec![
             Span::styled("  ", panel()),
+            // Blinking block caret at the caret column (start of input).
+            Span::styled(
+                " ",
+                if app.blink {
+                    Style::default().bg(Color::Gray).fg(Color::Black)
+                } else {
+                    panel()
+                },
+            ),
             Span::styled(
                 text,
                 Style::default().fg(theme::DIM).bg(theme::PANEL_BG),
