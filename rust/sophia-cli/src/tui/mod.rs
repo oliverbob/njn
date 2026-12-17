@@ -338,6 +338,14 @@ impl App {
     }
 
     fn handle_paste(&mut self, s: &str) {
+        if s.trim().is_empty() {
+            // Empty/whitespace bracketed paste: the terminal tried to paste but
+            // the clipboard most likely holds an image (not text), so nothing
+            // came through. Fetch the clipboard directly so image pastes work
+            // via the terminal's paste shortcut too.
+            self.paste_from_clipboard();
+            return;
+        }
         if s.chars().count() > 200 {
             self.push_paste_chip(s.to_string());
         } else {
