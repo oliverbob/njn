@@ -519,21 +519,35 @@ fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
         MicMode::Transcribing => "…",
         MicMode::Idle => "🎤",
     };
+    // Right-align the mic near the composer's right edge (the C++ reference
+    // does the same) and fill the panel bg across the full row, so there's no
+    // default-bg gap trailing the icon.
+    let mode_w = mode.chars().count();
+    let model_w = model.chars().count();
+    let mic_w = if mic == "🎤" { 2 } else { mic.chars().count() };
+    // layout: 2 (lead) + mode + 3 (" · ") + model + gap + mic + 2 (trail) == inner
+    let gap = inner.saturating_sub(2 + mode_w + 3 + model_w + mic_w + 2);
+    let pbg = || Style::default().bg(theme::PANEL_BG);
     box_lines.push(row(vec![
-        Span::styled("  ", panel()),
+        Span::styled("  ", pbg()),
         Span::styled(
             mode.to_string(),
             Style::default().fg(theme::RED).bg(theme::PANEL_BG),
         ),
-        Span::styled(" · ", Style::default().fg(theme::DIM).bg(theme::PANEL_BG)),
+        Span::styled(
+            " · ",
+            Style::default().fg(theme::DIM).bg(theme::PANEL_BG),
+        ),
         Span::styled(
             model.to_string(),
             Style::default().fg(theme::TEXT).bg(theme::PANEL_BG),
         ),
+        Span::styled(" ".repeat(gap), pbg()),
         Span::styled(
-            format!("  {mic}"),
+            mic.to_string(),
             Style::default().fg(theme::MUTED).bg(theme::PANEL_BG),
         ),
+        Span::styled("  ", pbg()),
     ]));
     box_lines.push(fill()); // bottom accent
 
