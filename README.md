@@ -8,9 +8,9 @@ decoding, and the serving + measurement stack around them.
 
 Current best decode: **227.6 tok/s** (MTP depth-3 speculative decoding, 8k
 context, UD-IQ4_XS full VRAM offload). Plain baseline 151.8 tok/s decode /
-7236 tok/s prefill. Full matrices and methodology: `qwen4-engine/RESULTS.md`;
-the running performance/tuning log (every window, sweep, and regression) lives
-in `qwen4-engine/GOAL.md`.
+7236 tok/s prefill; 128k context OOMs on a 24 GB card. Measurement protocol:
+temp 0, seed 3407, 512 generated tokens, 1 warmup + 3 runs (median); claims
+are position-matched A/Bs (identical-config cross-window spread is ±11%).
 
 ## Progress
 
@@ -36,8 +36,9 @@ in `qwen4-engine/GOAL.md`.
   tensor-core gate/up 2.03x at T=2048 (crossover ~T=64); a fused-MoE op
   integration measured net-negative at decode and was documented as such.
 - `kernels/dense_gemm/`: fused fp-activation int8 GEMV (q8_1 quantize prologue
-  + dp4a row kernel) — GPU correctness gate passed (rel-L2 3-8e-7 vs
-  same-operand reference); 322-653 GB/s DRAM-streaming on decode shapes.
+  + dp4a row kernel) — standalone for now; GPU correctness gate passed
+  (rel-L2 3-8e-7 vs same-operand reference); 322-653 GB/s DRAM-streaming on
+  decode shapes. Engine integration not started.
 
 ### llama.cpp fork (`qwen4-engine/llama.cpp`)
 - **Convert-scratch integration**: activations are quantized to q8_1 once by
@@ -46,9 +47,12 @@ in `qwen4-engine/GOAL.md`.
   `GGML_CUDA_GRAPH_OPT=1` default (whole-graph scratch lifetime; the producer
   writes on whatever stream it runs). Verified both directions by a
   scheduler-level test (`qwen4-engine/tests/`); `GGML_CUDA_QUANT_STATS=1`
-  exposes per-run onsite/served counters.
+  exposes per-run onsite/served counters. Honest status: no measurable
+  end-to-end decode-throughput gain observed so far — the deduplicated slice
+  is small by analysis (a few percent of kernel time at most), and the
+  counters exist to measure whether, and where, it fires on the real model.
 - Spec-decode plumbing: MTP / dflash2 spec types, persistent suffix corpus,
-  AIMD draft-length adaptation (results in the GOAL.md log).
+  AIMD draft-length adaptation.
 
 ### Serving stack
 - `run.sh` + `qwen4-engine/scripts/fullvram_serve.sh`: one-command serve
@@ -62,14 +66,12 @@ in `qwen4-engine/GOAL.md`.
 
 ```
 qwen4-engine/
-  RESULTS.md            baseline benchmarks + environment + bottleneck analysis
-  GOAL.md               performance/tuning log (every run, sweep, regression)
   bench.sh              one-command baseline reproduction
   scripts/              harness: matrix runner, window scripts, VRAM gates
   prompts/              fixed chat + code prompt sets (8k / 32k / 128k)
   tests/                scheduler-level fork tests (see tests/README.md)
-  kernels/moe/          MoE kernel work (KERNEL.md: design, results, attempt log)
-  kernels/dense_gemm/   fused fp-activation int8 GEMV (KERNEL.md)
+  kernels/moe/          MoE layer-0 kernel work
+  kernels/dense_gemm/   fused fp-activation int8 GEMV
 tools/                  agent gateway (agentd.py) + harness
 web/                    web UI
 rust/                   TUI client (sophia-rs)
@@ -101,7 +103,7 @@ cd ../tests && ./build.sh && ./test_convert_scratch   # convert-scratch mechanis
 - `llama.cpp` commit `d525f61` (Release + CUDA, `GGML_CUDA=ON`,
   `CMAKE_CUDA_ARCHITECTURES=89`)
 
-Full details in `qwen4-engine/results/env.txt` and `RESULTS.md`.
+Full details in `qwen4-engine/results/env.txt`.
 
 ## Results (measured)
 
@@ -119,5 +121,4 @@ prefill); runs are gated on the GPU being free.
 | MTP depth 3 | 227.6 | 6561.7 | 1.50x |
 
 Raw: `qwen4-engine/results/iq4xs.c8192.*.json`. The 128k context OOMs on a
-24 GB card (KV-cache alloc); the fuller baseline matrix (llama-bench,
-8k/32k/128k) is in `qwen4-engine/RESULTS.md`.
+24 GB card (KV-cache alloc).
