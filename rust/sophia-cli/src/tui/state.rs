@@ -44,6 +44,11 @@ pub struct Entry {
     pub tools_open: bool,
     #[serde(default)]
     pub attachments: Vec<String>,
+    /// Inference footer for an assistant reply: "Build · Sophia <model> · <s>s ·
+    /// <n> tok/s" (mode colored separately at render). Empty for non-assistant
+    /// entries and before a reply finalizes.
+    #[serde(default)]
+    pub meta: String,
 }
 
 fn default_true() -> bool {

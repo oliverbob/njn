@@ -112,6 +112,8 @@ pub struct App {
     quit: bool,
     closed: bool,
     assistant_buf: String,
+    /// When the in-flight stream started, for the tok/s inference footer.
+    stream_start: Option<std::time::Instant>,
     cancel_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
     evt_tx: tokio::sync::mpsc::UnboundedSender<Evt>,
@@ -172,6 +174,7 @@ impl App {
             quit: false,
             closed: true,
             assistant_buf: String::new(),
+            stream_start: None,
             cancel_tx: None,
             task: None,
             evt_tx,
@@ -939,6 +942,7 @@ impl App {
         });
         self.busy = true;
         self.status = if agent { "agent…" } else { "thinking…" }.to_string();
+        self.stream_start = Some(std::time::Instant::now());
         self.cancel_tx = Some(cancel_tx);
         self.task = Some(handle);
         Ok(())
@@ -1030,9 +1034,30 @@ impl App {
                 self.busy = false;
                 self.cancel_tx = None;
                 self.closed = true;
-                if !self.assistant_buf.is_empty() {
-                    let text = std::mem::take(&mut self.assistant_buf);
+                let text = std::mem::take(&mut self.assistant_buf);
+                let gen = text.chars().count() / 4; // ~tokens (chars/4), C++ parity
+                if !text.is_empty() {
                     self.history.push(json!({ "role": "assistant", "content": text }));
+                }
+                // Inference footer on the last assistant reply: mode · model ·
+                // elapsed · tok/s (C++ stream_finalize parity).
+                if let Some(start) = self.stream_start.take() {
+                    let el = start.elapsed().as_secs_f64();
+                    if let Some(e) = self
+                        .entries
+                        .iter_mut()
+                        .rev()
+                        .find(|e| e.role == Role::Assistant)
+                    {
+                        let model = if self.cfg.model.is_empty() {
+                            "qwen4-dflash"
+                        } else {
+                            self.cfg.model.as_str()
+                        };
+                        let mode = if self.agent_mode { "Build" } else { "Plan" };
+                        let tps = if el > 0.0 { gen as f64 / el } else { 0.0 };
+                        e.meta = format!("{mode} · Sophia {model} · {:.0}s · {tps:.1} tok/s", el);
+                    }
                 }
             }
         }

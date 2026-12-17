@@ -400,6 +400,29 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                     )));
                     copy_hits.push((row, ei));
                 }
+                // Inference footer (mode · model · elapsed · tok/s), C++ parity:
+                // a gap line, then the mode in the accent color and the rest muted.
+                if !entry.meta.is_empty() {
+                    lines.push(Line::from(""));
+                    let mut spans = Vec::new();
+                    match entry.meta.find(" · ") {
+                        Some(i) => {
+                            spans.push(Span::styled(
+                                entry.meta[..i].to_string(),
+                                Style::default().fg(theme::PRIMARY),
+                            ));
+                            spans.push(Span::styled(
+                                entry.meta[i..].to_string(),
+                                Style::default().fg(theme::MUTED),
+                            ));
+                        }
+                        None => spans.push(Span::styled(
+                            entry.meta.clone(),
+                            Style::default().fg(theme::MUTED),
+                        )),
+                    }
+                    lines.push(Line::from(spans));
+                }
             }
             state::Role::Info => {
                 for w in wrap_owned(&entry.text, width) {
