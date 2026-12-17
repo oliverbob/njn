@@ -1031,6 +1031,14 @@ fn fmt_commas(n: u64) -> String {
     out.chars().rev().collect()
 }
 
+/// Replace control characters (newlines, tabs, …) with spaces so pasted
+/// multi-line text can't break the single-line composer layout/background.
+fn flat_ctrl(s: &str) -> String {
+    s.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect()
+}
+
 /// Render composer text, expanding `[paste N]` tokens into labelled chips
 /// (C++ parity): clipboard images get a green `[Image · N KB]` chip, pasted
 /// text a blue `[Text · N lines]` chip. Non-token text uses `base`.
@@ -1040,12 +1048,12 @@ fn composer_spans(text: &str, pastes: &[String], base: Style) -> Vec<Span<'stati
     loop {
         let Some(pos) = rest.find("[paste ") else {
             if !rest.is_empty() {
-                spans.push(Span::styled(rest.to_string(), base));
+                spans.push(Span::styled(flat_ctrl(rest), base));
             }
             break;
         };
         if pos > 0 {
-            spans.push(Span::styled(rest[..pos].to_string(), base));
+            spans.push(Span::styled(flat_ctrl(&rest[..pos]), base));
         }
         let after = &rest[pos + 7..];
         let close = after.find(']').unwrap_or(after.len());
@@ -1153,7 +1161,7 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
             if app.blink {
                 Style::default().bg(Color::Gray).fg(Color::Black)
             } else {
-                Style::default()
+                Style::default().bg(bg)
             },
         ));
         input.extend(after_spans);
@@ -1400,7 +1408,7 @@ fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
             if app.blink {
                 Style::default().bg(Color::Gray).fg(Color::Black)
             } else {
-                Style::default()
+                Style::default().bg(theme::PANEL_BG)
             },
         ));
         row_spans.extend(after_spans);
