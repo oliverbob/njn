@@ -313,10 +313,13 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                     }
                 }
                 if !entry.text.is_empty() {
+                    lines.push(Line::from("")); // breathe between the response and its actions
                     let row = lines.len();
                     lines.push(Line::from(Span::styled(
-                        "  [ copy ]",
-                        Style::default().fg(Color::DarkGray).add_modifier(Modifier::UNDERLINED),
+                        " Copy ",
+                        Style::default()
+                            .fg(theme::SECONDARY)
+                            .bg(theme::PANEL_BG),
                     )));
                     copy_hits.push((row, ei));
                 }
@@ -773,7 +776,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     // Tab bar (top row, always shown): one raised/recessed tile per tab with a
     // × close button, plus a trailing + to add one — matching the C++ client.
     let tabbar = Rect::new(area.x, area.y, area.width, 1);
-    let (tab_spans, _tab_hits) = tab_bar(&app.tabs, app.active);
+    let (tab_spans, _tab_hits) = tab_bar(&app.tabs, app.active, app.busy);
     f.render_widget(Paragraph::new(Line::from(tab_spans)), tabbar);
 
     let body = Rect::new(
@@ -866,13 +869,59 @@ pub enum TabHit {
     Plus,
 }
 
+/// Milliseconds since the Unix epoch — the animation clock for the busy
+/// indicators (matches the C++ `now_ms`).
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Braille spinner frames (tab + thinking indicators).
+const BRAILLE: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+
+/// Current braille spinner frame for `now`.
+fn tab_spinner(now: u64) -> &'static str {
+    BRAILLE[((now / 100) % 10) as usize]
+}
+
+/// The 12-cell "knight rider" busy bar: a bright head ping-pongs across the
+/// row with a fading green trail behind it (C++ parity). One `■` span per
+/// cell, colored by trail intensity.
+fn busy_bar_spans(now: u64) -> Vec<Span<'static>> {
+    const CELLS: i64 = 12;
+    const TRAIL: i64 = 5;
+    const CYCLE: i64 = 2 * (CELLS - 1); // 22
+    let step = ((now / 70) % (CYCLE as u64)) as i64;
+    let right = step < CELLS;
+    let head = if right { step } else { CYCLE - step };
+    let mut spans = Vec::with_capacity(CELLS as usize);
+    for c in 0..CELLS {
+        let dist = if right { head - c } else { c - head };
+        let inten = if dist >= 0 && dist < TRAIL {
+            1.0 - (dist as f64 / TRAIL as f64)
+        } else {
+            0.0
+        };
+        // Muted spring-green comet: deep-ember green rising to a softer head.
+        let r = (14.0 + 44.0 * inten) as u8;
+        let g = (46.0 + 126.0 * inten) as u8;
+        let b = (32.0 + 52.0 * inten) as u8;
+        spans.push(Span::styled("■", Style::default().fg(Color::Rgb(r, g, b))));
+    }
+    spans
+}
+
 /// Build the tab bar: one tile per tab (` label × `) — raised + bold when
 /// active, recessed + dim when idle — separated by ` │ `, with a trailing `+`
-/// to add a tab. Returns the spans to render plus the hit regions
-/// (start, end, what) so mouse clicks can switch / close / add tabs.
+/// to add a tab. When `busy`, the active tab gets a braille spinner on its left
+/// edge. Returns the spans to render plus the hit regions (start, end, what)
+/// so mouse clicks can switch / close / add tabs.
 pub fn tab_bar(
     tabs: &[state::TabState],
     active: usize,
+    busy: bool,
 ) -> (Vec<Span<'static>>, Vec<(usize, usize, TabHit)>) {
     let mut spans: Vec<Span<'static>> = Vec::new();
     let mut hits: Vec<(usize, usize, TabHit)> = Vec::new();
@@ -891,6 +940,15 @@ pub fn tab_bar(
         };
         let label: String = title.chars().take(24).collect();
         let lw = label.chars().count();
+
+        // Braille spinner on the left edge of the busy (streaming) tab.
+        if is_active && busy {
+            spans.push(Span::styled(
+                format!("{} ", tab_spinner(now_ms())),
+                Style::default().fg(theme::SECONDARY),
+            ));
+            col += 2;
+        }
 
         // " label "
         let start = col;
@@ -1078,11 +1136,14 @@ fn draw_footer(f: &mut Frame, app: &App, area: Rect) {
         } else {
             app.status.as_str()
         };
+        // usage  [knight-rider bar]  status  (C++ footer parity)
+        spans.push(Span::raw("  "));
+        spans.extend(busy_bar_spans(now_ms()));
         spans.push(Span::styled(
-            format!("  {status}  "),
+            format!("  {status}"),
             Style::default().fg(theme::MUTED),
         ));
-        left_w += status.chars().count() + 4;
+        left_w += 16 + status.chars().count();
     }
     let hints_w = hints.chars().count();
     if w >= left_w + hints_w + 2 {

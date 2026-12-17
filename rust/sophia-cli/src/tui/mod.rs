@@ -1168,7 +1168,7 @@ impl App {
             MouseEventKind::ScrollDown => self.scroll_by(-3),
             MouseEventKind::Down(MouseButton::Left) => {
                 if m.row == 0 {
-                    let (_, hits) = draw::tab_bar(&self.tabs, self.active);
+                    let (_, hits) = draw::tab_bar(&self.tabs, self.active, self.busy);
                     let col = m.column as usize;
                     for (start, end, hit) in hits {
                         if col >= start && col < end {
@@ -1456,14 +1456,20 @@ async fn run_app(
     events: &mut crossterm::event::EventStream,
 ) -> Result<()> {
     use tokio_stream::StreamExt;
-    let mut blink_ticker = tokio::time::interval(std::time::Duration::from_millis(500));
-    blink_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         terminal.draw(|f| {
             app.term_w = f.area().width;
             app.term_h = f.area().height;
             draw::draw(f, app);
         })?;
+        // Fast tick while busy (smooth busy-bar / tab-spinner animation),
+        // slow 500ms tick while idle (caret blink) — so there are no busy
+        // redraws when nothing is happening.
+        let tick = if app.busy {
+            std::time::Duration::from_millis(80)
+        } else {
+            std::time::Duration::from_millis(500)
+        };
         tokio::select! {
             maybe = evt_rx.recv() => {
                 if let Some(evt) = maybe {
@@ -1479,8 +1485,10 @@ async fn run_app(
                     _ => {}
                 }
             }
-            _ = blink_ticker.tick() => {
-                app.blink = !app.blink;
+            _ = tokio::time::sleep(tick) => {
+                if !app.busy {
+                    app.blink = !app.blink;
+                }
             }
         }
         if app.quit {
