@@ -140,6 +140,23 @@ Port order: (1) fused activation/mix/router epilogues (kill the elementwise+
 quant stack); (2) pruned head; (3) KV codec fused into attention (seal2-style);
 (4) moe up/down direct kernels.
 
+## fuse_bench.md — NEGATIVE result, redirect (2026-12-17)
+
+kernels/fuse/fuse_bench.cu (nvcc sm_89): unfused 3-kernel elementwise+quant
+chain vs single fused kernel at decode shapes M in {1,8,64,512} x I=768:
+**0.92-1.02x — no win.** At decode sizes the chain is launch/latency-bound
+(all ~7-11us), so fusing the elementwise ops saves nothing.
+
+Cross-read with host_gap: our union-busy 32.1s == span (fully serialized, one
+stream); seppia union 21.5s < sum 26.8s (overlaps streams). The 1.47x wall gap
+is mostly **serialization + per-kernel count**, not kernel speed. Redirect:
+
+1. Concurrency: run independent decode work (attention / MoE / norm chains) on
+   parallel streams, or CUDA-graph the whole decode step so the GPU overlaps.
+2. Faster GEMV (int8-TC s8tc-style) to cut the 667->? kernel durations.
+3. Keep epilogue fusion only where it removes a FULL kernel (quant into GEMM),
+   not the micro elementwise chain.
+
 ## Immediate next steps
 
 - [x] Rerun `scripts/engine_floor_window.sh` (C2 fixed) — window 10 complete,
