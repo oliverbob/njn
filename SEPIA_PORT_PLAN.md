@@ -168,6 +168,22 @@ is mostly **serialization + per-kernel count**, not kernel speed. Redirect:
   codec into attention; fusing ours removes a whole kernel class. Next port
   candidate (invasive: llama.cpp fattn KV-write path).
 
+## Consolidated read (2026-12-17)
+
+Per-class the stack is near parity or we win; the 1.47x wall gap is mostly
+serialization (deferred) plus two kernel-level items:
+
+1. **Dense q8_0 activation quantize** (the separate `quantize_q8_1`, 0.47
+   ms/tok): KV q8_0 is already fused in fattn; these are the activation
+   quantizes feeding dense q8_0 matmuls. seppia avoids them with an int8-TC
+   GEMV that takes fp activations (s8tc). Port = give dense layers a fused
+   fp-activation int8 GEMV (copy s8tc semantics), removing the separate
+   quantize kernels. This is the largest remaining kernel-level win.
+2. MoE gate/up AND down already have TC paths; near parity; leave as-is.
+3. Pruned head = format change (dropped). GDN near parity. Router near parity.
+
+So the next concrete kernel port is the dense fused-fp-activation int8 GEMV.
+
 ## Immediate next steps
 
 - [x] Rerun `scripts/engine_floor_window.sh` (C2 fixed) — window 10 complete,
