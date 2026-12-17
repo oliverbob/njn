@@ -605,13 +605,45 @@ fn welcome_cwd() -> String {
             out = format!("~{rest}");
         }
     }
-    if let Ok(head) = std::fs::read_to_string(cwd.join(".git/HEAD")) {
-        let head = head.trim();
-        if let Some(branch) = head.strip_prefix("ref: refs/heads/") {
-            out = format!("{out}:{branch}");
-        }
+    if let Some(branch) = git_branch(&cwd) {
+        out = format!("{out}:{branch}");
     }
     out
+}
+
+/// Walk up from `start` to the nearest git repo and return its branch — the
+/// same thing `git rev-parse --abbrev-ref HEAD` reports (which the C++ client
+/// uses for this footer). Handles `.git/` directories and `.git` files
+/// (worktrees/submodules). None outside a repo or on a detached HEAD.
+fn git_branch(start: &std::path::Path) -> Option<String> {
+    let mut current = Some(start);
+    while let Some(d) = current {
+        let git = d.join(".git");
+        if let Some(b) = read_head(&git.join("HEAD")) {
+            return Some(b);
+        }
+        if let Ok(content) = std::fs::read_to_string(&git) {
+            if let Some(rel) = content.trim().strip_prefix("gitdir:") {
+                let mut gd = std::path::PathBuf::from(rel.trim());
+                if gd.is_relative() {
+                    gd = d.join(gd);
+                }
+                if let Some(b) = read_head(&gd.join("HEAD")) {
+                    return Some(b);
+                }
+            }
+        }
+        current = d.parent();
+    }
+    None
+}
+
+fn read_head(head: &std::path::Path) -> Option<String> {
+    std::fs::read_to_string(head)
+        .ok()?
+        .trim()
+        .strip_prefix("ref: refs/heads/")
+        .map(|b| b.to_string())
 }
 
 fn composer_line(app: &App) -> Line<'static> {
