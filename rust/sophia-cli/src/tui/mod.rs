@@ -80,7 +80,13 @@ fn expand_pastes(text: &str, pastes: &[String]) -> String {
         };
         let idx: usize = after[..close].trim().parse().unwrap_or(usize::MAX);
         if let Some(p) = pastes.get(idx) {
-            out.push_str(p);
+            // Image chips expand to a placeholder; the bytes ride along as a
+            // multimodal part (see submit). Text chips expand inline.
+            if p.starts_with("IMG:") {
+                out.push_str("[image]");
+            } else {
+                out.push_str(p);
+            }
         }
         rest = &after[close + 1..];
     }
@@ -333,16 +339,58 @@ impl App {
 
     fn handle_paste(&mut self, s: &str) {
         if s.chars().count() > 200 {
-            let idx = self.pastes.len();
-            self.pastes.push(s.to_string());
-            let chip = format!("[paste {idx}]");
-            let i = self.byte_at(self.caret);
-            self.composer.insert_str(i, &chip);
-            self.caret += chip.chars().count();
+            self.push_paste_chip(s.to_string());
         } else {
             let i = self.byte_at(self.caret);
             self.composer.insert_str(i, s);
             self.caret += s.chars().count();
+        }
+    }
+
+    /// Push a paste payload as a `[paste N]` chip at the caret (C++ parity:
+    /// images and text both become chips; a full chip store falls back to
+    /// inline text). Guarantees a separating space after the chip.
+    fn push_paste_chip(&mut self, payload: String) {
+        if self.pastes.len() >= 30 {
+            let i = self.byte_at(self.caret);
+            self.composer.insert_str(i, &payload);
+            self.caret += payload.chars().count();
+            return;
+        }
+        let idx = self.pastes.len();
+        self.pastes.push(payload);
+        let chip = format!("[paste {idx}]");
+        let i = self.byte_at(self.caret);
+        self.composer.insert_str(i, &chip);
+        self.caret += chip.chars().count();
+        let count = self.composer.chars().count();
+        let next_is_space = self.caret < count
+            && matches!(
+                self.composer[self.byte_at(self.caret)..].chars().next(),
+                Some(' ') | Some('\n')
+            );
+        if !next_is_space {
+            let i = self.byte_at(self.caret);
+            self.composer.insert(i, ' ');
+            self.caret += 1;
+        }
+    }
+
+    /// Ctrl+V / Shift+V: keyboard-initiated paste. Prefer a clipboard image
+    /// (screenshots get a chip), fall back to clipboard text.
+    fn paste_from_clipboard(&mut self) {
+        if let Some(img) = image_from_clipboard() {
+            self.push_paste_chip(img);
+            return;
+        }
+        if let Some(text) = text_from_clipboard() {
+            let mut t = text.replace("\r", "\n");
+            while t.ends_with('\n') {
+                t.pop();
+            }
+            if !t.is_empty() {
+                self.push_paste_chip(t);
+            }
         }
     }
 
@@ -453,6 +501,46 @@ impl App {
     }
 
     fn submit(&mut self) -> Result<()> {
+        // Scan paste chips in the raw composer BEFORE expansion: images become
+        // multimodal data-URIs plus an on-disk copy (imagefile: attachment);
+        // text chips become clip: attachments.
+        let mut imgs: Vec<String> = Vec::new();
+        let mut attachments: Vec<String> = Vec::new();
+        {
+            let composer = self.composer.trim().to_string();
+            let pdir = paste_dir();
+            let _ = std::fs::create_dir_all(&pdir);
+            let ts = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let mut img_n = 0;
+            let mut scan = composer.as_str();
+            while let Some(pos) = scan.find("[paste ") {
+                let after = &scan[pos + 7..];
+                let close = after.find(']').unwrap_or(after.len());
+                if let Ok(idx) = after[..close].trim().parse::<usize>() {
+                    if let Some(p) = self.pastes.get(idx) {
+                        if let Some(rest) = p.strip_prefix("IMG:") {
+                            if let Some(c) = rest.find(':') {
+                                let mime = &rest[..c];
+                                let b64 = &rest[c + 1..];
+                                imgs.push(format!("data:{mime};base64,{b64}"));
+                                let ext = if mime == "image/jpeg" { "jpg" } else { "png" };
+                                let path = pdir.join(format!("img-{ts}-{img_n}.{ext}"));
+                                if std::fs::write(&path, b64_decode(b64)).is_ok() {
+                                    attachments.push(format!("imagefile:{}", path.display()));
+                                }
+                                img_n += 1;
+                            }
+                        } else {
+                            attachments.push(format!("clip:{p}"));
+                        }
+                    }
+                }
+                scan = &after[close.min(after.len())..];
+            }
+        }
         let input = expand_pastes(self.composer.trim(), &self.pastes)
             .trim()
             .to_string();
@@ -460,6 +548,7 @@ impl App {
             return Ok(());
         }
         self.composer.clear();
+        self.pastes.clear();
         self.caret = 0;
         self.push_undo();
         if let Some(cmd) = input.strip_prefix('/') {
@@ -470,19 +559,8 @@ impl App {
         if !missing.is_empty() {
             self.info(&format!("mentions not found: {}", missing.join(", ")));
         }
-        // attachments: referenced paste chips become clip:, @mentions become file:
-        let mut attachments: Vec<String> = Vec::new();
-        let mut scan = input.as_str();
-        while let Some(pos) = scan.find("[paste ") {
-            let after = &scan[pos + 7..];
-            let close = after.find(']').unwrap_or(after.len());
-            if let Ok(idx) = after[..close].trim().parse::<usize>() {
-                if let Some(p) = self.pastes.get(idx) {
-                    attachments.push(format!("clip:{p}"));
-                }
-            }
-            scan = &after[close.min(after.len())..];
-        }
+        // @mentions become file: attachments (paste-chip attachments were
+        // collected at the top of submit, before the composer was cleared).
         for tok in input.split_whitespace() {
             if let Some(p) = tok.strip_prefix('@') {
                 if !p.is_empty() && !attachments.contains(&format!("file:{p}")) {
@@ -527,7 +605,7 @@ impl App {
         if self.agent_mode {
             self.start_agent(&input)
         } else {
-            self.start_chat(&input)
+            self.start_chat(&input, &imgs)
         }
     }
 
@@ -772,8 +850,19 @@ impl App {
         Ok(())
     }
 
-    fn start_chat(&mut self, input: &str) -> Result<()> {
-        self.history.push(json!({ "role": "user", "content": input }));
+    fn start_chat(&mut self, input: &str, imgs: &[String]) -> Result<()> {
+        // Multimodal content array when images are attached (the server parses
+        // image_url parts, OpenAI-compatible); otherwise a plain string.
+        let content = if imgs.is_empty() {
+            json!(input)
+        } else {
+            let mut arr = vec![json!({ "type": "text", "text": input })];
+            for uri in imgs {
+                arr.push(json!({ "type": "image_url", "image_url": { "url": uri } }));
+            }
+            json!(arr)
+        };
+        self.history.push(json!({ "role": "user", "content": content }));
         let mut body = json!({ "stream": true });
         body["messages"] = serde_json::to_value(&self.history)?;
         if !self.cfg.model.is_empty() {
@@ -984,6 +1073,13 @@ impl App {
             KeyCode::Char('z') if k.modifiers.contains(KeyModifiers::CONTROL) => self.undo(),
             KeyCode::Char('y') if k.modifiers.contains(KeyModifiers::CONTROL) => self.redo(),
             KeyCode::Char('Z') if k.modifiers.contains(KeyModifiers::CONTROL) => self.redo(),
+            // Ctrl+V / Shift+V: fetch the clipboard (image first, then text).
+            KeyCode::Char('v') if k.modifiers.contains(KeyModifiers::CONTROL) => {
+                self.paste_from_clipboard();
+            }
+            KeyCode::Char('V') if k.modifiers.contains(KeyModifiers::SHIFT) => {
+                self.paste_from_clipboard();
+            }
             KeyCode::Tab => {
                 if self.selectable_ids.is_empty() {
                     self.sel = None;
@@ -1206,6 +1302,122 @@ fn copy_to_clipboard(text: &str) {
             return;
         }
     }
+}
+
+/// Base64-encode binary data (clipboard images).
+fn b64_encode(input: &[u8]) -> String {
+    const T: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    let mut i = 0;
+    while i + 2 < input.len() {
+        let a = input[i];
+        let b = input[i + 1];
+        let c = input[i + 2];
+        out.push(T[(a >> 2) as usize] as char);
+        out.push(T[(((a << 4) | (b >> 4)) & 63) as usize] as char);
+        out.push(T[(((b << 2) | (c >> 6)) & 63) as usize] as char);
+        out.push(T[(c & 63) as usize] as char);
+        i += 3;
+    }
+    match input.len() - i {
+        1 => {
+            let a = input[i];
+            out.push(T[(a >> 2) as usize] as char);
+            out.push(T[((a << 4) & 63) as usize] as char);
+            out.push('=');
+            out.push('=');
+        }
+        2 => {
+            let a = input[i];
+            let b = input[i + 1];
+            out.push(T[(a >> 2) as usize] as char);
+            out.push(T[(((a << 4) | (b >> 4)) & 63) as usize] as char);
+            out.push(T[((b << 2) & 63) as usize] as char);
+            out.push('=');
+        }
+        _ => {}
+    }
+    out
+}
+
+/// Base64-decode; skips padding and invalid characters.
+fn b64_decode(input: &str) -> Vec<u8> {
+    let val = |c: u8| -> Option<i64> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as i64),
+            b'a'..=b'z' => Some((c - b'a') as i64 + 26),
+            b'0'..=b'9' => Some((c - b'0') as i64 + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    };
+    let mut out = Vec::new();
+    let mut acc: i64 = 0;
+    let mut bits = 0;
+    for &c in input.as_bytes() {
+        if let Some(v) = val(c) {
+            acc = (acc << 6) | v;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push(((acc >> bits) & 0xFF) as u8);
+            }
+        }
+    }
+    out
+}
+
+/// Paste text from the system clipboard: Wayland first, then X11/other fallbacks.
+fn text_from_clipboard() -> Option<String> {
+    const CANDIDATES: [(&str, &[&str]); 4] = [
+        ("wl-paste", &[]),
+        ("xclip", &["-selection", "clipboard", "-o"]),
+        ("xsel", &["--clipboard", "--output"]),
+        ("pbpaste", &[]),
+    ];
+    for (bin, args) in CANDIDATES {
+        if let Ok(out) = std::process::Command::new(bin).args(args).output() {
+            if out.status.success() {
+                return Some(String::from_utf8_lossy(&out.stdout).into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Keyboard-initiated paste only: fetch a clipboard image as `IMG:<mime>:<base64>`.
+fn image_from_clipboard() -> Option<String> {
+    const CANDIDATES: [(&str, &[&str], &str); 4] = [
+        ("wl-paste", &["--type", "image/png"], "image/png"),
+        ("wl-paste", &["--type", "image/jpeg"], "image/jpeg"),
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-o"],
+            "image/png",
+        ),
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/jpeg", "-o"],
+            "image/jpeg",
+        ),
+    ];
+    for (bin, args, mime) in CANDIDATES {
+        if let Ok(out) = std::process::Command::new(bin).args(args).output() {
+            if out.status.success() && !out.stdout.is_empty() && out.stdout.len() <= 16 * 1024 * 1024
+            {
+                return Some(format!("IMG:{mime}:{}", b64_encode(&out.stdout)));
+            }
+        }
+    }
+    None
+}
+
+/// Directory for on-disk copies of pasted images, so a sent message can
+/// reference them later via `imagefile:` attachments.
+fn paste_dir() -> std::path::PathBuf {
+    let home = std::env::var("HOME").unwrap_or_default();
+    std::path::PathBuf::from(home).join(".config/sophia-code/pastes")
 }
 
 pub async fn run(cfg: Config) -> Result<()> {
