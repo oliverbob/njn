@@ -944,7 +944,9 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         ])
         .areas(main);
 
-        let width = transcript.width.saturating_sub(2) as usize;
+        // Messages render at the full pane width so their box lines up with the
+        // composer (both `main_w`, C++ parity) instead of sitting 2 cols narrow.
+        let width = transcript.width as usize;
         let render = render_lines(app, width);
         let total = render.lines.len();
         let visible = transcript.height as usize;
