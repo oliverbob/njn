@@ -1,12 +1,12 @@
 use ratatui::{
-    layout::{Constraint, Layout},
+    layout::{Constraint, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Paragraph, Wrap},
     Frame,
 };
 
-use super::{md, state, App, MicMode};
+use super::{md, state, theme, App, MicMode};
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum SelId {
@@ -83,7 +83,7 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                     lines.push(Line::from(vec![
                         Span::styled(
                             prefix,
-                            Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                            Style::default().fg(theme::SECONDARY).add_modifier(Modifier::BOLD),
                         ),
                         Span::raw(w),
                     ]));
@@ -325,28 +325,46 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             label
         };
         let style = if i == app.active {
-            Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD)
+            Style::default().fg(theme::SECONDARY).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(theme::DIM)
         };
         spans.push(Span::styled(format!(" {label} "), style));
         if i + 1 < app.tabs.len() {
-            spans.push(Span::styled("│", Style::default().fg(Color::DarkGray)));
+            spans.push(Span::styled("│", Style::default().fg(theme::DIM)));
         }
     }
     f.render_widget(Paragraph::new(Line::from(spans)), tabbar);
 
     let width = transcript.width.saturating_sub(2) as usize;
-    let render = render_lines(app, width);
-    let total = render.lines.len();
-    let visible = transcript.height as usize;
-    app.total_lines = total;
-    app.visible_h = visible;
-    app.selectable_ids = render.selectables;
-    let start = total.saturating_sub(visible + app.scroll as usize);
-    let end = (start + visible).min(total);
-    let window: Vec<Line> = render.lines[start..end].to_vec();
-    f.render_widget(Paragraph::new(window).wrap(Wrap { trim: false }), transcript);
+    if app.entries.is_empty() {
+        // opencode-style welcome: centered wordmark + hints while the session
+        // has no messages yet (mirrors the legacy C++ TUI welcome view).
+        let wl = theme::welcome(transcript.width as usize);
+        let h = (wl.len() as u16).min(transcript.height);
+        let y = transcript.y + transcript.height.saturating_sub(h) / 2;
+        app.selectable_ids.clear();
+        f.render_widget(
+            Paragraph::new(wl),
+            Rect {
+                x: transcript.x,
+                y,
+                width: transcript.width,
+                height: h,
+            },
+        );
+    } else {
+        let render = render_lines(app, width);
+        let total = render.lines.len();
+        let visible = transcript.height as usize;
+        app.total_lines = total;
+        app.visible_h = visible;
+        app.selectable_ids = render.selectables;
+        let start = total.saturating_sub(visible + app.scroll as usize);
+        let end = (start + visible).min(total);
+        let window: Vec<Line> = render.lines[start..end].to_vec();
+        f.render_widget(Paragraph::new(window).wrap(Wrap { trim: false }), transcript);
+    }
 
     if app.mention_open {
         draw_mention_menu(f, app);
@@ -412,7 +430,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     f.render_widget(
         Paragraph::new(Line::from(Span::styled(
             format!(" {mode} · {model}{tail}{mic}{ctx}"),
-            Style::default().fg(Color::DarkGray),
+            Style::default().fg(theme::DIM),
         ))),
         status,
     );

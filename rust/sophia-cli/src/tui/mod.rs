@@ -2,6 +2,7 @@ mod draw;
 mod md;
 mod state;
 mod aux;
+mod theme;
 
 use anyhow::Result;
 use serde_json::{json, Value};
