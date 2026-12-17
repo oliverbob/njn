@@ -168,6 +168,16 @@ is mostly **serialization + per-kernel count**, not kernel speed. Redirect:
   codec into attention; fusing ours removes a whole kernel class. Next port
   candidate (invasive: llama.cpp fattn KV-write path).
 
+## Concurrency lever (2026-12-17)
+
+The fork already has the overlap seppia shows: `GGML_CUDA_GRAPH_OPT=1`
+(ggml-cuda.cu:3011) reorders independent nodes onto up to 8 streams
+(`GGML_CUDA_MAX_STREAMS`), captured into the CUDA graph. It is OFF by default.
+This is the concurrency the wall-vs-kernel gap implies; enabling it is the
+direct test of the serialization hypothesis. `scripts/concurrency_ab.sh` A/Bs
+tg tok/s off vs on (guarded on >=22000 MiB free; needs seppia + the 4 VRAM
+holders stopped, recover-wrapped).
+
 ## Consolidated read (2026-12-17)
 
 Per-class the stack is near parity or we win; the 1.47x wall gap is mostly
