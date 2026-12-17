@@ -419,7 +419,11 @@ impl App {
     }
 
     fn close_tab(&mut self) {
+        // Closing the only remaining tab exits the app. (We don't remove it
+        // here: the quit path snapshots/saves the active tab, which would
+        // panic on an empty tab list.)
         if self.tabs.len() <= 1 {
+            self.quit = true;
             return;
         }
         self.tabs.remove(self.active);
@@ -429,7 +433,12 @@ impl App {
 
     /// Close a specific tab (the × button), keeping the active tab sensible.
     fn close_tab_at(&mut self, idx: usize) {
-        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+        if idx >= self.tabs.len() {
+            return;
+        }
+        // Closing the only remaining tab exits the app (see close_tab).
+        if self.tabs.len() <= 1 {
+            self.quit = true;
             return;
         }
         self.tabs.remove(idx);
