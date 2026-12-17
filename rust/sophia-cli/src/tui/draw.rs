@@ -932,7 +932,10 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         // the sidebar carries the session title, context-token usage, license,
         // and cwd:branch).
         let side_w = if body.width >= 100 { 30 } else { 0 };
-        let main_w = body.width.saturating_sub(side_w);
+        // One-column gutter between the main pane and the sidebar (C++ parity:
+        // main_w = W - side_w - 1) so the composer doesn't butt against it.
+        let gutter = if side_w > 0 { 1 } else { 0 };
+        let main_w = body.width.saturating_sub(side_w + gutter);
         let main = Rect::new(body.x, body.y, main_w, body.height);
         let [transcript, composer, footer] = Layout::vertical([
             Constraint::Fill(1),
@@ -960,7 +963,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             draw_sidebar(
                 f,
                 app,
-                Rect::new(body.x + main_w, body.y, side_w, body.height),
+                Rect::new(body.x + main_w + gutter, body.y, side_w, body.height),
             );
         }
     }
