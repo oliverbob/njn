@@ -130,6 +130,7 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                             None => {
                                 if !rest.is_empty() {
                                     spans.push(Span::styled(rest.to_string(), text_style));
+                                    col += rest.chars().count();
                                 }
                                 break;
                             }
