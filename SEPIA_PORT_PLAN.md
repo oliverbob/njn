@@ -73,6 +73,30 @@ the head-repack A/B refutation (head variant stays dead; full-model repack is
 their standard); (3) 55us grouped-MoE GEMM avg is the per-call target the
 QEngine moe path must meet/beat.
 
+## First-port read: `engine-kernels/src/moe_q.cu` (2026-12-17)
+
+Seppia's MoE split is by regime, not one kernel:
+
+- **Startup (once):** `repack_iq4xs_kernel` / `repack_q4k_kernel` rewrite the
+  interleaved GGUF expert tensor into expert-contiguous form: unpacked 4-bit
+  codes `codes[e*npos + p]` + an 8B (IQ4_XS) / 16B (Q4_K) per-position header
+  (d, scales, min). This is the "exact repack (path A)" — bit-exact vs the f32
+  oracle, so the fused GEMM inherits exactness.
+- **Decode grouped GEMM (SIMT, NOT tensor cores):** `gemm_iq4xs_kernel` /
+  `gemm_q4k_kernel`: grid = (task, 32-wide output tile), block = (32 lanes,
+  ROW_WARPS=8) splitting the `dim_in` reduction, cross-warp smem reduce;
+  dequant-on-the-fly fused into the dot product; bf16 in/out. The win over a
+  naive grouped GEMM is parallelism (enough warps to hide memory latency) +
+  coalesced code/header reads from the repacked layout — consistent with the
+  decode physics (TC crossover ~T=64; seppia's own profile shows 55us avg per
+  grouped call, TC only on the dense side: `gemm_iq4xs` 348us avg).
+
+Port consequence: the llama-fork TC gate/up (2.03x @ T=2048) covers PREFILL;
+for DECODE the thing to copy is seppia's repack + warp-parallel fused-dequant
+grouped GEMM (our `moe_kernel.cuh` down path is still scalar). QEngine's dsv4
+expert-tier machinery (`disk_tier*`, FP4 host copies) already owns the
+repack-adjacent plumbing; the fused GEMM itself is the new piece.
+
 ## Immediate next steps
 
 - [ ] Rerun `scripts/engine_floor_window.sh` (C2 fixed: no `--suffix-corpus`
