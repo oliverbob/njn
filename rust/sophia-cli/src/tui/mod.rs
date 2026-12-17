@@ -114,6 +114,8 @@ pub struct App {
     assistant_buf: String,
     /// When the in-flight stream started, for the tok/s inference footer.
     stream_start: Option<std::time::Instant>,
+    /// Char count of the in-flight prompt, for the context-token tally.
+    stream_prompt: usize,
     cancel_tx: Option<tokio::sync::mpsc::UnboundedSender<()>>,
     task: Option<tokio::task::JoinHandle<()>>,
     evt_tx: tokio::sync::mpsc::UnboundedSender<Evt>,
@@ -175,6 +177,7 @@ impl App {
             closed: true,
             assistant_buf: String::new(),
             stream_start: None,
+            stream_prompt: 0,
             cancel_tx: None,
             task: None,
             evt_tx,
@@ -871,6 +874,7 @@ impl App {
     }
 
     fn start_chat(&mut self, input: &str, imgs: &[String]) -> Result<()> {
+        self.stream_prompt = input.chars().count();
         // Multimodal content array when images are attached (the server parses
         // image_url parts, OpenAI-compatible); otherwise a plain string.
         let content = if imgs.is_empty() {
@@ -895,6 +899,7 @@ impl App {
     }
 
     fn start_agent(&mut self, input: &str) -> Result<()> {
+        self.stream_prompt = input.chars().count();
         let mut body = json!({
             "task": input,
             "workspace": std::env::current_dir()?,
@@ -1039,6 +1044,9 @@ impl App {
                 if !text.is_empty() {
                     self.history.push(json!({ "role": "assistant", "content": text }));
                 }
+                // Fold this turn's prompt + reply into the context-token tally
+                // that the footer reports (C++ stream_finalize parity).
+                self.ctx_tokens += (self.stream_prompt / 4 + gen) as u64;
                 // Inference footer on the last assistant reply: mode · model ·
                 // elapsed · tok/s (C++ stream_finalize parity).
                 if let Some(start) = self.stream_start.take() {
