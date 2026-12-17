@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# ffn_moe_validate.sh - V2 equivalence window for the fused MoE expert chain.
+# Stops seppia + VRAM holders, runs llama-cli twice on a fixed greedy prompt
+# (fused LLAMA_FFN_MOE=1 vs baseline), captures both outputs, restores seppia.
+# Self-healing: EXIT trap always restores seppia + services.
+#
+# Launch:  cd <repo>/qwen4-engine && bash scripts/ffn_moe_validate.sh
+# Logs:    logs/ffn_moe_validate.<stamp>.log  (+ fused/baseline captures)
+# Abort:   pkill -f ffn_moe_validate.sh   (trap still restores)
+set -u
+cd "$(dirname "$0")/.."
+ROOT="$PWD"
+STAMP=$(date +%Y%m%d-%H%M%S)
+mkdir -p logs
+LOG="logs/ffn_moe_validate.$STAMP.log"
+FUSED="logs/ffn_moe_validate.$STAMP.fused.log"
+BASE="logs/ffn_moe_validate.$STAMP.baseline.log"
+exec >>"$LOG" 2>&1
+
+GRACE=${GRACE:-20}
+SVCS=(ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service)
+MODEL="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+BIN="$ROOT/llama.cpp/build/bin/llama-cli"
+PROMPT="Explain in detail how a transformer neural network works: attention, the feed-forward expert layers, and how the model is trained. Be thorough and technical."
+Ntokens=${Ntokens:-160}
+
+seppia_up() { pgrep -x seppia >/dev/null 2>&1; }
+
+restore() {
+    echo "[validate] $(date -Is) restore phase"
+    if ! seppia_up; then
+        for i in $(seq 1 60); do
+            awk '/MemAvailable/{exit ($2 >= 8000000)?0:1}' /proc/meminfo && break
+            echo "[validate] restore: waiting for RAM ($i/60)"
+            sleep 5
+        done
+        echo "[validate] restore: starting seppia (manual cmd)"
+        (cd "$HOME/repo/sophia" && setsid nohup ./build/sm89/seppia serve \
+            ./Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+            --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
+            --vram-budget 18gb --host 0.0.0.0 --port 8003 --model-id qwen4-dflash \
+            --drafter-path ./Qwen4-35B-A3B/DFlash2 \
+            --suffix-corpus /home/oliverbob/.cache/seppia/agent.suffix.bin \
+            --kv-host-budget 4gb --kv-disk auto \
+            > seppia.manual.log 2>&1 < /dev/null &)
+        for i in $(seq 1 120); do
+            sleep 5
+            curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && {
+                echo "[validate] restore: seppia healthy after $((i*5))s"; break; }
+        done
+        seppia_up && echo "[validate] restore: seppia alive" \
+                  || echo "[validate] WARN: seppia not healthy"
+    else
+        echo "[validate] restore: seppia already up"
+    fi
+    for s in "${SVCS[@]}"; do
+        systemctl --user start "$s" 2>/dev/null && echo "[validate] restore: started $s"
+    done
+    echo "[validate] $(date -Is) restore done"
+}
+trap restore EXIT
+trap 'echo "[validate] INT/TERM"; exit 130' INT TERM
+
+echo "[validate] $(date -Is) start (pid $$), grace ${GRACE}s"
+sleep "$GRACE"
+
+for s in "${SVCS[@]}"; do
+    systemctl --user stop "$s" 2>/dev/null && echo "[validate] stopped $s"
+done
+(cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 \
+    || echo "[validate] WARN: run.sh stop failed"
+for i in $(seq 1 90); do
+    seppia_up || break
+    sleep 2
+done
+free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' ')
+echo "[validate] seppia stopped; gpu free=${free:-?} MiB"
+sleep 5
+nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader
+
+run_cli() {  # $1 = log file, $2 = "fused"|"base"
+    local out="$1" mode="$2"
+    echo "[validate] $(date -Is) running llama-cli ($mode) -> $out"
+    if [ "$mode" = "fused" ]; then
+        LLAMA_FFN_MOE=1 "$BIN" -m "$MODEL" -ngl 999 -t 8 -c 4096 \
+            --seed 3407 --temp 0 --no-warmup --single-turn \
+            -p "$PROMPT" -n "$Ntokens" >"$out" 2>&1
+    else
+        "$BIN" -m "$MODEL" -ngl 999 -t 8 -c 4096 \
+            --seed 3407 --temp 0 --no-warmup --single-turn \
+            -p "$PROMPT" -n "$Ntokens" >"$out" 2>&1
+    fi
+    echo "[validate] $mode rc=$?"
+}
+
+set +e
+run_cli "$FUSED" fused
+run_cli "$BASE" base
+set -e
+
+echo "=== engagement check (fused log) ==="
+grep -c 'ffn_moe: fused expert chain ACTIVE' "$FUSED" || true
+echo "=== fused output tail ==="
+tail -c 1200 "$FUSED"
+echo
+echo "=== baseline output tail ==="
+tail -c 1200 "$BASE"
+echo "[validate] $(date -Is) window complete (restore via trap)"

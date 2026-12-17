@@ -24,6 +24,12 @@
 #          logs/parity_window.<stamp>.summary        one JSON line per probe run
 #          logs/parity_window.<stamp>.<cfg>.server.log  per-config llama-server log
 # Abort:   pkill -f parity_window.sh   (trap still restores seppia/services)
+#
+# MEASUREMENT HAZARD (found 2026-12-17, windows 5-7): configs early in phase C
+# run ~10% slower than later ones (position gradient; the same config measured
+# 203.7 at 1st position and 229.4-229.9 at 2nd+). A/B comparisons MUST be
+# position-matched: run pairs adjacently in both orders, or repeat configs
+# across windows. Single-run deltas below ~10% are not resolvable.
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -46,9 +52,9 @@ SEPPIA_URL="http://127.0.0.1:8003"
 STOPPED_SERVICES=()
 
 PROBE="$ROOT/scripts/parity_probe.py"
-PROMPTS="$ROOT/prompts/parity_prompts.txt"
+PROMPTS="${PROMPTS:-$ROOT/prompts/parity_prompts.txt}"
 BIN_SERVER="$ROOT/llama.cpp/build/bin/llama-server"
-M="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+M="${NJN_MODEL:-$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}"
 DRAFT="$HOME/repo/sophia/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
 
 log() { echo "[parity] $(date +%H:%M:%S) $*"; }
@@ -66,6 +72,12 @@ probe_all() { # probe_all <label-prefix> <base-url> <model-name>
 
 run_cfg() { # run_cfg <name> <llama-server args...>
   local name="$1"; shift
+  if [ -n "${RUN_FILTER:-}" ]; then
+    case ",$RUN_FILTER," in
+      *",$name,"*) ;;
+      *) log "cfg $name: SKIP (not in RUN_FILTER)"; return 0 ;;
+    esac
+  fi
   local srv_log="logs/tune_window.$STAMP.$name.server.log"
   log "== cfg $name: $*"
   if [ ! -x "$BIN_SERVER" ]; then log "cfg $name: SKIP (no $BIN_SERVER)"; return 1; fi
@@ -166,11 +178,56 @@ fi
 # ---- phase C: njn config matrix ----------------------------------------------
 log "phase C: njn config matrix (server :$PORT, same prompts, temp 0, 256 tok)"
 KV8="-ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0"
+# 2026-12-17 suffix-graft matrix (seppia lever 2): df2 baseline vs AIMD draft
+# control vs ngram-chain vs chain+corpus. CORPUS=<path> env enables the corpus
+# configs (skipped otherwise). mtp champion configs kept at the end as reference.
+DF2_ARGS=(--model-draft "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10)
+run_cfg "df2-base"          --spec-type draft-dflash2 "${DF2_ARGS[@]}" $KV8
+run_cfg "df2-aimd"          --spec-type draft-dflash2 "${DF2_ARGS[@]}" --spec-draft-aimd $KV8
+run_cfg "chain"             --spec-type ngram-map-k,draft-dflash2 "${DF2_ARGS[@]}" $KV8
+if [ -n "${CORPUS:-}" ]; then
+  run_cfg "chain-corpus"        --spec-type ngram-map-k,draft-dflash2 "${DF2_ARGS[@]}" --spec-corpus "$CORPUS" $KV8
+  for md in ${SPEC_CORPUS_MIN_DRAFTS:-}; do
+    run_cfg "chain-corpus-md$md" --spec-type ngram-map-k,draft-dflash2 "${DF2_ARGS[@]}" --spec-corpus "$CORPUS" --spec-corpus-min-draft "$md" $KV8
+  done
+  run_cfg "chain-corpus-aimd"   --spec-type ngram-map-k,draft-dflash2 "${DF2_ARGS[@]}" --spec-corpus "$CORPUS" --spec-draft-aimd $KV8
+else
+  log "CORPUS unset: skipping chain-corpus configs"
+fi
 # Validation set: reference vs combined cache2g+ttft pack. 2026-12-17 result:
 # combo +4% at 256 tok, wash at 512 (-1.3%) -> not baked; kept for re-checks.
 # Set GEN_TOKENS=512 for the full-output-length confirmation.
 run_cfg "mtp-d3-p10"    --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10 $KV8
 run_cfg "mtp-combo"     --spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10 --moe-cache-mib 2048 -b 4096 -ub 1024 --poll 100 --poll-draft 1 $KV8
+
+# DFlash2 block-size sweep (2026-12-17): the fork only ever tested n-max 4;
+# seppia drafts ~7-token blocks. Gate: DF2_SWEEP=1. The warmup config absorbs
+# the position-1 penalty so every sweep config lands in a saturated slot.
+if [ -n "${DF2_SWEEP:-}" ]; then
+  run_cfg "df2-warm" --spec-type draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10 $KV8
+  DF2_NMAX_LIST="${DF2_NMAX:-4 6 7 8 10 12}"
+  for n in $DF2_NMAX_LIST; do
+    run_cfg "df2-n$n" --spec-type draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max "$n" --spec-draft-p-min 0.10 $KV8
+  done
+fi
+
+# combo+graft probe: does the suffix graft help the mtp-combo champion? (MTP_GRAB=1 to run)
+if [ -n "${MTP_GRAB:-}" ]; then
+  MTPC_ARGS=(--spec-draft-n-max 3 --spec-draft-p-min 0.10 --moe-cache-mib 2048 -b 4096 -ub 1024 --poll 100 --poll-draft 1)
+  run_cfg "mtpc-anchor"  --spec-type draft-mtp "${MTPC_ARGS[@]}" $KV8
+  run_cfg "mtpc-ngram"   --spec-type ngram-map-k,draft-mtp "${MTPC_ARGS[@]}" $KV8
+  if [ -n "${CORPUS:-}" ]; then
+    run_cfg "mtpc-ncorpus" --spec-type ngram-map-k,draft-mtp "${MTPC_ARGS[@]}" --spec-corpus "$CORPUS" $KV8
+  fi
+fi
+
+# reversal-order confirmation + plain floor (MTP_GRAB2=1 to run)
+if [ -n "${MTP_GRAB2:-}" ]; then
+  MTPC_ARGS=(--spec-draft-n-max 3 --spec-draft-p-min 0.10 --moe-cache-mib 2048 -b 4096 -ub 1024 --poll 100 --poll-draft 1)
+  run_cfg "mtpc2-ncorpus" --spec-type ngram-map-k,draft-mtp "${MTPC_ARGS[@]}" --spec-corpus "$CORPUS" $KV8
+  run_cfg "mtpc2-anchor" --spec-type draft-mtp "${MTPC_ARGS[@]}" $KV8
+  run_cfg "mtpc2-plain"  $KV8
+fi
 
 # ---- phase D: restore (trap) + summary --------------------------------------
 log "=== SUMMARY (median decode tok/s over 5 prompts) ==="

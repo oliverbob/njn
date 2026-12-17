@@ -11,7 +11,8 @@
 #            plain           no speculation                      (~151 tok/s)
 #            stop            kill the server on $PORT and exit
 #            df2             DFlash2 drafter, n-max 7            (~164 tok/s parity; seppia drafts 7/block)
-# Env:     PORT=8081  CTX=8192
+# Env:     PORT=8081  CTX=8192  AIMD=1  CHAIN=1  CORPUS=<path>   (df2 mode knobs)
+#          COMBO=1     (mtp3 mode: serving-knob pack, see below)
 #
 # Prereq:  >= 21950 MiB free VRAM after seppia stops - i.e. pause sdxs/wan2gp
 #          (they hold ~2 GB), otherwise the gate refuses and seppia stays down.
@@ -125,9 +126,21 @@ SPEC=()
 case "$MODE" in
   # tune_window sweep 2026-12-17: mtp d3 + p-min 0.10 = 210.4 tok/s median on
   # the parity suite (vs 170.6 without p-min); df2 n4 + p-min 0.10 = 186.3
-  mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10) ;;
+  # COMBO=1 adds the serving-knob pack: +12.6% vs plain mtp3 at 256 tok on the
+  # 20-prompt agent suite (229.4 vs 203.9, windows 5+7); neutral at 512 tok
+  # (-1.3%) -> opt-in, not default (re-confirmed 2026-12-17).
+  mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10)
+        [ "${COMBO:-0}" = 1 ] && SPEC+=(--moe-cache-mib 2048 -b 4096 -ub 1024 --poll 100 --poll-draft 1) ;;
   # seppia dflash2 block_size 8 -> 7 draft tokens; n4 measured best for df2
-  df2)  SPEC=(--spec-type draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10) ;;
+  # AIMD=1 adds --spec-draft-aimd: draft length adapts per round from measured
+  # acceptance (seppia SuffixAimd rule), window [max(2,n_min), n_max]
+  # CHAIN=1 prepends ngram-map-k: context ngram drafts first, dflash2 falls back
+  # CORPUS=<path>: persistent suffix corpus for the ngram layer (text or token ids)
+  df2)  SPEC_TYPE=draft-dflash2
+        [ "${CHAIN:-0}" = 1 ] && SPEC_TYPE="ngram-map-k,$SPEC_TYPE"
+        SPEC=(--spec-type "$SPEC_TYPE" --model-draft "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10)
+        [ "${AIMD:-0}" = 1 ] && SPEC+=(--spec-draft-aimd)
+        [ -n "${CORPUS:-}" ] && SPEC+=(--spec-corpus "$CORPUS") ;;
 esac
 # extra spec-decode tuning, e.g. SPEC_EXTRA="--spec-draft-p-min 0.05 --spec-draft-n-min 1"
 [ -n "${SPEC_EXTRA:-}" ] && SPEC+=(${SPEC_EXTRA})
@@ -152,11 +165,18 @@ For automated numbers instead, use the flow that DOES restart seppia:
 
 EOF
 
+mkdir -p "$ROOT/logs"
+SRV_LOG="$ROOT/logs/fullvram.$MODE.$(date +%Y%m%d-%H%M%S).log"
+echo "[fullvram] server log: $SRV_LOG"
+
 ./llama.cpp/build/bin/llama-server \
   -m models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
   -ngl 999 -t 8 -c "$CTX" --parallel 1 \
   ${KVFLAGS} \
   --host 127.0.0.1 --port "$PORT" \
-  "${SPEC[@]}" --alias "qwen4-fullvram-$MODE" &
+  "${SPEC[@]}" --alias "qwen4-fullvram-$MODE" > "$SRV_LOG" 2>&1 &
 SRV_PID=$!
+tail -f "$SRV_LOG" &
+TAIL_PID=$!
 wait "$SRV_PID"
+kill "$TAIL_PID" 2>/dev/null

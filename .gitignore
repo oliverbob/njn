@@ -27,3 +27,8 @@ __pycache__/
 /qwen4-engine/kernels/moe/iq4_gemm_pipe
 /qwen4-engine/kernels/moe/iq4_gemm_pipe2
 /qwen4-engine/kernels/moe/*.o
+
+# local engine build + compiled tools
+/engine/build/
+/qwen4-engine/scripts/repack-head
+/qwen4-engine/kernels/moe/test_dn_tc
