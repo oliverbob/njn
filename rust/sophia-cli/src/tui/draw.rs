@@ -1027,11 +1027,75 @@ fn busy_bar_spans(now: u64) -> Vec<Span<'static>> {
     spans
 }
 
+/// FNV-1a hash (matches the C++ client) — a stable per-string seed so a tab's
+/// gradient hue is stable across redraws.
+fn fnv1a(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+/// Calm peak color for a tab's animated gradient, derived from its title: each
+/// tab gets its own hue, stable across redraws. Hues are confined to one cool
+/// azure→violet band (not the full wheel) so tabs read as one spectrum.
+/// (C++ `tab_peak_rgb` parity: hue 205..274, saturation 0.42, peak 200.)
+fn tab_peak_rgb(seed: &str) -> (u8, u8, u8) {
+    let hue = 205 + (fnv1a(seed) % 70) as i32; // 205..274 — azure→violet
+    let s = 420i32; // saturation ‰ (0.42) — calm, not neon
+    let v = 200i32; // peak brightness on the 0..255 channel scale
+    let hh = hue / 60; // HSV sector 0..5
+    let f = (hue % 60) * 1000 / 60; // fraction within the sector, ‰
+    let p = v * (1000 - s) / 1000;
+    let q = v * (1000 - s * f / 1000) / 1000;
+    let t = v * (1000 - s * (1000 - f) / 1000) / 1000;
+    let (r, g, b) = match hh {
+        0 => (v, t, p),
+        1 => (q, v, p),
+        2 => (p, v, t),
+        3 => (p, q, v),
+        4 => (t, p, v),
+        _ => (v, p, q),
+    };
+    (r as u8, g as u8, b as u8)
+}
+
+/// Background colors for a busy tab's animated gradient: one soft band of the
+/// peak color drifts left→right→left (ping-pong, ~1 col / 256 ms) across a dark
+/// slate base, so the tab always reads alive. Returns one color per displayed
+/// character (C++ `gradient_bg` parity, integer-only).
+fn gradient_bgs(text: &str, peak: (u8, u8, u8)) -> Vec<Color> {
+    const DR: i32 = 38;
+    const DG: i32 = 42;
+    const DB: i32 = 56; // base — dark slate, matches the strip
+    let n = text.chars().count().max(1) as i64;
+    // Ping-pong sweep: the band travels left→right then back (triangle wave),
+    // staying on-screen the whole time at ~1 col / 256 ms.
+    let travel = n * 256; // one-way distance, in 1/256-col units
+    let period = if travel > 0 { 2 * travel } else { 1 };
+    let pos = (now_ms() as i64) % period;
+    let center = if pos < travel { pos } else { period - pos };
+    let (ar, ag, ab) = (peak.0 as i32, peak.1 as i32, peak.2 as i32);
+    let mut out = Vec::with_capacity(n as usize);
+    for col in 0..n {
+        let d = (col * 256 - center).abs();
+        let v = if d < 768 { 1000 - (d * 1000 / 768) as i32 } else { 0 }; // soft hump
+        let r = (DR + (ar - DR) * v / 1000).clamp(0, 255) as u8;
+        let g = (DG + (ag - DG) * v / 1000).clamp(0, 255) as u8;
+        let b = (DB + (ab - DB) * v / 1000).clamp(0, 255) as u8;
+        out.push(Color::Rgb(r, g, b));
+    }
+    out
+}
+
 /// Build the tab bar: one tile per tab (` label × `) — raised + bold when
 /// active, recessed + dim when idle — separated by ` │ `, with a trailing `+`
 /// to add a tab. When `busy`, the active tab gets a braille spinner on its left
-/// edge. Returns the spans to render plus the hit regions (start, end, what)
-/// so mouse clicks can switch / close / add tabs.
+/// edge and an animated color gradient across the tile. Returns the spans to
+/// render plus the hit regions (start, end, what) so mouse clicks can switch /
+/// close / add tabs.
 pub fn tab_bar(
     tabs: &[state::TabState],
     active: usize,
@@ -1055,31 +1119,57 @@ pub fn tab_bar(
         let label: String = title.chars().take(24).collect();
         let lw = label.chars().count();
 
+        let now = now_ms();
+        let is_busy = is_active && busy;
+
         // Braille spinner on the left edge of the busy (streaming) tab.
-        if is_active && busy {
+        if is_busy {
             spans.push(Span::styled(
-                format!("{} ", tab_spinner(now_ms())),
+                format!("{} ", tab_spinner(now)),
                 Style::default().fg(theme::SECONDARY),
             ));
             col += 2;
         }
 
-        // " label "
         let start = col;
-        let mut label_style =
-            Style::default().fg(if is_active { theme::TEXT } else { theme::DIM }).bg(bg);
-        if is_active {
-            label_style = label_style.add_modifier(Modifier::BOLD);
-        }
-        spans.push(Span::styled(format!(" {label} "), label_style));
-        col += 1 + lw + 1;
-        hits.push((start, col, TabHit::Label(i)));
+        if is_busy {
+            // Animated gradient across " label × " (C++ busy-tab parity): a soft
+            // band of the tab's peak color sweeps left→right→left over a dark
+            // slate base. The × is dimmed; the rest rides bold text.
+            let body = format!(" {label} × ");
+            let bgs = gradient_bgs(&body, tab_peak_rgb(&title));
+            let x_idx = 1 + lw + 1; // index of × within body
+            for (ci, ch) in body.chars().enumerate() {
+                let style = if ci == x_idx {
+                    Style::default().fg(theme::DIM).bg(bgs[ci])
+                } else {
+                    Style::default()
+                        .fg(theme::TEXT)
+                        .bg(bgs[ci])
+                        .add_modifier(Modifier::BOLD)
+                };
+                spans.push(Span::styled(ch.to_string(), style));
+            }
+            col += body.chars().count();
+            hits.push((start, start + x_idx, TabHit::Label(i)));
+            hits.push((start + x_idx, col, TabHit::Close(i)));
+        } else {
+            // " label "
+            let mut label_style =
+                Style::default().fg(if is_active { theme::TEXT } else { theme::DIM }).bg(bg);
+            if is_active {
+                label_style = label_style.add_modifier(Modifier::BOLD);
+            }
+            spans.push(Span::styled(format!(" {label} "), label_style));
+            col += 1 + lw + 1;
+            hits.push((start, col, TabHit::Label(i)));
 
-        // "× " close button, riding the same tile background.
-        let cstart = col;
-        spans.push(Span::styled("× ", Style::default().fg(theme::DIM).bg(bg)));
-        col += 2;
-        hits.push((cstart, col, TabHit::Close(i)));
+            // "× " close button, riding the same tile background.
+            let cstart = col;
+            spans.push(Span::styled("× ", Style::default().fg(theme::DIM).bg(bg)));
+            col += 2;
+            hits.push((cstart, col, TabHit::Close(i)));
+        }
 
         if i + 1 < tabs.len() {
             spans.push(Span::styled(" │ ", Style::default().fg(theme::DIM)));
