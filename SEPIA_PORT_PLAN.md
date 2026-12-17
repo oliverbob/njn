@@ -97,13 +97,37 @@ grouped GEMM (our `moe_kernel.cuh` down path is still scalar). QEngine's dsv4
 expert-tier machinery (`disk_tier*`, FP4 host copies) already owns the
 repack-adjacent plumbing; the fused GEMM itself is the new piece.
 
+## Window-10 classify results (njn1 vs seppiaph, ns per output token)
+
+| class | njn1 | seppiaph | read |
+|---|---|---|---|
+| dense-q8 | 1,382,791 | — | our Q8_0 dense matvec |
+| attn-q5k | 599,376 | — | Q5_K attn proj |
+| q6k-head-hc | 793,887 | — | Q6_K output head |
+| dense-tc | — | 3,641,679 | seppia int8-TC dense (we WIN the dense family: 2.38 vs 3.64) |
+| moe (gateup+down+routing) | 1,022,384 | 895,279 | near parity; seppia repack+SIMT fused GEMM worth ~0.12 |
+| attn-flash+gdn-ssm | 436,377 | 290,645 (attn-gdn) | seppia GDN/QSA recurrence 1.5x cheaper |
+| **quantize-overhead + hyperconn-misc + gemm-fp** | **1,629,648** | **408,681 (other)** | **THE gap: 26% of our kernel time vs 8%** |
+| TOTAL | 6,179,113 | 5,236,285 | kernel ratio 1.18x |
+
+Reads:
+1. Kernel-time ratio 1.18x vs wall ratio 1.47x -> ~25% of the wall gap is
+   host-side (gaps/launch/serialization), not kernels. Follow-up: gap analysis.
+2. Port priority 1: collapse our elementwise/norm/quant stack (1.63 ms/tok)
+   into GEMM epilogues + graphs (seppia's "everything graphed, zero-alloc"
+   lever-1). That alone closes most of the kernel gap.
+3. Port priority 2: GDN/QSA recurrence shape (0.43 -> ~0.29 ms/tok).
+4. Port priority 3: moe_q.cu repack+SIMT fused GEMM (small, ~0.12).
+5. Do NOT port their dense TC path blindly — we are already faster there.
+
 ## Immediate next steps
 
-- [ ] Rerun `scripts/engine_floor_window.sh` (C2 fixed: no `--suffix-corpus`
-      with `--drafter none`; longer nsys flush wait) to get same-day
-      njn-plain vs seppia-plain traces → per-class floor decomposition.
-- [ ] Digest `~/repo/sophia/engine/prof_eager.sqlite` with
-      `scripts/engine_floor_analyze.py dump` → seppia's own kernel mix/times as
-      the port target sheet.
-- [ ] First port: MoE int8-TC grouped GEMM (`moe.cu`/`moe_q.cu` semantics) into
-      QEngine, mirroring the llama-fork TC gate/up (2.03x @ T=2048).
+- [x] Rerun `scripts/engine_floor_window.sh` (C2 fixed) — window 10 complete,
+      floor measured 1.47x, both traces captured.
+- [x] Digest sophia `prof_eager.sqlite` target sheet + `moe_q.cu` read.
+- [x] Classify njn1 vs seppiaph traces (regex fixed for `mul_mat_vec_q`).
+- [ ] Port priority 1: fuse elementwise/norm/quant into GEMM epilogues +
+      graph the decode loop (QEngine), target 1.63 -> ~0.6 ms/tok.
+- [ ] Host-side gap analysis (wall 1.47x vs kernel 1.18x): per-kernel launch
+      gaps on the njn trace vs seppiaph.
+- [ ] Port priority 2: GDN/QSA recurrence; 3: moe_q repack+SIMT fused GEMM.

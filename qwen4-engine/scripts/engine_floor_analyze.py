@@ -21,11 +21,12 @@ PEAK_GBPS = 1005.0  # 4090 GDDR6X peak; deep-dive calibrated (925 GB/s = 92%)
 # ---- our-side classes (llama.cpp fork kernel names) -------------------------
 # (name, regex, bytes-per-call at decode T=1 or None)
 NJN_CLASSES = [
-    ("moe-expert-gateup", r"mul_mat_q<\(ggml_type\)23", 8 * 2 * 2048 * 512 * 136 / 256),
-    ("moe-expert-down",   r"mul_mat_q<\(ggml_type\)12,", 8 * 2048 * 512 * 144 / 256),
-    ("dense-q8",          r"mul_mat_q<\(ggml_type\)8,", None),
-    ("attn-q5k",          r"mul_mat_q<\(ggml_type\)13,", None),
-    ("q6k-head-hc",       r"mul_mat_q<\(ggml_type\)14,", None),
+    # decode runs the *_vec_ (GEMV) variants; prefill/batch the plain mul_mat_q
+    ("moe-expert-gateup", r"mul_mat_(?:vec_)?q<\(ggml_type\)23", 8 * 2 * 2048 * 512 * 136 / 256),
+    ("moe-expert-down",   r"mul_mat_(?:vec_)?q<\(ggml_type\)12,", None),
+    ("dense-q8",          r"mul_mat_(?:vec_)?q<\(ggml_type\)8,", None),
+    ("attn-q5k",          r"mul_mat_(?:vec_)?q<\(ggml_type\)13,", None),
+    ("q6k-head-hc",       r"mul_mat_(?:vec_)?q<\(ggml_type\)14,", None),
     ("gdn-ssm",           r"gdn_single|gated_delta_net|ssm_conv", None),
     ("attn-flash",        r"flash_attn|top_k_rows|lightning_indexer", None),
     ("quantize-overhead", r"quantize_mmq_q8_1|quantize_q8_1", None),
