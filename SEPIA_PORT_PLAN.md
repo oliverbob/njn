@@ -182,6 +182,13 @@ holders stopped, recover-wrapped).
 decode **155.2 vs 141.5 t/s (+9.7%)**, prefill **263.6 vs 183.8 (+43%)**.
 Confirms serialization; bake into serve defaults as a no-code lever.
 
+**Window 11 (concurrency on):** njn2 128->142.1, floor 1.47x->1.39x. But the
+per-class kernel mix is UNCHANGED (njn1 6.33M vs seppiaph 5.36M ns/tok):
+concurrency hides launch gaps, not kernel work. The remaining kernel lever is
+still the elementwise/quantize overhead stack (1.68M vs their 0.42M ns/tok),
+which needs graph-level "quantize-once" fusion (invasive), not micro-fusion.
+Live seppia dflash2 reads 411.5 on the agent suite (practical target > plain).
+
 ## Consolidated read (2026-12-17)
 
 Per-class the stack is near parity or we win; the 1.47x wall gap is mostly
