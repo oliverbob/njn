@@ -89,15 +89,55 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                         Style::default().bg(panel),
                     ),
                 ]));
+                // [image] placeholders map to the imagefile: attachments in
+                // order; render each green (C++-style) and clickable so clicking
+                // it opens the image in the default viewer.
+                let img_atts: Vec<usize> = entry
+                    .attachments
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.starts_with("imagefile:"))
+                    .map(|(i, _)| i)
+                    .collect();
+                let mut img_n = 0usize;
+                let text_style = Style::default().fg(theme::TEXT).bg(panel);
+                let img_style = Style::default()
+                    .fg(theme::GREEN)
+                    .bg(panel)
+                    .add_modifier(Modifier::UNDERLINED);
                 for w in wrap_owned(&entry.text, text_w) {
-                    let mut spans = vec![
-                        bar(),
-                        Span::styled("  ", Style::default().bg(panel)),
-                        Span::styled(w, Style::default().fg(theme::TEXT).bg(panel)),
-                    ];
-                    let used = 2 + spans[2].content.chars().count();
+                    let row = lines.len();
+                    let mut spans =
+                        vec![bar(), Span::styled("  ", Style::default().bg(panel))];
+                    let mut col = 3usize; // text begins at screen column 3
+                    let mut rest: &str = &w;
+                    loop {
+                        match rest.find("[image]") {
+                            Some(p) => {
+                                if p > 0 {
+                                    spans.push(Span::styled(rest[..p].to_string(), text_style));
+                                    col += rest[..p].chars().count();
+                                }
+                                let att = img_atts.get(img_n).copied();
+                                img_n += 1;
+                                spans.push(Span::styled("[image]", img_style));
+                                if let Some(ai) = att {
+                                    attach_hits.push((row, ei, ai, col, "[image]".chars().count()));
+                                }
+                                col += "[image]".chars().count();
+                                rest = &rest[p + "[image]".len()..];
+                            }
+                            None => {
+                                if !rest.is_empty() {
+                                    spans.push(Span::styled(rest.to_string(), text_style));
+                                }
+                                break;
+                            }
+                        }
+                    }
+                    let pad = width.saturating_sub(col);
                     spans.push(Span::styled(
-                        " ".repeat(width.saturating_sub(1).saturating_sub(used)),
+                        " ".repeat(pad),
                         Style::default().bg(panel),
                     ));
                     lines.push(Line::from(spans));
