@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # concurrency_ab.sh - A/B the concurrent-stream graph optimizer.
 # GGML_CUDA_GRAPH_OPT=1 makes ggml-cuda reorder independent nodes onto up to
-# 8 streams (the overlap seppia shows). Measures decode tg tok/s off vs on.
+# 8 streams (the overlap the reference design shows). Measures decode tg tok/s off vs on.
 # Guarded to run only when enough VRAM is free.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; source "$ROOT/scripts/env.sh" 2>/dev/null || source "$ROOT/scripts/env.sh"

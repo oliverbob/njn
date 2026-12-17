@@ -1,39 +1,30 @@
-// seppia_q8_gemv.cuh — port of seppia's dense decode GEMV path (q8 activations
-// x symmetric-q8 weights, dp4a) for Qwen4-35B-A3B on sm_89.
+// q8_gemv.cuh — fused fp-activation int8 GEMV for dense decode shapes
+// (q8_1-quantized activations x symmetric-q8 weights, dp4a), sized for
+// Qwen4-35B-A3B on sm_89.
 //
-// Provenance (~/repo/seppia @ 661ae11, sfumato-ai/seppia):
-//   src/kernels/dense/gemv_q8_quant.cu:19-35       quantize_x_q8_1_flat_kernel (exact port)
-//   src/kernels/dense/weight_tile_dp4a.cuh:105-137 quantize_f32_warp32 / quantize_x32_warp (exact ports)
-//   src/kernels/dense/gemv_dp4a.cu:92-161          gemv_dp4a_kernel structure (ported; see deviations)
-//   src/kernels/dense/gemv_dp4a.cu:117-211         dot256_dp4a q8_0 branch (dp4a inner loop, ported)
-//   src/kernels/common/convert.cuh:235-253         warp_reduce_sum / warp_reduce_max (exact ports)
-//
-// Why this kernel exists: the fork's Q8_0 MMVQ path launches one separate
+// Why this kernel exists: the engine's Q8_0 MMVQ path launches one separate
 // quantize_q8_1 kernel per dense matmul (~453/token, 0.47 ms/token in the
-// window-10 trace). Seppia quantizes each activation ONCE into a q8 scratch
-// (prologue kernel below) and every consumer GEMV reads the pre-quantized
-// input — the quantize class dies with the consumer count. SEPIA_PORT_PLAN.md
-// ("Consolidated read") names this the next concrete kernel port.
+// decode trace). The scheme implemented here quantizes each activation ONCE
+// into a q8 scratch (prologue kernel below) and every consumer GEMV reads the
+// pre-quantized input — the quantize class dies with the consumer count.
 //
-// Deviations from seppia (all deliberate; see KERNEL.md):
+// Design notes:
 //   1. Weight layout: natural row-major [row][col] int8 + per-32-block fp16
-//      scale array, instead of seppia's repacked 256-col chunk-interleaved
-//      layout (theirs exists to feed their shuffle-gather loader; the dp4a
-//      inner math is identical).
-//   2. Epilogue: direct store instead of seppia's templated fused epilogues
-//      (silu/swiglu/gated-mix are follow-up ports; the store point is the
-//      hook where they land).
-//   3. No PDL / L2-policy arguments (PDL is inert on sm_89 for both engines;
-//      L2 evict hints measured <=1% and withdrawn — RESEARCH_REVIEW.md).
+//      scale array. (A chunk-interleaved repacked layout could feed a
+//      shuffle-gather loader later; the dp4a inner math is unaffected.)
+//   2. Epilogue: direct store; fused epilogues (silu/swiglu/gated-mix) can
+//      hook in at the store point.
+//   3. No PDL / L2-policy arguments (PDL is inert on sm_89; L2 evict hints
+//      measured <=1% and withdrawn).
 //
-// Semantics (verified against the seppia source line-for-line):
+// Semantics:
 //   activation quant (per 32-col block, one warp): amax = max|x|;
 //     d = amax/127; q = clamp(round(x*127/amax), -127, 127); 8 int32 words
 //     per block, word w packs activations 4w..4w+3 (little-endian bytes).
-//   weight quant (CPU side, mirrors their repack): d = amax/127 stored fp16;
+//   weight quant (CPU side): d = amax/127 stored fp16;
 //     q = clamp(round(w/d), -127, 127).
 //   GEMV: lane L of a warp owns block sb = L>>2 of each 256-col chunk and
-//     word-pair q = L&3 (activations 8q..8q+7 of that block);
+//     word pair q = L&3 (activations 8q..8q+7 of that block);
 //     acc += (d_w * d_x) * (dp4a(w0, a0) + dp4a(w1, a1));
 //     warp butterfly reduce; optional WARPS_PER_ROW split with smem reduce.
 
@@ -81,7 +72,7 @@ __device__ __forceinline__ float warp_reduce_max(float v) {
 // One warp quantizes one 32-element block: lane i holds x[i], produces the
 // per-block scale d and packs 4 lanes' q values per int32 word (word w =
 // activations 4w..4w+3, little-endian). NeedsSum additionally writes
-// d * sum(q) (seppia uses it for silu-family epilogues; unused here).
+// d * sum(q) (used by silu-family epilogues; unused here).
 template <bool NeedsSum>
 __device__ __forceinline__ void quantize_f32_warp32(float xf, int32_t* dst_qs, float& dst_d,
                                                     float* dst_s, int lane) {
@@ -137,7 +128,7 @@ quantize_x_q8_1_flat_kernel(const __nv_bfloat16* __restrict__ x, int m_rows, int
 // fp16 per-block scales. Activations: prologue output, xq [M][nblocks][8]
 // int32, xd [M][nblocks] float2. Output: out [rows][M] fp32.
 //
-// Work partition (as seppia): one warp per output row (or WARPS_PER_ROW warps
+// Work partition: one warp per output row (or WARPS_PER_ROW warps
 // splitting the column chunks); within a 256-col chunk, lane L owns block
 // sb = L>>2 and word pair q = L&3, i.e. activations 8q..8q+7 of that block,
 // matched by weight bytes 8q..8q+7 — two dp4a per (row, m, chunk).
@@ -191,8 +182,7 @@ gemv_q8_dp4a_kernel(int rows, int cols, int nblocks,
 
     if constexpr (WARPS_PER_ROW == 1) {
         if (!valid) return;
-        // all lanes reduce (full-mask shuffles); only lane 0 stores — as in
-        // seppia's gemv_dp4a_kernel epilogue
+        // all lanes reduce (full-mask shuffles); only lane 0 stores
         float v[M];
 #pragma unroll
         for (int m = 0; m < M; ++m) v[m] = warp_reduce_sum(acc[m]);
@@ -251,8 +241,8 @@ inline void gemv_q8_dp4a(int rows, int cols, const int8_t* wq, const __half* wd,
     NJN_DENSE_CUDA_CHECK(cudaGetLastError());
 }
 
-// Convenience: pick warps-per-row by row length (seppia uses 1 warp for short
-// rows, more for long ones; threshold mirrors their WarpsPerRow selection).
+// Convenience: pick warps-per-row by row length (1 warp for short
+// rows, more for long ones).
 template <int M>
 inline void gemv_q8_dp4a_auto(int rows, int cols, const int8_t* wq, const __half* wd,
                               const int32_t* xq, const float2* xd, float* out,

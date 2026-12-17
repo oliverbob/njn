@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 # ffn_moe_validate.sh - V2 equivalence window for the fused MoE expert chain.
-# Stops seppia + VRAM holders, runs llama-cli twice on a fixed greedy prompt
-# (fused LLAMA_FFN_MOE=1 vs baseline), captures both outputs, restores seppia.
-# Self-healing: EXIT trap always restores seppia + services.
+# Stops the reference engine + VRAM holders, runs llama-cli twice on a fixed greedy prompt
+# (fused LLAMA_FFN_MOE=1 vs baseline), captures both outputs, restores the reference server.
+# Self-healing: EXIT trap always restores the reference engine + services.
 #
 # Launch:  cd <repo>/qwen4-engine && bash scripts/ffn_moe_validate.sh
 # Logs:    logs/ffn_moe_validate.<stamp>.log  (+ fused/baseline captures)
 # Abort:   pkill -f ffn_moe_validate.sh   (trap still restores)
+# local reference-server config (gitignored; template: ref_env.sh.example)
+_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$_HERE/ref_env.sh" ] && . "$_HERE/ref_env.sh"
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -24,34 +27,34 @@ BIN="$ROOT/llama.cpp/build/bin/llama-cli"
 PROMPT="Explain in detail how a transformer neural network works: attention, the feed-forward expert layers, and how the model is trained. Be thorough and technical."
 Ntokens=${Ntokens:-160}
 
-seppia_up() { pgrep -x seppia >/dev/null 2>&1; }
+ref_up() { ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; }
 
 restore() {
     echo "[validate] $(date -Is) restore phase"
-    if ! seppia_up; then
+    if ! ref_up; then
         for i in $(seq 1 60); do
             awk '/MemAvailable/{exit ($2 >= 8000000)?0:1}' /proc/meminfo && break
             echo "[validate] restore: waiting for RAM ($i/60)"
             sleep 5
         done
-        echo "[validate] restore: starting seppia (manual cmd)"
-        (cd "$HOME/repo/sophia" && setsid nohup ./build/sm89/seppia serve \
+        echo "[validate] restore: starting the reference engine (manual cmd)"
+        (cd "$REF_DIR" && setsid nohup "$REF_BIN" serve \
             ./Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
             --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
             --vram-budget 18gb --host 0.0.0.0 --port 8003 --model-id qwen4-dflash \
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
-            --suffix-corpus /home/oliverbob/.cache/seppia/agent.suffix.bin \
+            --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > seppia.manual.log 2>&1 < /dev/null &)
+            > the reference server.manual.log 2>&1 < /dev/null &)
         for i in $(seq 1 120); do
             sleep 5
             curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && {
-                echo "[validate] restore: seppia healthy after $((i*5))s"; break; }
+                echo "[validate] restore: the reference engine healthy after $((i*5))s"; break; }
         done
-        seppia_up && echo "[validate] restore: seppia alive" \
-                  || echo "[validate] WARN: seppia not healthy"
+        ref_up && echo "[validate] restore: the reference engine alive" \
+                  || echo "[validate] WARN: the reference engine not healthy"
     else
-        echo "[validate] restore: seppia already up"
+        echo "[validate] restore: the reference engine already up"
     fi
     for s in "${SVCS[@]}"; do
         systemctl --user start "$s" 2>/dev/null && echo "[validate] restore: started $s"
@@ -70,11 +73,11 @@ done
 (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 \
     || echo "[validate] WARN: run.sh stop failed"
 for i in $(seq 1 90); do
-    seppia_up || break
+    ref_up || break
     sleep 2
 done
 free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' ')
-echo "[validate] seppia stopped; gpu free=${free:-?} MiB"
+echo "[validate] the reference engine stopped; gpu free=${free:-?} MiB"
 sleep 5
 nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader
 

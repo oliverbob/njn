@@ -12,7 +12,7 @@ Sits between the browser/CLI clients and the qwen4-engine llama-server:
 
 The protocol, tool set, system prompt and event names mirror the pattern in
 ~/repo/sophia (src/serve/agent.cpp + serve/http.cpp); budgets are scaled to
-the engine's context window instead of seppia's 1M-token one.
+the engine's context window instead of the reference engine's 1M-token one.
 
 Env:
   PORT / AGENTD_PORT      public port (default 8003)

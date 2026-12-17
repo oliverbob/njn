@@ -3,11 +3,14 @@
 # Q4_K-repacked head (scripts/repack-head). ABBA design in one dedicated
 # window (orig, q4k, q4k, orig) cancels first-order drift; champion spec
 # config; agent suite; 256-token gens. Self-healing: EXIT trap restores
-# services + seppia.
+# services + the reference server.
 #
 # Launch:  cd <repo>/qwen4-engine && bash scripts/ab_head_window.sh
 # Logs:    logs/ab_head_window.<stamp>.log + .summary (+ per-cfg server logs)
 # Abort:   pkill -f ab_head_window.sh
+# local reference-server config (gitignored; template: ref_env.sh.example)
+_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$_HERE/ref_env.sh" ] && . "$_HERE/ref_env.sh"
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -35,7 +38,7 @@ STOPPED=()
 
 log() { echo "[ab-head] $(date +%H:%M:%S) $*"; }
 free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' '; }
-seppia_up() { pgrep -x seppia >/dev/null 2>&1; }
+ref_up() { ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; }
 
 run_suite() { # run_suite <label> <model-path>
     local label="$1" model="$2"
@@ -76,27 +79,27 @@ restore() {
         [ -n "$s" ] || continue
         systemctl --user start "$s" 2>/dev/null && log "restore: started $s"
     done
-    if ! seppia_up; then
+    if ! ref_up; then
         for i in $(seq 1 60); do
             awk '/MemAvailable/{exit ($2 >= 8000000)?0:1}' /proc/meminfo && break
             sleep 5
         done
-        (cd "$HOME/repo/sophia" && setsid nohup ./build/sm89/seppia serve \
+        (cd "$REF_DIR" && setsid nohup "$REF_BIN" serve \
             ./Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
             --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
             --vram-budget 18gb --host 0.0.0.0 --port 8003 --model-id qwen4-dflash \
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
-            --suffix-corpus /home/oliverbob/.cache/seppia/agent.suffix.bin \
+            --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > seppia.manual.log 2>&1 < /dev/null &)
+            > the reference server.manual.log 2>&1 < /dev/null &)
         local i
         for i in $(seq 1 120); do
             sleep 5
-            curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && { log "restore: seppia healthy after $((i*5))s"; break; }
+            curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && { log "restore: the reference engine healthy after $((i*5))s"; break; }
         done
-        seppia_up && log "restore: seppia alive" || log "restore: WARN seppia not healthy"
+        ref_up && log "restore: the reference engine alive" || log "restore: WARN the reference engine not healthy"
     else
-        log "restore: seppia already up"
+        log "restore: the reference engine already up"
     fi
     log "restore: done"
 }
@@ -110,8 +113,8 @@ for s in "${SVCS[@]}"; do
     systemctl --user stop "$s" 2>/dev/null && { STOPPED+=("$s"); log "stopped $s"; }
 done
 (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 || log "WARN run.sh stop failed"
-for i in $(seq 1 90); do seppia_up || break; sleep 2; done
-log "seppia stopped; gpu free=$(free_mib) MiB"
+for i in $(seq 1 90); do ref_up || break; sleep 2; done
+log "the reference engine stopped; gpu free=$(free_mib) MiB"
 sleep 5
 
 # GPU smoke gate: the repacked model must load and generate (catches a broken

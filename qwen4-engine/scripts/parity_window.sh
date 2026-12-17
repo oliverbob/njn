@@ -1,27 +1,27 @@
 #!/usr/bin/env bash
-# parity_window.sh - njn <-> seppia parity window (mission: same performance, same config).
+# parity_window.sh - njn <-> reference parity window (mission: same performance, same config).
 #
 # Measures BOTH engines on the identical workload: prompts/parity_prompts.txt,
 # chat completions, temp 0, max 256 tokens; TTFT + decode tok/s are measured
 # from the SSE stream by scripts/parity_probe.py (usage-based token counts).
 #
-#   Phase A: probe the live seppia (:8003) - reference numbers, same machine/day.
-#   Phase B: stop seppia (run.sh stop), evict VRAM holders until the
+#   Phase A: probe the the live reference server (:8003) - reference numbers, same machine/day.
+#   Phase B: stop the reference server (run.sh stop), evict VRAM holders until the
 #            full-offload gate passes (same gates as bench_window.sh).
 #   Phase C: for each njn config: start llama-server (:8085, -ngl 999, jinja
 #            chat template, 1 slot), probe the same prompts, stop the server.
 #            Configs: plain | df2 f16 | df2+poll | df2 q8_0 KV | df2 q8_0 KV
 #            (draft KV q8_0 too) | mtp d3.
-#   Phase D: restore stopped services, restart seppia detached, print table.
+#   Phase D: restore stopped services, restarts the reference server detached, print table.
 #
 # Self-healing: the EXIT trap always restores the machine (same contract as
-# bench_window.sh): stopped services restarted, seppia brought back up.
+# bench_window.sh): stopped services restarted, the reference engine brought back up.
 #
 # Launch:  cd <repo>/qwen4-engine && setsid nohup bash scripts/parity_window.sh >/dev/null 2>&1 </dev/null &
 # Logs:    logs/parity_window.<stamp>.log            main log
 #          logs/parity_window.<stamp>.summary        one JSON line per probe run
 #          logs/parity_window.<stamp>.<cfg>.server.log  per-config llama-server log
-# Abort:   pkill -f parity_window.sh   (trap still restores seppia/services)
+# Abort:   pkill -f parity_window.sh   (trap still restores the reference engine/services)
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -32,9 +32,9 @@ mkdir -p logs
 exec >>"$LOG" 2>&1
 
 REQUIRED_FREE=21950     # MiB - full offload: weights+compute + 8k KV
-GRACE=30                # seconds before touching seppia (let any turn finish)
-PORT=8085               # njn llama-server (avoid 8003 seppia, 8081 qwen4-chat)
-SEPPIA_URL="http://127.0.0.1:8003"
+GRACE=30                # seconds before touching the reference engine (let any turn finish)
+PORT=8085               # njn llama-server (avoid 8003 the reference server, 8081 qwen4-chat)
+REF_URL="http://127.0.0.1:8003"
 STOPPED_SERVICES=()
 
 PROBE="$ROOT/scripts/parity_probe.py"
@@ -80,20 +80,20 @@ run_cfg() { # run_cfg <name> <llama-server args...>
   log "cfg $name: done (free=$(free_mib) MiB)"
 }
 
-stop_seppia() {
+stop_ref_server() {
   (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 || log "WARN: run.sh stop reported failure"
   local i=0
   while [ "$(free_mib)" -lt 4000 ] && [ "$i" -lt 180 ]; do sleep 2; i=$((i+2)); done
   [ "$(free_mib)" -ge 4000 ] || log "WARN: VRAM not fully drained (free=$(free_mib) MiB)"
 }
 
-ensure_seppia() {
-  if pgrep -x seppia >/dev/null 2>&1; then log "seppia: already up"; return 0; fi
-  log "seppia: starting detached (cold load takes minutes)"
-  (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/seppia.window.log" 2>&1 </dev/null &)
+ensure_ref_server() {
+  if ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; then log "reference: already up"; return 0; fi
+  log "reference: starting detached (cold load takes minutes)"
+  (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/the reference server.window.log" 2>&1 </dev/null &)
   sleep 8
-  pgrep -x seppia >/dev/null 2>&1 && log "seppia: process alive" \
-    || log "WARN: seppia not up - check ~/repo/sophia/seppia.window.log"
+  ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN && log "reference: process alive" \
+    || log "WARN: the reference engine not up - check ~/repo/sophia/the reference server.window.log"
 }
 
 restore() {
@@ -104,7 +104,7 @@ restore() {
     log "restore: restarting $svc"
     systemctl --user start "$svc" >/dev/null 2>&1 || log "WARN: failed to restart $svc"
   done
-  ensure_seppia
+  ensure_ref_server
   log "restore: done"
 }
 trap restore EXIT
@@ -114,18 +114,18 @@ log "start (pid $$), log=$LOG, gate: free >= ${REQUIRED_FREE} MiB"
 log "grace sleep ${GRACE}s"
 sleep "$GRACE"
 
-# ---- phase A: live seppia reference -----------------------------------------
-if pgrep -x seppia >/dev/null 2>&1 && curl -sf -m 3 "$SEPPIA_URL/v1/models" >/dev/null 2>&1; then
-  log "phase A: probing live seppia at $SEPPIA_URL"
-  PARITY_MODEL=qwen4-dflash probe_all "seppia" "$SEPPIA_URL" "qwen4-dflash"
+# ---- phase A: the live reference server reference -----------------------------------------
+if ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN && curl -sf -m 3 "$REF_URL/v1/models" >/dev/null 2>&1; then
+  log "phase A: probing the live reference server at $REF_URL"
+  PARITY_MODEL=qwen4-dflash probe_all "ref" "$REF_URL" "qwen4-dflash"
 else
-  log "phase A: seppia not reachable; skipping live reference"
+  log "phase A: the reference engine not reachable; skipping live reference"
 fi
 
-# ---- phase B: stop seppia, free VRAM ----------------------------------------
-log "phase B: stopping seppia"
-stop_seppia
-log "seppia stopped; free=$(free_mib) MiB"
+# ---- phase B: stop the reference server, free VRAM ----------------------------------------
+log "phase B: stopping the reference server"
+stop_ref_server
+log "the reference engine stopped; free=$(free_mib) MiB"
 
 if [ "$(free_mib)" -lt "$REQUIRED_FREE" ]; then
   for svc in sdxs-api.service wangp-dev; do

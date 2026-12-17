@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
 # engine_floor_window.sh - attribute the engine-floor gap on OUR harness.
 #
-# RESEARCH_REVIEW puts 75-80% of the 2.03x seppia gap in the engine floor
+# RESEARCH_REVIEW puts 75-80% of the 2.03x the reference engine gap in the engine floor
 # (~1.7x plain-vs-plain), but that number rides on published anchors. This
-# window measures seppia-plain on OUR suite and captures nsys CUDA traces of
+# window measures reference-plain on OUR suite and captures nsys CUDA traces of
 # BOTH engines decoding the identical agent suite, so the floor can be
 # decomposed per kernel class (MoE matvec / dense matvec / attention+GDN /
 # output head) with achieved GB/s vs roofline on our side.
 #
 # Phases:
-#   A: probe live seppia (dflash2) as the same-day anchor
-#   B: stop seppia + VRAM-holding services (VRAM-gated)
-#   C: C1 njn-plain + nsys  ->  C2 seppia-plain (drafter=none) + nsys
+#   A: probe the live reference server (dflash2) as the same-day anchor
+#   B: stop the reference server + VRAM-holding services (VRAM-gated)
+#   C: C1 njn-plain + nsys  ->  C2 reference-plain (drafter=none) + nsys
 #      ->  C3 njn-plain again (position bracket, no nsys)
-#   D (trap): restore services + standard seppia; hardened health check:
+#   D (trap): restore services + standard the reference engine; hardened health check:
 #      5-min poll per attempt, one retry, explicit final state in the log.
 #
 # Launch:  cd <repo>/qwen4-engine && setsid nohup bash scripts/engine_floor_window.sh >/dev/null 2>&1 </dev/null &
 # Logs:    logs/engine_floor_window.<stamp>.log / .summary / engine_floor.<stamp>.<phase>.nsys-rep
 # Abort:   pkill -f engine_floor_window.sh   (trap still restores)
+# local reference-server config (gitignored; template: ref_env.sh.example)
+_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$_HERE/ref_env.sh" ] && . "$_HERE/ref_env.sh"
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -33,21 +36,21 @@ GEN_TOKENS="${GEN_TOKENS:-256}"
 PROMPTS="${PROMPTS:-$ROOT/prompts/agent_prompts.txt}"
 REQUIRED_FREE=21950          # MiB free needed for full-offload llama-server
 PORT=8085
-SEPPIA_URL="http://127.0.0.1:8003"
+REF_URL="http://127.0.0.1:8003"
 PROBE="$ROOT/scripts/parity_probe.py"
 BIN_SERVER="$ROOT/llama.cpp/build/bin/llama-server"
 M="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 KV8="-ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0"   # window-7 plain-floor config
-# Seppia-side test binary. Default = sophia build (historical). For the REAL
-# upstream seppia: SEPP_DIR=$HOME/repo/seppia RUN_DF2=1 bash scripts/engine_floor_window.sh
+# Reference-server binary/config come from scripts/ref_env.sh (local, gitignored;
+# template: ref_env.sh.example). One-off override: REF_DIR=... REF_BIN=... \
+#   RUN_DF2=1 bash scripts/engine_floor_window.sh
 # The restore phase ALWAYS brings back the sophia service (run.sh) regardless.
-SEPP_DIR="${SEPP_DIR:-$HOME/repo/sophia}"
-SEPP_BIN="${SEPP_BIN:-$SEPP_DIR/build/sm89/seppia}"
-SEPP_MODEL="${SEPP_MODEL:-$SEPP_DIR/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}"
+REF_DIR="${REF_DIR:-$HOME/repo/sophia}"
+REF_MODEL="${REF_MODEL:-$REF_DIR/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}"
 # Optional separate binary for C2b (e.g. a v0.7.0 worktree build) while C2
-# stays on the main tree's HEAD; defaults to SEPP_BIN.
-SEPP_DIR2="${SEPP_DIR2:-$SEPP_DIR}"
-SEPP_BIN2="${SEPP_BIN2:-$SEPP_BIN}"
+# stays on the main tree's HEAD; defaults to REF_BIN.
+REF_DIR2="${REF_DIR2:-$REF_DIR}"
+REF_BIN2="${REF_BIN2:-$REF_BIN}"
 # Optional phase C2b: full dflash2-config anchor (end-to-end tok/s, untraced).
 RUN_DF2="${RUN_DF2:-0}"
 SEPP_DRAFTER="${SEPP_DRAFTER:-$HOME/repo/sophia/Qwen4-35B-A3B/DFlash2}"
@@ -56,7 +59,7 @@ SVCS=(ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service)
 STOPPED=()
 TRACED_PID="" TRACED_CHILD=""
 # OURSEP: non-empty while a server THIS window started is alive (C2/C2b).
-# restore() must kill it before the "seppia already up" check, or an orphan
+# restore() must kill it before the "the reference engine already up" check, or an orphan
 # test server would block the autorestart of the user's live service.
 OURSEP=""
 
@@ -133,37 +136,37 @@ restore() {
         [ -n "$svc" ] || continue
         systemctl --user start "$svc" 2>/dev/null && log "restore: started $svc"
     done
-    # If THIS window started a test seppia (C2/C2b) and died before stopping it,
+    # If THIS window started a test reference server (C2/C2b) and died before stopping it,
     # kill it first - otherwise the pgrep check below would treat the orphan as
     # "already up" and the user's live service would never come back.
     if [ -n "$OURSEP" ]; then
-        log "restore: killing orphan test seppia (window-started)"
-        pkill -TERM -x seppia 2>/dev/null
-        for i in $(seq 1 15); do pgrep -x seppia >/dev/null 2>&1 || break; sleep 2; done
-        pgrep -x seppia >/dev/null 2>&1 && { log "restore: TERM ignored; KILL"; pkill -KILL -x seppia 2>/dev/null; sleep 3; }
+        log "restore: killing orphan test the reference engine (window-started)"
+        for p in $(ss -ltnp "sport = :8003" 2>/dev/null | grep -oE "pid=[0-9]+" | cut -d= -f2 | sort -u); do kill -TERM "$p" 2>/dev/null; done
+        for i in $(seq 1 15); do ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN || break; sleep 2; done
+        ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN && { log "restore: TERM ignored; KILL"; for p in $(ss -ltnp "sport = :8003" 2>/dev/null | grep -oE "pid=[0-9]+" | cut -d= -f2 | sort -u); do kill -KILL "$p" 2>/dev/null; done; sleep 3; }
         for i in $(seq 1 30); do [ "$(free_mib)" -lt 8000 ] && break; sleep 2; done
         OURSEP=""
     fi
-    if pgrep -x seppia >/dev/null 2>&1; then
-        log "restore: seppia already up"
+    if ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; then
+        log "restore: the reference engine already up"
     else
-        log "restore: starting standard seppia (dflash2)"
-        (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/seppia.window.log" 2>&1 </dev/null &)
+        log "restore: starting standard the reference engine (dflash2)"
+        (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/the reference server.window.log" 2>&1 </dev/null &)
         local ok=0 attempt i
         for attempt in 1 2; do
             for i in $(seq 1 30); do   # 30 x 10s = 5 min per attempt
                 sleep 10
-                if curl -sf -m 3 "$SEPPIA_URL/health" >/dev/null 2>&1; then ok=1; break; fi
+                if curl -sf -m 3 "$REF_URL/health" >/dev/null 2>&1; then ok=1; break; fi
             done
             [ "$ok" = 1 ] && break
-            log "restore: attempt $attempt: seppia unhealthy after 300s"
+            log "restore: attempt $attempt: the reference engine unhealthy after 300s"
             if [ "$attempt" = 1 ]; then
-                pkill -TERM -x seppia 2>/dev/null; sleep 5
-                (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/seppia.window.log" 2>&1 </dev/null &)
+                for p in $(ss -ltnp "sport = :8003" 2>/dev/null | grep -oE "pid=[0-9]+" | cut -d= -f2 | sort -u); do kill -TERM "$p" 2>/dev/null; done; sleep 5
+                (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/the reference server.window.log" 2>&1 </dev/null &)
             fi
         done
-        if [ "$ok" = 1 ]; then log "restore: seppia HEALTHY"; else
-            log "restore: FINAL STATE UNHEALTHY - manual intervention needed (see ~/repo/sophia/seppia.window.log)"
+        if [ "$ok" = 1 ]; then log "restore: the reference engine HEALTHY"; else
+            log "restore: FINAL STATE UNHEALTHY - manual intervention needed (see ~/repo/sophia/the reference server.window.log)"
         fi
     fi
     log "restore: done; vram used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1) MiB"
@@ -174,19 +177,19 @@ trap 'log "INT/TERM"; exit 130' INT TERM
 log "start (pid $$), suite=$PROMPTS, gen=$GEN_TOKENS, gate=${REQUIRED_FREE}MiB"
 sleep "$GRACE"
 
-# ---- phase A: live seppia anchor (dflash2) -----------------------------------
-if pgrep -x seppia >/dev/null 2>&1 && curl -sf -m 3 "$SEPPIA_URL/v1/models" >/dev/null 2>&1; then
-    log "phase A: probing live seppia (dflash2) at $SEPPIA_URL"
-    probe_all seppialive "$SEPPIA_URL"
+# ---- phase A: the live reference server anchor (dflash2) -----------------------------------
+if ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN && curl -sf -m 3 "$REF_URL/v1/models" >/dev/null 2>&1; then
+    log "phase A: probing the live reference server (dflash2) at $REF_URL"
+    probe_all reflive "$REF_URL"
 else
-    log "phase A: seppia not reachable; skipping live anchor"
+    log "phase A: the reference engine not reachable; skipping live anchor"
 fi
 
-# ---- phase B: stop seppia + VRAM holders -------------------------------------
-log "phase B: stopping seppia"
+# ---- phase B: stop the reference server + VRAM holders -------------------------------------
+log "phase B: stopping the reference server"
 (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 || log "WARN run.sh stop failed"
-for i in $(seq 1 90); do pgrep -x seppia >/dev/null 2>&1 || break; sleep 2; done
-log "seppia stopped; free=$(free_mib) MiB"
+for i in $(seq 1 90); do ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN || break; sleep 2; done
+log "the reference engine stopped; free=$(free_mib) MiB"
 for svc in "${SVCS[@]}"; do
     if systemctl --user is-active --quiet "$svc" 2>/dev/null; then
         if systemctl --user stop "$svc" 2>/dev/null; then STOPPED+=("$svc"); log "stopped $svc"; fi
@@ -214,56 +217,56 @@ fi
 stop_traced "$REP1"
 gate_free 20000 60 || log "C1: WARN VRAM not drained (free=$(free_mib))"
 
-# ---- phase C2: seppia plain under nsys ---------------------------------------
-log "C2: seppia-plain (drafter=none, seal2 KV) under nsys"
-REP2="$ROOT/logs/engine_floor.$STAMP.seppiaph"
-export SEPPIA_HOST_PIN_LIMIT_MB=24576
-# NOTE: no --suffix-corpus here: seppia refuses it with --drafter none
+# ---- phase C2: the reference engine plain under nsys ---------------------------------------
+log "C2: reference-plain (drafter=none, seal2 KV) under nsys"
+REP2="$ROOT/logs/engine_floor.$STAMP.ref"
+# host-pin budget: exported by ref_env.sh
+# NOTE: no --suffix-corpus here: the reference engine refuses it with --drafter none
 # (window 9 C2 died on exactly that; the plain anchor must be drafter-free)
 OURSEP=1
-run_traced "$REP2" "$ROOT/logs/engine_floor.$STAMP.seppiaph.server.log" \
-    "$SEPP_BIN" serve "$SEPP_MODEL" --drafter none --quant kv=seal2 \
+run_traced "$REP2" "$ROOT/logs/engine_floor.$STAMP.ref.server.log" \
+    "$REF_BIN" serve "$REF_MODEL" --drafter none --quant kv=seal2 \
     --embed-host --ctx 1048576 --vram-budget 16gb \
     --host 0.0.0.0 --port 8003 \
     --model-id qwen4-dflash \
     --kv-host-budget 4gb --kv-disk auto
-if wait_health "$SEPPIA_URL/health" 600; then
-    log "C2: seppia-plain ready; probing"
-    probe_all seppiaph "$SEPPIA_URL"
+if wait_health "$REF_URL/health" 600; then
+    log "C2: reference-plain ready; probing"
+    probe_all ref "$REF_URL"
 else
-    log "C2: seppia-plain never healthy; tail:"
-    tail -8 "$ROOT/logs/engine_floor.$STAMP.seppiaph.server.log"
+    log "C2: reference-plain never healthy; tail:"
+    tail -8 "$ROOT/logs/engine_floor.$STAMP.ref.server.log"
 fi
 stop_traced "$REP2"
 for i in $(seq 1 90); do [ "$(free_mib)" -ge 20000 ] && break; sleep 2; done
 OURSEP=""
 log "C2 done; free=$(free_mib) MiB"
 
-# ---- phase C2b (opt-in, RUN_DF2=1): seppia FULL dflash2 config, untraced -----
+# ---- phase C2b (opt-in, RUN_DF2=1): the reference engine FULL dflash2 config, untraced -----
 # Measures the real target end-to-end (drafter + seal2 + suffix corpus), the
-# config seppia actually ships. No nsys: the drafter's many small launches would
+# config the reference engine actually ships. No nsys: the drafter's many small launches would
 # bloat the report; C2 already carries the kernel-class decomposition.
 if [ "$RUN_DF2" = 1 ]; then
-    log "C2b: seppia dflash2 full config (untraced) bin=$SEPP_BIN2"
-    export SEPPIA_HOST_PIN_LIMIT_MB=24576
+    log "C2b: the reference engine dflash2 full config (untraced) bin=$REF_BIN2"
+    # host-pin budget: exported by ref_env.sh
     OURSEP=1
-    ( cd "$SEPP_DIR2" && setsid nohup "$SEPP_BIN2" serve "$SEPP_MODEL" \
+    ( cd "$REF_DIR2" && setsid nohup "$REF_BIN2" serve "$REF_MODEL" \
         --drafter dflash2 --drafter-path "$SEPP_DRAFTER" \
         --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
         --vram-budget 16gb --host 0.0.0.0 --port 8003 \
         --model-id qwen4-dflash \
-        --suffix-corpus "$HOME/.cache/seppia/agent.suffix.bin" \
+        --suffix-corpus "$REF_SUFFIX_CORPUS" \
         --kv-host-budget 4gb --kv-disk auto \
-        >>"$ROOT/logs/engine_floor.$STAMP.seppiaphdf2.server.log" 2>&1 & )
-    if wait_health "$SEPPIA_URL/health" 900; then
-        log "C2b: seppia-df2 ready; probing"
-        probe_all seppiaphdf2 "$SEPPIA_URL"
+        >>"$ROOT/logs/engine_floor.$STAMP.refdf2.server.log" 2>&1 & )
+    if wait_health "$REF_URL/health" 900; then
+        log "C2b: reference-df2 ready; probing"
+        probe_all refdf2 "$REF_URL"
     else
-        log "C2b: seppia-df2 never healthy; tail:"
-        tail -8 "$ROOT/logs/engine_floor.$STAMP.seppiaphdf2.server.log"
+        log "C2b: reference-df2 never healthy; tail:"
+        tail -8 "$ROOT/logs/engine_floor.$STAMP.refdf2.server.log"
     fi
-    pkill -TERM -x seppia 2>/dev/null
-    for i in $(seq 1 15); do pgrep -x seppia >/dev/null 2>&1 || break; sleep 2; done
+    for p in $(ss -ltnp "sport = :8003" 2>/dev/null | grep -oE "pid=[0-9]+" | cut -d= -f2 | sort -u); do kill -TERM "$p" 2>/dev/null; done
+    for i in $(seq 1 15); do ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN || break; sleep 2; done
     for i in $(seq 1 90); do [ "$(free_mib)" -ge 20000 ] && break; sleep 2; done
     OURSEP=""
     log "C2b done; free=$(free_mib) MiB"
@@ -299,15 +302,15 @@ for ln in open(sys.argv[1]):
     rows.setdefault(grp, {"dec": [], "ttft": []})
     rows[grp]["dec"].append(r["decode_tok_s"])
     rows[grp]["ttft"].append(r.get("ttft_ms", 0) or 0)
-for grp in ("seppialive", "njn1", "seppiaph", "seppiaphdf2", "njn2"):
+for grp in ("reflive", "njn1", "ref", "refdf2", "njn2"):
     if grp not in rows: continue
     d = rows[grp]["dec"]; t = rows[grp]["ttft"]
     print(f"{grp:12s} n={len(d):2d} decode med={st.median(d):7.1f} mean={st.mean(d):7.1f} min={min(d):6.1f} | ttft med={st.median(t):6.1f}ms")
-if "njn1" in rows and "seppiaph" in rows:
-    a = st.median(rows["njn1"]["dec"]); b = st.median(rows["seppiaph"]["dec"])
-    print(f"seppia-plain / njn-plain median ratio: {b/a:.2f}x")
-if "njn1" in rows and "seppiaphdf2" in rows:
-    a = st.median(rows["njn1"]["dec"]); b = st.median(rows["seppiaphdf2"]["dec"])
-    print(f"seppia-DF2 / njn-plain median ratio: {b/a:.2f}x  <- parity target")
+if "njn1" in rows and "ref" in rows:
+    a = st.median(rows["njn1"]["dec"]); b = st.median(rows["ref"]["dec"])
+    print(f"reference-plain / njn-plain median ratio: {b/a:.2f}x")
+if "njn1" in rows and "refdf2" in rows:
+    a = st.median(rows["njn1"]["dec"]); b = st.median(rows["refdf2"]["dec"])
+    print(f"reference-DF2 / njn-plain median ratio: {b/a:.2f}x  <- parity target")
 EOF
 log "window complete (restore via trap)"

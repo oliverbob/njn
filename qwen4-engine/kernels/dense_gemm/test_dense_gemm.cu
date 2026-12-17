@@ -1,4 +1,4 @@
-// test_dense_gemm.cu — correctness gate for the seppia q8 GEMV port.
+// test_dense_gemm.cu — correctness gate for the fused fp-activation int8 GEMV.
 //
 // Two comparisons per shape:
 //   1. kernel correctness: GPU GEMV output vs a CPU reference built from the
@@ -14,7 +14,7 @@
 // Build: make test_dense_gemm   (sm_89; see Makefile)
 
 #include "cpu_quant.hpp"
-#include "seppia_q8_gemv.cuh"
+#include "q8_gemv.cuh"
 
 #include <cuda_bf16.h>
 

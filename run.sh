@@ -3,7 +3,7 @@
 #
 # This is sophia's run.sh; the only change is the engine underneath: the
 # model is loaded by qwen4-engine (our llama.cpp-based engine, served via
-# qwen4-engine/scripts/fullvram_serve.sh) instead of seppia. Everything else
+# qwen4-engine/scripts/fullvram_serve.sh) instead of the reference engine. Everything else
 # — clients, CLI installers, harness fallback — is unchanged.
 #
 # Tweak the settings below (or override via environment, e.g. `DRAFTER=mtp ./run.sh`),
@@ -18,30 +18,33 @@ ROOT="$PWD"
 ENG="$ROOT/qwen4-engine"
 SERVE="$ENG/scripts/fullvram_serve.sh"
 
-stop_seppia() {
-  if ! pgrep -x seppia >/dev/null 2>&1; then
-    echo "[run] seppia is not running"
+stop_ref_server() {
+  local pids
+  pids=$(ss -ltnp "sport = :${PORT}" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+  if [ -z "$pids" ]; then
+    echo "[run] reference server is not running (nothing listening on :${PORT})"
     return 0
   fi
-  echo "[run] stopping seppia (SIGTERM)..."
-  pkill -TERM -x seppia 2>/dev/null
+  echo "[run] stopping reference server (SIGTERM)..."
+  for p in $pids; do kill -TERM "$p" 2>/dev/null; done
   for _ in $(seq 1 15); do
-    pgrep -x seppia >/dev/null 2>&1 || break
+    ss -ltn "sport = :${PORT}" 2>/dev/null | grep -q LISTEN || break
     sleep 1
   done
-  if pgrep -x seppia >/dev/null 2>&1; then
+  pids=$(ss -ltnp "sport = :${PORT}" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+  if [ -n "$pids" ]; then
     echo "[run] SIGTERM ignored after 15s, sending SIGKILL"
-    pkill -KILL -x seppia 2>/dev/null
+    for p in $pids; do kill -KILL "$p" 2>/dev/null; done
     sleep 1
   fi
-  if pgrep -x seppia >/dev/null 2>&1; then
-    echo "[run] ERROR: seppia is still running" >&2
+  if ss -ltn "sport = :${PORT}" 2>/dev/null | grep -q LISTEN; then
+    echo "[run] ERROR: reference server is still listening on :${PORT}" >&2
     return 1
   fi
-  echo "[run] seppia stopped; VRAM now $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1) MiB used"
+  echo "[run] reference server stopped; VRAM now $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1) MiB used"
 }
 
-# Port: sophia's clients expect the server on :8003 (the original seppia
+# Port: sophia's clients expect the server on :8003 (the reference server's original
 # port), overriding the engine script's own 8081 default. Set BEFORE dispatch
 # so `./run.sh stop` targets the same port the server binds.
 PORT="${PORT:-8003}"
@@ -50,15 +53,15 @@ export PORT
 CMD="${1:-start}"
 case "$CMD" in
   start)
-    stop_seppia || true  # Ensure clean start even if already running
+    stop_ref_server || true  # Ensure clean start even if already running
     ;;
   stop)
     # kill whatever serves on $PORT (our engine's llama-server, or a stray
-    # seppia that still holds the port)
+    # reference server that still holds the port)
     exec "$SERVE" stop
     ;;
   restart)
-    stop_seppia || true
+    stop_ref_server || true
     "$SERVE" stop || true
     ;;
   -h|--help|help)
@@ -75,7 +78,7 @@ esac
 # ─── settings ────────────────────────────────────────────────────────────────
 
 # Context window. qwen4-engine keeps the KV cache in VRAM (-ngl 999), so this
-# is VRAM-bounded (engine default: 8192). Seppia's 1M-context host-parked
+# is VRAM-bounded (engine default: 8192). The reference engine's 1M-context host-parked
 # window does NOT carry over to this engine.
 CTX="${CTX:-8192}"
 export CTX
@@ -85,7 +88,7 @@ export CTX
 # none -> plain (see fullvram_serve.sh).
 DRAFTER="${DRAFTER:-dflash2}"
 
-# Port: sophia's clients expect the server on :8003 (the original seppia
+# Port: sophia's clients expect the server on :8003 (the reference server's original
 # port), overriding the engine script's own 8081 default. The engine binds
 # 127.0.0.1.
 PORT="${PORT:-8003}"
@@ -200,7 +203,7 @@ fi
 if [ ! -f "$MODEL" ]; then
   echo "[run] no local weights found — starting harness mode (OpenAI-compatible proxy)"
   HB="./build/sm89/sophia_harness"
-  for cand in "$(command -v sophia_harness 2>/dev/null)" "$HOME/.local/bin/sophia_harness" "$HOME/.local/bin/seppia_harness" "$HB"; do
+  for cand in "$(command -v sophia_harness 2>/dev/null)" "$HOME/.local/bin/sophia_harness" "$HB"; do
     if [ -n "$cand" ] && [ -x "$cand" ]; then HB="$cand"; break; fi
   done
   [ -x "$HB" ] || { echo "run.sh: ERROR: no weights and no sophia_harness binary" >&2; exit 1; }
@@ -224,7 +227,7 @@ esac
 # ─── engine start (qwen4-engine) ─────────────────────────────────────────────
 
 # Map the DRAFTER setting to the engine's serve mode (fullvram_serve.sh):
-# it stops seppia, gates on free VRAM, and serves UD-IQ4_XS full-VRAM.
+# it stops the reference server, gates on free VRAM, and serves UD-IQ4_XS full-VRAM.
 case "$DRAFTER" in
   dflash2|auto) ENGINE_MODE=df2 ;;
   mtp)          ENGINE_MODE=mtp3 ;;

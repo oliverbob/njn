@@ -1,5 +1,5 @@
-// bench_dense_gemm.cu — decode-shape bandwidth bench for the ported seppia
-// q8 GEMV (seppia_q8_gemv.cuh). Reports per-call us and achieved weight
+// bench_dense_gemm.cu — decode-shape bandwidth bench for the fused
+// fp-activation int8 GEMV (q8_gemv.cuh). Reports per-call us and achieved weight
 // bandwidth (GB/s) vs the 4090's ~1008 GB/s theoretical peak.
 //
 // The measured loop is the GEMV itself; the quantize prologue runs once
@@ -16,7 +16,7 @@
 //        ./bench_dense_gemm N K M      one shape
 
 #include "cpu_quant.hpp"
-#include "seppia_q8_gemv.cuh"
+#include "q8_gemv.cuh"
 
 #include <cuda_bf16.h>
 

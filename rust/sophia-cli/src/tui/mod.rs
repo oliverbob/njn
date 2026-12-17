@@ -545,10 +545,10 @@ impl App {
                 let mut dirs: Vec<std::path::PathBuf> = Vec::new();
                 if !home.is_empty() {
                     dirs.push(std::path::Path::new(&home).join(".config/sophia-code/skills"));
-                    dirs.push(std::path::Path::new(&home).join(".config/seppia/skills"));
+                    dirs.push(std::path::Path::new(&home).join(".config/njn/skills"));
                 }
                 dirs.push(cwd.join(".sophia/skills"));
-                dirs.push(cwd.join(".seppia/skills"));
+                dirs.push(cwd.join(".njn/skills"));
                 let mut found: Vec<String> = Vec::new();
                 for d in &dirs {
                     let Ok(rd) = std::fs::read_dir(d) else { continue };

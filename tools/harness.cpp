@@ -14,7 +14,7 @@
 
 #include <nlohmann/json.hpp>
 
-#include "seppia/skills.h"
+#include "skills.h"
 
 #include <atomic>
 #include <atomic>
@@ -165,7 +165,7 @@ struct ActiveGuard {
 
 std::string load_web_ui() {
     std::string paths[3];
-    if (const char* dir = std::getenv("SEPPIA_WEB_DIR")) paths[0] = std::string(dir) + "/index.html";
+    if (const char* dir = std::getenv("NJN_WEB_DIR")) paths[0] = std::string(dir) + "/index.html";
     paths[1] = "web/index.html";
     paths[2] = "index.html";
     for (const std::string& path : paths) {
@@ -856,7 +856,7 @@ int main(int argc, char** argv) {
         if (max_turns < 1) max_turns = 1;
         if (max_turns > 64) max_turns = 64;
         const char* home_env = std::getenv("HOME");
-        const auto skills = seppia::skills::load_skills(seppia::skills::default_dirs(
+        const auto skills = skills::load_skills(skills::default_dirs(
             ws, home_env ? std::filesystem::path(home_env) : std::filesystem::path{}));
         g_skill_roots.clear();
         std::string sys = std::string("You are a local coding agent. Tools run on the machine "

@@ -1,7 +1,7 @@
 // fuse_bench.cu - quantify the decode elementwise+quant fusion delta.
 //
 // Our llama.cpp fork pays for the FFN activation chain as SEPARATE kernels
-// (scale/mul, silu, quantize_q8_1); seppia fuses activation+quant into the
+// (scale/mul, silu, quantize_q8_1); the reference design fuses activation+quant into the
 // GEMM epilogue (s8tc_swiglu_q8_fused / s8tc_silu_q8_fused). This microbench
 // measures, at decode shapes, the unfused 3-kernel chain vs a single fused
 // kernel, to size the port before integrating it.

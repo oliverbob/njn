@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # fullvram_probe.sh - one-shot measurement window on a fully free GPU.
-# Invoked by test_and_recover.sh AFTER seppia is stopped; measures the
+# Invoked by test_and_recover.sh AFTER the reference server is stopped; measures the
 # llama.cpp full-offload ceiling with the same harness as RESULTS.md
 # (run_bench.py: llama-server, 8k prompt, 1 warmup + 3 runs, 512 tok,
 # temp 0, seed 3407): plain, MTP d3, DFlash2 n-max 8 and 16.

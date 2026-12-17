@@ -45,13 +45,16 @@ __pycache__/
 /qwen4-engine/tests/test_convert_scratch
 
 # local-only engineering docs (not published)
-/SEPIA_PORT_PLAN.md
-/SEPIA_PORT_PLAN_REVIEW.md
+/PORT_PLAN.md
+/PORT_PLAN_REVIEW.md
 /qwen4-engine/GOAL.md
+/PORT_PLAN_REVIEW.md
 /qwen4-engine/RESEARCH_REVIEW.md
 /qwen4-engine/RESULTS.md
-/qwen4-engine/SEPIA_BAKEIN_COMPARISON.md
-/qwen4-engine/SEPPIA_PARITY_ANALYSIS.md
+/qwen4-engine/REFERENCE_COMPARISON.md
+/qwen4-engine/REFERENCE_PARITY_ANALYSIS.md
+/qwen4-engine/MOE_FUSED_INTEGRATION.md
 /qwen4-engine/kernels/moe/KERNEL.md
 /qwen4-engine/kernels/dense_gemm/KERNEL.md
-/qwen4-engine/MOE_FUSED_INTEGRATION.md
+# machine-local reference-server config (template: ref_env.sh.example)
+/qwen4-engine/scripts/ref_env.sh

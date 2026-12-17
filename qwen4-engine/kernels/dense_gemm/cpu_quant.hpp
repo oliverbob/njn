@@ -1,5 +1,5 @@
 // cpu_quant.hpp — CPU mirrors of the GPU quantization/dequantization used by
-// seppia_q8_gemv.cuh, shared by the correctness test and the bench.
+// q8_gemv.cuh, shared by the correctness test and the bench.
 // Compiled by nvcc (host code; __half math is available on the host).
 
 #pragma once
@@ -14,7 +14,7 @@
 namespace njn_dense_cpu {
 
 // Symmetric q8 weight row: per 32-col block, d = amax/127 stored fp16,
-// q = clamp(round(w / (float)d), -127, 127). Mirrors the seppia repack the
+// q = clamp(round(w / (float)d), -127, 127). Mirrors the weight repack the
 // GPU kernel consumes (wd is fp16 exactly as the kernel reads it).
 struct QuantWeights {
     std::vector<int8_t> q;   // rows * cols

@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # fullvram_serve.sh - standalone full-VRAM inference server.
 #
-# Stops seppia, waits for its VRAM to drain, then serves Qwen4-35B-A3B
+# Stops the reference server, waits for its VRAM to drain, then serves Qwen4-35B-A3B
 # (UD-IQ4_XS) with -ngl 999 on PORT for manual testing.
 #
 # Usage:   ./scripts/fullvram_serve.sh [plain|mtp3|df2|stop]
 #            mtp3 (default)  MTP speculative decoding, n-max 3   (~227 tok/s)
 #            plain           no speculation                      (~151 tok/s)
 #            stop            kill the server on $PORT and exit
-#            df2             DFlash2 drafter, n-max 7            (~164 tok/s parity; seppia drafts 7/block)
+#            df2             DFlash2 drafter, n-max 7            (~164 tok/s parity; the reference drafts 7/block)
 # Env:     PORT=8081  CTX=8192  AIMD=1  CHAIN=1  CORPUS=<path>   (df2 mode knobs)
 #          COMBO=1     (mtp3 mode: serving-knob pack, see below)
 #
-# Prereq:  >= ~21 GiB free VRAM (seppia stopped; VRAM_GATE_MIB to override).
+# Prereq:  >= ~21 GiB free VRAM (the reference server stopped; VRAM_GATE_MIB to override).
 set -uo pipefail
 
 MODE="${1:-mtp3}"
@@ -23,7 +23,7 @@ PORT="${PORT:-8081}"
 # the internal backend port below (run.sh sets PORT=8003 for the clients).
 BACKEND_PORT="${BACKEND_PORT:-8082}"
 CTX="${CTX:-8192}"
-# seppia-parity KV tuning: their 4090 config runs --quant kv=seal2,draft=int8.
+# reference-parity KV tuning: their 4090 config runs --quant kv=seal2,draft=int8.
 # llama.cpp has no seal2, and fp8 KV is NOT supported for arch qwen4exp
 # (context creation fails), so the closest match is q8_0 on target+draft -
 # the parity-window winner (df2-kvq8-dq8 164.5 vs df2-f16 155.6 tok/s median).
@@ -69,11 +69,11 @@ else
   echo "[fullvram] WARN: no $UI_DIR/index.html — using the built-in llama.cpp UI"
 fi
 
-# ---- 1. stop seppia (we take over its port/model slot) ----
-echo "[fullvram] stopping seppia..."
+# ---- 1. stop the reference server (we take over its port/model slot) ----
+echo "[fullvram] stopping the reference server..."
 ( cd "$SOPHIA" && ./run.sh stop ) >/dev/null 2>&1 || true
-if pgrep -f "seppia serve" >/dev/null 2>&1; then
-  pkill -f "seppia serve" 2>/dev/null || true
+if pgrep -f "the reference server" >/dev/null 2>&1; then
+  pkill -f "the reference server" 2>/dev/null || true
   sleep 2
 fi
 
@@ -106,7 +106,7 @@ free_port() {
 }
 free_port
 
-# ---- wait for seppia's VRAM to drain ----
+# ---- wait for the reference engine's VRAM to drain ----
 for _ in $(seq 1 60); do
   used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1 | tr -d ' ')
   echo "[fullvram] GPU used: ${used:-?} MiB"
@@ -139,9 +139,9 @@ case "$MODE" in
   # (-1.3%) -> opt-in, not default (re-confirmed 2026-12-17).
   mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10)
         [ "${COMBO:-0}" = 1 ] && SPEC+=(--moe-cache-mib 2048 -b 4096 -ub 1024 --poll 100 --poll-draft 1) ;;
-  # seppia dflash2 block_size 8 -> 7 draft tokens; n4 measured best for df2
+  # the reference engine dflash2 block_size 8 -> 7 draft tokens; n4 measured best for df2
   # AIMD=1 adds --spec-draft-aimd: draft length adapts per round from measured
-  # acceptance (seppia SuffixAimd rule), window [max(2,n_min), n_max]
+  # acceptance (the reference server SuffixAimd rule), window [max(2,n_min), n_max]
   # CHAIN=1 prepends ngram-map-k: context ngram drafts first, dflash2 falls back
   # CORPUS=<path>: persistent suffix corpus for the ngram layer (text or token ids)
   df2)  SPEC_TYPE=draft-dflash2
@@ -178,7 +178,7 @@ SRV_LOG="$ROOT/logs/fullvram.$MODE.$(date +%Y%m%d-%H%M%S).log"
 echo "[fullvram] server log: $SRV_LOG"
 
 # start the server; retry a few times if something steals the port between
-# free_port and bind (e.g. seppia relaunched from another terminal)
+# free_port and bind (e.g. the reference engine relaunched from another terminal)
 SRV_PID=""
 AGENT_PID=""
 trap 'kill "$SRV_PID" "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null; exit 130' INT TERM

@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# bench_window.sh - self-healing E2E benchmark window (mission: njn <-> seppia parity).
+# bench_window.sh - self-healing E2E benchmark window (mission: njn <-> reference parity).
 #
 # Autorecovery contract: whatever happens (bench failure, timeout, Ctrl-C, kill),
 # the EXIT trap restores the machine: stopped systemd user services are restarted
-# and seppia is brought back up detached. Nothing is left paused.
+# and the reference server is brought back up detached. Nothing is left paused.
 #
 # Phases:
 #   0. VRAM prep: if free < REQUIRED_FREE (21950 MiB, the full-offload gate),
 #      stop VRAM holders (sdxs-api, then wangp-dev) until the gate passes.
-#   1. Stop seppia via its own run.sh (the only sanctioned manager).
+#   1. Stop the reference server via its own run.sh (the only sanctioned manager).
 #   2. Bench matrix with llama-cli: 2 attempts per config, full per-config logs,
 #      mid-window VRAM guard (reclaims if something respawns and steals VRAM).
-#   3. Restore (trap): restart stopped services, start seppia, print summary.
+#   3. Restore (trap): restart stopped services, starts the reference server, print summary.
 #
 # Launch:  cd <repo>/qwen4-engine && setsid nohup bash scripts/bench_window.sh >/dev/null 2>&1 </dev/null &
 # Logs:    logs/bench_window.<stamp>.log            (main log + summary)
 #          logs/bench_window.<stamp>.<config>.log  (full llama-cli output)
-# Abort:   pkill -f bench_window.sh   (trap still restores seppia/services)
+# Abort:   pkill -f bench_window.sh   (trap still restores the reference engine/services)
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -26,7 +26,7 @@ mkdir -p logs
 exec >>"$LOG" 2>&1
 
 REQUIRED_FREE=21950     # MiB - full offload: weights+compute 21.3-21.9 GiB + 8k KV
-GRACE=30                # seconds before touching seppia (let the agent turn finish)
+GRACE=30                # seconds before touching the reference engine (let the agent turn finish)
 STOPPED_SERVICES=()
 
 log() { echo "[bench] $(date +%H:%M:%S) $*"; }
@@ -38,18 +38,18 @@ wait_free() { # wait until free >= $1 MiB, up to $2 seconds
   [ "$(free_mib)" -ge "$want" ]
 }
 
-stop_seppia() {
+stop_ref_server() {
   (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 || log "WARN: run.sh stop reported failure"
   wait_free 4000 180 || log "WARN: VRAM not fully drained (free=$(free_mib) MiB)"
 }
 
-ensure_seppia() {
-  if pgrep -x seppia >/dev/null 2>&1; then log "seppia: already up"; return 0; fi
-  log "seppia: starting detached (cold load takes minutes)"
-  (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/seppia.window.log" 2>&1 </dev/null &)
+ensure_ref_server() {
+  if ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; then log "reference: already up"; return 0; fi
+  log "reference: starting detached (cold load takes minutes)"
+  (cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/the reference server.window.log" 2>&1 </dev/null &)
   sleep 8
-  pgrep -x seppia >/dev/null 2>&1 && log "seppia: process alive" \
-    || log "WARN: seppia not up - check ~/repo/sophia/seppia.window.log"
+  ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN && log "reference: process alive" \
+    || log "WARN: the reference engine not up - check ~/repo/sophia/the reference server.window.log"
 }
 
 restore() {
@@ -60,7 +60,7 @@ restore() {
     log "restore: restarting $svc"
     systemctl --user start "$svc" >/dev/null 2>&1 || log "WARN: failed to restart $svc"
   done
-  ensure_seppia
+  ensure_ref_server
   log "restore: done"
 }
 trap restore EXIT
@@ -70,10 +70,10 @@ log "start (pid $$), log=$LOG, gate: free >= ${REQUIRED_FREE} MiB"
 log "grace sleep ${GRACE}s"
 sleep "$GRACE"
 
-# ---- phase 1: stop seppia FIRST (it holds ~20 GiB; the gate below is
+# ---- phase 1: stop the reference server FIRST (it holds ~20 GiB; the gate below is
 #      measured without it - checking before this point can never pass) ----
-stop_seppia
-log "seppia stopped; free=$(free_mib) MiB"
+stop_ref_server
+log "the reference engine stopped; free=$(free_mib) MiB"
 
 # ---- phase 0: VRAM prep (evict holders if still short) ---------------------
 if [ "$(free_mib)" -lt "$REQUIRED_FREE" ]; then
@@ -109,7 +109,7 @@ run_cfg() { # run_cfg <name> <llama-cli args...>
     log "== $name (attempt $attempt): $*"
     if [ "$(free_mib)" -lt 20000 ]; then
       log "WARN: free VRAM dropped to $(free_mib) MiB mid-window; reclaiming"
-      stop_seppia
+      stop_ref_server
     fi
     if timeout 900 "$BIN" -m "$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" \
         -ngl 999 -t 8 -c 8192 -n 256 --temp 0 --seed 3407 \

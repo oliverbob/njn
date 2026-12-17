@@ -3,7 +3,7 @@
 # (sophia engine ladder / stray llama-server) that share this GPU with the
 # benchmark harness, then wait until the GPU is actually free.
 #
-# NOTE: this does NOT touch "seppia serve" — that is the server running the
+# NOTE: this does NOT touch "the reference server" — that is the server running the
 # agent session itself (see the PATTERNS note below).
 #
 # Usage:
@@ -17,7 +17,7 @@ set -uo pipefail
 
 TARGET_MIB="${TARGET_MIB:-2000}"
 WAIT_SECS="${WAIT_SECS:-120}"
-# NOTE: "seppia serve" is deliberately NOT a kill target. It is the server that
+# NOTE: "the reference server" is deliberately NOT a kill target. It is the server that
 # runs this agent session; killing it terminates the session and it is respawned
 # by a watchdog, so there is no clean self-restart. Free VRAM for benchmarks by
 # running compute CPU-side (-ngl 0) or with a small footprint instead.

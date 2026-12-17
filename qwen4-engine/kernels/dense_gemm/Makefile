@@ -1,4 +1,4 @@
-# dense_gemm — seppia q8 GEMV port (see KERNEL.md)
+# dense_gemm — fused fp-activation int8 GEMV
 # Build: make        (requires nvcc with sm_89 support)
 # Test:  ./test_dense_gemm --cpu-only   (no GPU needed)
 #        ./test_dense_gemm              (GPU correctness gate)
@@ -8,7 +8,7 @@ NVCC ?= nvcc
 ARCH ?= sm_89
 NVCCFLAGS := -O3 -std=c++17 -arch=$(ARCH) -lineinfo
 
-HEADERS := seppia_q8_gemv.cuh cpu_quant.hpp
+HEADERS := q8_gemv.cuh cpu_quant.hpp
 
 all: test_dense_gemm bench_dense_gemm
 

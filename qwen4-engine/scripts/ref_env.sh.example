@@ -1,0 +1,11 @@
+# Template: copy to ref_env.sh (gitignored) and fill in for your machine.
+# The reference-server location stays local so the tracked tree carries no
+# server-specific names.
+REF_DIR="$HOME/repo/<reference-project>"
+REF_BIN="$REF_DIR/build/<arch>/<server-binary>"
+REF_PORT=8003
+REF_SUFFIX_CORPUS="$HOME/.cache/<project>/agent.suffix.bin"
+# Export any env vars the reference server reads at startup (e.g. a
+# host-pin budget in MiB), with their exact names:
+# <SERVER_ENV_VAR>=24576
+# export <SERVER_ENV_VAR>

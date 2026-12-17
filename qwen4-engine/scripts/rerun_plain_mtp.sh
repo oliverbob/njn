@@ -3,7 +3,7 @@
 # DECODE separately from prefill and model load.
 #
 # Refuses to run unless the GPU is actually idle (this is the whole point: clean
-# numbers). seppia serve + any other job must be stopped first.
+# numbers). the reference server + any other job must be stopped first.
 #
 # Usage: ./scripts/rerun_plain_mtp.sh [ctx-list]   e.g.  ./scripts/rerun_plain_mtp.sh 8192 32768
 set -euo pipefail
@@ -38,7 +38,7 @@ if [ "$free" -lt "$need" ] || [ "$util" -gt 15 ]; then
   echo "[gate] FAIL: need free>=${need} MiB (have ${free}) and util<=15% (have ${util}%)." >&2
   echo "[gate] VRAM holders:" >&2
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader >&2 || true
-  echo "[gate] Stop seppia serve (scripts/test_and_recover.sh does this); pause idle GPU" >&2
+  echo "[gate] Stop the reference server serve (scripts/test_and_recover.sh does this); pause idle GPU" >&2
   echo "[gate] jobs listed above, or override: BENCH_FREE_NEEDED=<MiB> $0 $*" >&2
   exit 3
 fi

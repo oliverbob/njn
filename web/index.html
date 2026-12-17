@@ -535,13 +535,6 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
 (() => {
   const K_SESS = 'sophia.sessions.v1', K_CFG = 'sophia.settings.v1', K_THEME = 'sophia.theme';
   const K_KEY = 'sophia.apiKey';
-  for (const [oldKey, newKey] of [['seppia.sessions.v1', K_SESS], ['seppia.settings.v1', K_CFG],
-                                  ['seppia.theme', K_THEME], ['seppia.apiKey', K_KEY]]) {
-    try {
-      const v = localStorage.getItem(oldKey);
-      if (v !== null && localStorage.getItem(newKey) === null) localStorage.setItem(newKey, v);
-    } catch (_) {}
-  }
 
   const readKey = () => { try { return localStorage.getItem(K_KEY) || ''; } catch (_) { return ''; } };
   const writeKey = (v) => {

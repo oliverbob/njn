@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # parity_probe.py - TTFT + decode tok/s against an OpenAI-compatible chat
-# endpoint over SSE. Used by parity_window.sh to measure njn and seppia on
+# endpoint over SSE. Used by parity_window.sh to measure njn and the reference server on
 # identical prompts. Prints one JSON line, appends it to $PARITY_SUMMARY.
 #
 # usage: parity_probe.py URL PROMPT MAX_TOKENS [LABEL]

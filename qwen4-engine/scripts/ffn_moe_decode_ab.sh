@@ -6,7 +6,10 @@
 #   fused-TC    : LLAMA_FFN_MOE=1, MIN_TOKENS=1, TC_MIN=1 (tensor-core path)
 # Question: at decode (n_tokens=1), is the fused scalar path competitive with
 # native MMVQ? If yes, kernel v2 = optimize it; if no, fusion alone is not enough.
-# Self-healing: EXIT trap restores seppia + services.
+# Self-healing: EXIT trap restores the reference engine + services.
+# local reference-server config (gitignored; template: ref_env.sh.example)
+_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$_HERE/ref_env.sh" ] && . "$_HERE/ref_env.sh"
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -23,31 +26,31 @@ PP=${PP:-64}
 NGEN=${NGEN:-256}
 REPS=${REPS:-3}
 
-seppia_up() { pgrep -x seppia >/dev/null 2>&1; }
+ref_up() { ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; }
 
 restore() {
     echo "[ab] $(date -Is) restore phase"
-    if ! seppia_up; then
+    if ! ref_up; then
         for i in $(seq 1 60); do
             awk '/MemAvailable/{exit ($2 >= 8000000)?0:1}' /proc/meminfo && break
             sleep 5
         done
-        (cd "$HOME/repo/sophia" && setsid nohup ./build/sm89/seppia serve \
+        (cd "$REF_DIR" && setsid nohup "$REF_BIN" serve \
             ./Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
             --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
             --vram-budget 18gb --host 0.0.0.0 --port 8003 --model-id qwen4-dflash \
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
-            --suffix-corpus /home/oliverbob/.cache/seppia/agent.suffix.bin \
+            --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > seppia.manual.log 2>&1 < /dev/null &)
+            > the reference server.manual.log 2>&1 < /dev/null &)
         for i in $(seq 1 120); do
             sleep 5
             curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && {
-                echo "[ab] restore: seppia healthy after $((i*5))s"; break; }
+                echo "[ab] restore: the reference engine healthy after $((i*5))s"; break; }
         done
-        seppia_up && echo "[ab] restore: seppia alive" || echo "[ab] WARN seppia not healthy"
+        ref_up && echo "[ab] restore: the reference engine alive" || echo "[ab] WARN the reference engine not healthy"
     else
-        echo "[ab] restore: seppia already up"
+        echo "[ab] restore: the reference engine already up"
     fi
     for s in ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service; do
         systemctl --user start "$s" 2>/dev/null && echo "[ab] restore: started $s"
@@ -64,8 +67,8 @@ for s in ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service
     systemctl --user stop "$s" 2>/dev/null && echo "[ab] stopped $s"
 done
 (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 || echo "[ab] WARN run.sh stop failed"
-for i in $(seq 1 90); do seppia_up || break; sleep 2; done
-echo "[ab] seppia stopped; gpu free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1) MiB"
+for i in $(seq 1 90); do ref_up || break; sleep 2; done
+echo "[ab] the reference engine stopped; gpu free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1) MiB"
 sleep 5
 
 run_ab() {  # $1 = name, rest = env assignments before the bench

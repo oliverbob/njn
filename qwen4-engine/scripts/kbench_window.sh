@@ -1,18 +1,21 @@
 #!/usr/bin/env bash
 # kbench_window.sh - kernel bench window (milestone 3 part 2 measurement).
 #
-# NOTE: the launching agent is served BY seppia. Stopping seppia drops the
+# NOTE: the launching agent is served BY the reference server. Stopping the reference engine drops the
 # agent session; this script is therefore meant to run fully detached and is
-# self-healing: it stops seppia + VRAM holders, runs the test_moe TC bench,
-# then restores seppia (exact manual command) and the services. Nothing is
-# left paused. The agent re-engages once seppia is healthy again.
+# self-healing: it stops the reference engine + VRAM holders, runs the test_moe TC bench,
+# then restores the reference engine (exact manual command) and the services. Nothing is
+# left paused. The agent re-engages once the reference server is healthy again.
 #
-# Stops seppia, runs the test_moe TC bench (scalar / tc-all / tc-dn), restores.
+# Stops the reference server, runs the test_moe TC bench (scalar / tc-all / tc-dn), restores.
 # Self-healing: the EXIT trap always restores the machine.
 #
 # Launch:  cd <repo>/qwen4-engine && bash scripts/kbench_window.sh
 # Logs:    logs/kbench_window.<stamp>.log
 # Abort:   pkill -f kbench_window.sh   (trap still restores)
+# local reference-server config (gitignored; template: ref_env.sh.example)
+_HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+[ -f "$_HERE/ref_env.sh" ] && . "$_HERE/ref_env.sh"
 set -u
 cd "$(dirname "$0")/.."
 ROOT="$PWD"
@@ -21,40 +24,40 @@ mkdir -p logs
 LOG="logs/kbench_window.$STAMP.log"
 exec >>"$LOG" 2>&1
 
-GRACE=${GRACE:-20}          # seconds before touching seppia
+GRACE=${GRACE:-20}          # seconds before touching the reference engine
 SVCS=(ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service)
 
-seppia_up() { pgrep -x seppia >/dev/null 2>&1; }
+ref_up() { ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; }
 
 restore() {
     echo "[kbench] $(date -Is) restore phase"
-    # seppia first (needs ~19 GiB VRAM; start services after so they don't
+    # the reference engine first (needs ~19 GiB VRAM; start services after so they don't
     # contend for it during the cold load)
-    if ! seppia_up; then
-        # RAM precheck: seppia pins ~27.4 GiB host (moe-cache + PLE)
+    if ! ref_up; then
+        # RAM precheck: the reference engine pins ~27.4 GiB host (moe-cache + PLE)
         for i in $(seq 1 60); do
             awk '/MemAvailable/{exit ($2 >= 8000000)?0:1}' /proc/meminfo && break
             echo "[kbench] restore: waiting for RAM ($i/60)"
             sleep 5
         done
-        echo "[kbench] restore: starting seppia (manual cmd)"
-        (cd "$HOME/repo/sophia" && setsid nohup ./build/sm89/seppia serve \
+        echo "[kbench] restore: starting the reference engine (manual cmd)"
+        (cd "$REF_DIR" && setsid nohup "$REF_BIN" serve \
             ./Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
             --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
             --vram-budget 18gb --host 0.0.0.0 --port 8003 --model-id qwen4-dflash \
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
-            --suffix-corpus /home/oliverbob/.cache/seppia/agent.suffix.bin \
+            --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > seppia.manual.log 2>&1 < /dev/null &)
+            > the reference server.manual.log 2>&1 < /dev/null &)
         for i in $(seq 1 120); do
             sleep 5
             curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && {
-                echo "[kbench] restore: seppia healthy after $((i*5))s"; break; }
+                echo "[kbench] restore: the reference engine healthy after $((i*5))s"; break; }
         done
-        seppia_up && echo "[kbench] restore: seppia process alive" \
-                  || echo "[kbench] WARN: seppia not healthy - check ~/repo/sophia/seppia.manual.log"
+        ref_up && echo "[kbench] restore: the reference engine process alive" \
+                  || echo "[kbench] WARN: the reference engine not healthy - check ~/repo/sophia/the reference server.manual.log"
     else
-        echo "[kbench] restore: seppia already up"
+        echo "[kbench] restore: the reference engine already up"
     fi
     for s in "${SVCS[@]}"; do
         systemctl --user start "$s" 2>/dev/null && echo "[kbench] restore: started $s"
@@ -74,11 +77,11 @@ done
 (cd "$HOME/repo/sophia" && ./run.sh stop) >/dev/null 2>&1 \
     || echo "[kbench] WARN: run.sh stop reported failure"
 for i in $(seq 1 90); do
-    seppia_up || break
+    ref_up || break
     sleep 2
 done
 free=$(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' ')
-echo "[kbench] seppia stopped; gpu free=${free:-?} MiB"
+echo "[kbench] the reference engine stopped; gpu free=${free:-?} MiB"
 sleep 5
 nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader
 

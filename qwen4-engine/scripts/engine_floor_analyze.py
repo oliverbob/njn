@@ -5,7 +5,7 @@ Modes:
   dump     <rep.nsys-rep>            per-engine totals + top kernels + memcpy summary
   classify <repA> <repB> [...]       cross-engine class table (time per output token)
 
-The window produces traces for: njn plain (KV8, no spec) and seppia plain
+The window produces traces for: njn plain (KV8, no spec) and the reference server plain
 (drafter=none, seal2 KV), both on the identical 20-prompt x 256-tok agent
 suite. Output tokens are constant (20*256), so kernel-time-per-token and
 class-time-per-token are directly comparable across engines.
@@ -34,10 +34,10 @@ NJN_CLASSES = [
     ("hyperconn-misc",    r"dsv4_hc|k_bin_bcast|rms_norm|scale_f32|unary_op|cpy_|cat_|pad_f32", None),
     ("gemm-fp",           r"cutlass|ampere_|mul_mat_vec_f|mul_mat_f", None),
 ]
-# seppia classes v2: keyed to the REAL upstream kernel names
-# (~/repo/seppia @ 661ae11, extracted from src/kernels/**). Order matters:
+# the reference engine classes v2: keyed to the REAL upstream kernel names
+# (the reference engine @ 661ae11, extracted from src/kernels/**). Order matters:
 # first match wins. Verify unclassified % stays low after each trace.
-SEPPIA_CLASSES = [
+REF_CLASSES = [
     # spec/verify control kernels (host-driven accept/reject plumbing)
     ("spec-control",  r"chain_(?:advance|undo)|set_step_inputs|width_select|verify_(?:publish|select|save|rollback|accept|coupled)|tap_kernel|update_token_counts", None),
     # sampling / logits post-processing (no njn counterpart class; kept visible)
@@ -152,7 +152,7 @@ def cmd_classify(reps, n_tokens=20 * 256):
     for rep in reps:
         db = export_sqlite(rep)
         rows = kernels(db)
-        classes = SEPPIA_CLASSES if "seppia" in rep else NJN_CLASSES
+        classes = REF_CLASSES if "ref" in rep else NJN_CLASSES
         per, unc = classify(rows, classes)
         data[rep] = (per, unc, totals(rows), len(rows))
     hdr = f"{'class':18s}" + "".join(f"{rep.split('.')[-2]:>16s}" for rep in reps)

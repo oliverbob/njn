@@ -7,7 +7,7 @@
 #                            measured 2026-12-16, see RESULTS.md)
 #   --cpu-moe:               MoE experts (+ any -ot overrides) live in system
 #                            RAM; GPU only needs dense+emb+KV (~3-4 GiB free)
-#                            -> can coexist with other GPU tenants (e.g. seppia)
+#                            -> can coexist with other GPU tenants (e.g. the reference server)
 # Override either with SMOKE_FREE_NEEDED=<MiB>.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
