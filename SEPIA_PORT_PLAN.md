@@ -189,6 +189,12 @@ still the elementwise/quantize overhead stack (1.68M vs their 0.42M ns/tok),
 which needs graph-level "quantize-once" fusion (invasive), not micro-fusion.
 Live seppia dflash2 reads 411.5 on the agent suite (practical target > plain).
 
+**Op histogram (GGML_CUDA_OP_HIST, in ignored llama.cpp checkout):** per decode
+step = 5405 nodes: 515 MUL_MAT + 120 MUL_MAT_ID + 214 norm. The ~453/token
+quantize_q8_1 are one per q8_0 dense matmul (activation re-quantized per matmul).
+Fix = route decode q8_0 matmuls through the vec path (fuses quantize) or
+quantize-once; that removes the 0.47 ms/tok overhead class.
+
 ## Consolidated read (2026-12-17)
 
 Per-class the stack is near parity or we win; the 1.47x wall gap is mostly
