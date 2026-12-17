@@ -260,20 +260,29 @@ static void dev_alloc(DevBufs& d, const Weights& w, int Tmax) {
     CU(cudaMemcpy(d.wsh, w.gate_inp_sh.data(), w.gate_inp_sh.size(), cudaMemcpyHostToDevice));
 }
 
+static void run_kernel(DevBufs& d, int T, int tc_min_gu, int tc_min_dn);
+// one-threshold convenience: same tc_min for gate/up and down
 static void run_kernel(DevBufs& d, int T, int tc_min = INT_MAX) {
+    run_kernel(d, T, tc_min, tc_min);
+}
+
+static void run_kernel(DevBufs& d, int T, int tc_min_gu, int tc_min_dn) {
     CU(cudaMemsetAsync(d.cnt, 0, 256 * 4));
     moek::moe_router_kernel<<<(T + 15) / 16, 256>>>(
         d.Wt, d.X, T, d.topk_ids, d.topk_w, d.cnt, d.bucket);
     // tc_min = tokens-per-expert at/which the TC kernel takes over:
-    //   INT_MAX -> scalar gate/up only (historical behavior)
-    //   1       -> TC gate/up for every non-empty expert
+    //   INT_MAX -> scalar only (historical behavior)
+    //   1       -> TC for every non-empty expert
     moek::moe_gateup_kernel<<<256 * RS_GU, 256>>>(
-        d.gate_exps, d.up_exps, d.X, d.cnt, d.bucket, d.act, RS_GU, tc_min);
+        d.gate_exps, d.up_exps, d.X, d.cnt, d.bucket, d.act, RS_GU, tc_min_gu);
     moek::moe_gateup_tc_kernel<<<256 * 8, 128, MOE_TC_SMEM>>>(
-        d.gate_exps, d.up_exps, d.X, d.cnt, d.bucket, d.act, tc_min);
+        d.gate_exps, d.up_exps, d.X, d.cnt, d.bucket, d.act, tc_min_gu);
     CU(cudaMemsetAsync(d.moe, 0, (size_t)T * 2048 * 4));
     moek::moe_down_kernel<<<256 * RS_DN, 256>>>(
-        d.down_exps, d.act, d.topk_w, d.cnt, d.bucket, d.moe, RS_DN);
+        d.down_exps, d.act, d.topk_w, d.cnt, d.bucket, d.moe, RS_DN, tc_min_dn);
+    // 34,816 B dynamic smem < 48 KB default limit: no cudaFuncSetAttribute needed
+    moek::moe_down_tc_kernel<<<256 * 32, 128, MOE_DN_TC_SMEM>>>(
+        d.down_exps, d.act, d.topk_w, d.cnt, d.bucket, d.moe, tc_min_dn);
     moek::moe_shared_kernel<<<(T + MOE_SH_BT - 1) / MOE_SH_BT, 256>>>(
         d.X, d.gate_sh, d.up_sh, d.down_sh, d.wsh, d.moe, d.out, T);
     CU(cudaGetLastError());
@@ -527,22 +536,25 @@ int main(int argc, char** argv) {
 
     if (mode == "bench") {
         // timing: balanced routing, warmup + median of 10, cuda events.
-        // Both gate/up paths measured per T (scalar-only vs TC-for-all) so the
-        // tokens/expert crossover can be read off directly.
+        // gate/up and down paths measured per T (scalar / TC-for-all /
+        // TC-down-only) so the tokens/expert crossover can be read off.
         printf("\n== timing (balanced routing; needs an idle GPU for valid numbers) ==\n");
         cudaEvent_t ev0, ev1;
         CU(cudaEventCreate(&ev0)); CU(cudaEventCreate(&ev1));
         for (int T : {1, 8, 64, 512, 2048}) {
             std::vector<float> x = make_balanced(T, rng);
             CU(cudaMemcpy(d.X, x.data(), x.size() * 4, cudaMemcpyHostToDevice));
-            struct { const char* name; int tc_min; } variants[2] = {
-                { "scalar", INT_MAX }, { "tc-all", 1 } };
+            struct { const char* name; int gu, dn; } variants[3] = {
+                { "scalar", INT_MAX, INT_MAX },
+                { "tc-all", 1, 1 },
+                { "tc-dn",  INT_MAX, 1 },
+            };
             for (auto& v : variants) {
-                for (int i = 0; i < 3; i++) run_kernel(d, T, v.tc_min);
+                for (int i = 0; i < 3; i++) run_kernel(d, T, v.gu, v.dn);
                 std::vector<float> ms;
                 for (int i = 0; i < 10; i++) {
                     CU(cudaEventRecord(ev0));
-                    run_kernel(d, T, v.tc_min);
+                    run_kernel(d, T, v.gu, v.dn);
                     CU(cudaEventRecord(ev1));
                     CU(cudaEventSynchronize(ev1));
                     float f = 0; CU(cudaEventElapsedTime(&f, ev0, ev1));
@@ -566,9 +578,16 @@ int main(int argc, char** argv) {
     int fails = 0;
     printf("\n== correctness matrix (tolerance: rel-L2 < 5e-3) ==\n");
     // dispatch modes: scalar-only (historical), TC for every non-empty expert,
-    // mixed (experts with >= 64 tokens go TC - exercises the threshold itself)
-    const int modes[3] = { INT_MAX, 1, 64 };
-    const char* mode_names[3] = { "scalar", "tc-all", "tc-mix" };
+    // mixed (experts with >= 64 tokens go TC - exercises the threshold itself),
+    // plus isolated gate/up-only and down-only TC (localizes a failing path)
+    struct Mode { const char* name; int gu, dn; };
+    const Mode modes[5] = {
+        { "scalar", INT_MAX, INT_MAX },
+        { "tc-all", 1, 1 },
+        { "tc-mix", 64, 64 },
+        { "tc-gu",  1, INT_MAX },
+        { "tc-dn",  INT_MAX, 1 },
+    };
     for (const Case& c : cases) {
         std::vector<float> x;
         if (c.kind[0] == 'b') x = make_balanced(c.T, rng);
@@ -581,8 +600,8 @@ int main(int argc, char** argv) {
         RefResult rr;
         ref_forward(w, cache, shf, x.data(), c.T, rr);
 
-        for (int m = 0; m < 3; m++) {
-            run_kernel(d, c.T, modes[m]);
+        for (int m = 0; m < 5; m++) {
+            run_kernel(d, c.T, modes[m].gu, modes[m].dn);
             std::vector<float> kout((size_t)c.T * 2048);
             CU(cudaMemcpy(kout.data(), d.out, kout.size() * 4, cudaMemcpyDeviceToHost));
             double ma = 0;
@@ -590,7 +609,7 @@ int main(int argc, char** argv) {
             bool ok = rl < 5e-3;
             if (!ok) fails++;
             printf("T=%-5d %-8s %-8s rel-L2=%.3e maxabs=%.3e  %s\n",
-                   c.T, c.kind, mode_names[m], rl, ma, ok ? "PASS" : "FAIL");
+                   c.T, c.kind, modes[m].name, rl, ma, ok ? "PASS" : "FAIL");
         }
         // worst-case sanity: all tokens must share the same top-8 set
         if (c.kind[0] == 'w' && c.T > 1) {

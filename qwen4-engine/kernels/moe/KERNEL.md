@@ -322,3 +322,168 @@ nothing is wired into llama.cpp yet (no ggml-cuda hook): serving throughput
 is unaffected until the fused op replaces mul_mat_id + swiglu + weighted
 reduce. Correctness from the same binary: all cases PASS, TC rel-L2 2.7-3.0e-4
 balanced / 4.0-4.2e-5 worst (gate 5e-3).
+
+## 2026-12-17: milestone 3 part 2 - TC down projection (correctness gate PASS)
+
+`moe_down_tc_kernel` + Q4_K tile decoder `moe_deq_tile128_q4k` in
+moe_kernel.cuh. Same geometry as the gate/up TC kernel (BM=64 tokens x BN=64
+rows, BK=128 -> 4 k-tiles over K=512, 128 threads, 2x2 warp tiles) with one
+B matrix; grid 256*32 (MOE_OUT/64 splits), smem = A + B = 34,816 B (< 48 KB,
+no cudaFuncSetAttribute opt-in). Q4_K decode mirrors the scalar kernel's
+arithmetic exactly (dsc*code - dmn in fp32, RN to half); the 32 B nibble
+window per 64-elem chunk: low nibbles = elems 0..31 (sub-block 2c), high
+nibbles = elems 32..63 (sub-block 2c+1), verified byte-for-byte against
+dequant_q4_K via the isolation probe.
+
+Harness: run_kernel now takes separate tc_min for gate/up and down; bench has
+a third variant (tc-dn: scalar gate/up + TC down) to isolate the down path;
+correctness matrix gained tc-gu / tc-dn split modes.
+
+Bring-up bug (found + fixed): the pair decoder's low-nibble branch read q[j]
+for both halves of a half2 instead of q[j+1] - every odd element got its
+even neighbor's code (rel-L2 ~0.5). Isolation test test_dn_tc.cu (synthetic
+single expert, host dequant reference, per-tile decode probe) localized it to
+the decoder in one iteration; fixed, probe clean on all 4 k-tiles.
+
+Correctness (test_moe test, tolerance rel-L2 < 5e-3): ALL PASS, 0 failures.
+TC-down rel-L2: 2.0-3.7e-4 balanced, 5.4-7.0e-5 worst (tc-all 3.3-3.7e-4 /
+6.8-7.0e-5); tc-gu unchanged at 2.7-3.0e-4 / 4.0-4.2e-5. Same precision
+class as the gate/up TC path (fp16 A + fp16 W RN + fp32 accumulate).
+
+Timing: DEFERRED - needs an idle GPU (seppia holds ~19 GB); run
+`./test_moe bench` in a seppia-stop window. The tc-dn variant isolates the
+down-projection speedup from the already-measured gate/up numbers.
+
+## 2026-12-17: milestone 3 part 2 bench (kbench window, idle GPU)
+
+scripts/kbench_window.sh (new, self-healing: stops seppia + VRAM holders,
+benches, restores seppia with the exact manual cmd + services; seppia back
+healthy in 65s). `./test_moe bench`, balanced routing, warmup x3 + median of
+10, cuda events:
+
+| T | scalar | tc-all | tc-dn | all vs scalar | dn vs scalar |
+|---|---:|---:|---:|---:|---:|
+| 1 | 1.362 ms | 1.125 ms | 1.191 ms | 1.21x | 1.14x |
+| 8 | 1.645 ms | 1.489 ms | 1.475 ms | 1.10x | 1.12x |
+| 64 | 3.285 ms | 2.281 ms | 2.644 ms | 1.44x | 1.24x |
+| 512 | 12.628 ms | 3.094 ms | 8.762 ms | 4.08x | 1.44x |
+| 2048 | 46.598 ms | 8.495 ms | 32.370 ms | 5.49x | 1.44x |
+
+Read-out:
+- TC down wins at EVERY T (1.11-1.44x standalone); it never loses, so no
+  decode-style escape hatch is needed - tc_min=1 is viable.
+- Combined with TC gate/up (part 1): 5.49x at T=2048 (8.50 vs 46.60 ms for
+  the whole router->gateup->down->shared block). Savings are ~additive:
+  part 1's gate/up TC saved 23.6 ms, down TC saves 14.2 ms, combined 38.1 ms.
+- T=2048 scalar baseline reproduces part 1's 46.587 ms (46.598) - windows
+  are comparable.
+- Caveat: standalone fused-kernel numbers; end-to-end decode impact is capped
+  by the MoE share (~26% of decode GPU time, nsys). Prefill/batch (T>=512)
+  is where the 4-5.5x lands.
+
+## 2026-12-17: milestone 4 spec - fused MoE into llama.cpp
+
+Integration spec written: ../../MOE_FUSED_INTEGRATION.md. Decision: new graph
+op GGML_OP_FFN_MOE replacing the expert chain (up-mmid + gate-mmid + swiglu +
+down-mmid + weighted-reduce) behind LLAMA_FFN_MOE=1, emission in
+build_moe_ffn; routing/topk and shared expert stay outside. Weight layouts
+verified byte-compatible with the ggml tensors (IQ4_XS 1088 B rows, Q4_K 288
+B rows, [2048,T] == row-major [T][2048] - no transposes). Validation ladder
+V1-V5 gated; V5 (tune_window-style A/B + tg regression check) is the GOAL.md
+M2/M3 acceptance gate.
+
+## 2026-12-17: V5 verdict - fused fp16 TC op LOSES to native MMQ (llama-bench, idle GPU)
+
+scripts/ffn_moe_v5.sh (self-healing window), llama-bench -ngl 999 -r 3:
+
+| test | native | fused (LLAMA_FFN_MOE=1) | ratio |
+|---|---:|---:|---:|
+| pp512 | 8652 t/s | 5224 t/s | 0.60x |
+| pp2048 | 8808 t/s | 5263 t/s | 0.60x |
+| tg128 | 158.8-158.9 | 164.4-164.5 | gate holds |
+
+- Prefill: the fused op is 1.66x SLOWER than native mul_mat_id+MMQ. The
+  standalone "5.49x" was vs our own scalar kernel - a strawman; native MMQ
+  (int8 TC, tuned tiles) already beats our single-buffered fp16 wmma path.
+- Decode: gate (LLAMA_FFN_MOE_MIN_TOKENS=64) verified - tg identical within
+  the known position-gradient noise band (fused ran later in sequence).
+- V2 validity had passed (engagement print, no layout asserts, coherent
+  output); the un-gated build's 90.8 vs 142.3 t/s decode was the regression
+  the gate fixes.
+- Conclusion: closing the engine gap needs milestone-4-class kernel work
+  (marlin-style dequant/mma overlap, tiles sized for ~16 tokens/expert,
+  possibly int8 MMA) before fusion can beat MMQ; as-is the op stays OFF by
+  default. Remaining gap levers: spec acceptance, PLE/host-RAM, KV ladder.
+
+## 2026-12-17: kernel-v2 decode A/B - fused MoE LOSES to native (track falsified)
+
+scripts/ffn_moe_decode_ab.sh (idle GPU, llama-bench -p64 -n256 -r3):
+
+| config | tg256 decode | pp64 prefill |
+|---|---:|---:|
+| native MMVQ/MMQ | 155.2 t/s | 2589 t/s |
+| fused-scalar | 51.5 (0.33x) | 513 |
+| fused-TC | 101.5 (0.65x) | 1579 |
+
+Combined with V5 (fused pp512/pp2048 = 0.60x native), the fused MoE op is
+SLOWER than native llama.cpp at both decode and prefill, on every path.
+
+Decode profile (ffn_moe_profile.sh, nsys, 256-tok plain decode): no dominant
+kernel (top = 10%); time spread across many small MMVQ/MMQ-few launches +
+quantize_q8_1 x1407 + routing. MoE ~= 35-40% of decode GPU time. Decode is
+memory-bandwidth-bound on expert-weight streaming, NOT GEMM-compute-bound.
+
+Verdict: a fused kernel does not help decode because the bottleneck is bytes
+read, not kernel count or math rate - native MMVQ already streams weights
+once at near-bandwidth. Closing the engine gap would need seppia-class
+kernels (~1.5-2x native MMVQ), i.e. Marlin-grade engineering, not fusion.
+The fused-MoE kernel track is closed as a gap-closing lever. Redirect to
+bytes-read / speculation levers: per-expert cache (#5), spec acceptance (#1),
+PLE VRAM free (#3), KV ladder (#4).
+
+## 2026-12-17: spec re-exam - DFlash2 block-size sweep (negative) + graphs already ON
+
+DFlash2 block-size sweep (tune_window DF2_SWEEP, parity prompts, GEN_TOKENS=512,
+warmup absorbs the position-1 penalty; warm 169.5 ~= n4 168.8 confirms saturation):
+
+  n-max:  4      6      7      8      10     12
+  med:    168.8  152.3  145.9  147.7  146.4  145.5
+
+Bigger blocks are WORSE; n-max 4 is already optimal. The fork's DFlash2 tops out
+~169 tok/s on parity prompts vs seppia 370-496. Block size is not the gap.
+
+CUDA graphs: GGML_CUDA_GRAPHS=ON (built), ON by default (off only via
+GGML_CUDA_DISABLE_GRAPHS). The launch-overhead lever is already spent.
+
+Session's accumulated negative results:
+  - fused MoE kernel: 0.33-0.65x native decode, 0.60x prefill  -> dead
+  - DFlash2 block size: no win, n-max 4 optimal                -> dead
+  - CUDA graphs: already ON                                    -> spent
+Conclusion: the ~2x gap to seppia is architectural (purpose-built engine +
+seppia's RadArk DFlash2 drafter), not closable by fork tuning or MoE kernels.
+Fork ceiling ~229 (MTP champion). Needs a strategic decision, not another window.
+
+## 2026-12-17: parity feasibility - read seppia s8tc + fork MMQ (decisive finding)
+
+seppia engine floor (~/repo/sophia/src/kernels/dense/s8tc.cu, s8tc_tiles.cuh):
+W8A8 int8 tensor-core GEMM. int4 weights dequant->int8 IN REGISTERS via bit
+tricks (__vsub4 SIMD, no LUT/smem), weights REPACKED at load into TC tiles
+(S8tcTileIQ4_XS etc), mma.m16n8k32.s8.s8.s32, PDL (pdl_wait/trigger), L2
+evict-first (ld_stream). WHY-FAST: this is one of SIX stacked multipliers.
+
+Fork MMQ (ggml-cuda/mmq.cu + mmq-few.cu + mmq-vec-dot.cuh): ALREADY W8A8
+int8 TC. quantize_mmq_q8_1_cuda() -> activations Q8_1; mma.cuh:1097
+mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32. Same instruction class.
+
+=> A custom int8-TC GEMM would reinvent MMQ, not close the gap. seppia's 1.67x
+engine floor is ENGINE-LEVEL (zero-alloc decode loop, CUDA-graphs-everywhere,
+dense layers requantized to int8, PDL, L2 hints, Qwen4 fused GDN/GQA attention),
+not the MoE GEMM. The biggest delta (spec 2.31x vs our 1.50x) is block-diffusion
+drafting = "engine work, not in llama.cpp" (WHY-FAST 6).
+
+CONCLUSION: parity = rebuilding llama.cpp's CUDA execution path at seppia's
+level (weeks, high regression risk; first fused-kernel attempt was 0.6x). It is
+NOT a kernel tweak, not tuning, not decompiling (source was readable all along).
+No bounded shortcut exists. Decision required: commit to the engine rebuild,
+accept the ~229 ceiling, or bank bounded partial gains (spec-drafter upgrade /
+L2+PDL+dense-int8, each a few %).
