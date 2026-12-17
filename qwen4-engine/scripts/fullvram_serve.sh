@@ -1,10 +1,8 @@
 #!/usr/bin/env bash
-# fullvram_serve.sh - standalone full-VRAM inference test.
+# fullvram_serve.sh - standalone full-VRAM inference server.
 #
 # Stops seppia, waits for its VRAM to drain, then serves Qwen4-35B-A3B
-# (UD-IQ4_XS) with -ngl 999 on PORT (default 8081) for manual testing.
-# Does NOT restart seppia - not on exit, not on Ctrl-C. The exact command
-# to bring seppia back is printed before the server starts.
+# (UD-IQ4_XS) with -ngl 999 on PORT for manual testing.
 #
 # Usage:   ./scripts/fullvram_serve.sh [plain|mtp3|df2|stop]
 #            mtp3 (default)  MTP speculative decoding, n-max 3   (~227 tok/s)
@@ -14,13 +12,16 @@
 # Env:     PORT=8081  CTX=8192  AIMD=1  CHAIN=1  CORPUS=<path>   (df2 mode knobs)
 #          COMBO=1     (mtp3 mode: serving-knob pack, see below)
 #
-# Prereq:  >= 21950 MiB free VRAM after seppia stops - i.e. pause sdxs/wan2gp
-#          (they hold ~2 GB), otherwise the gate refuses and seppia stays down.
+# Prereq:  >= ~21 GiB free VRAM (seppia stopped; VRAM_GATE_MIB to override).
 set -uo pipefail
 
 MODE="${1:-mtp3}"
 case "$MODE" in plain|mtp3|df2|stop) ;; *) echo "usage: $0 [plain|mtp3|df2|stop]"; exit 2 ;; esac
 PORT="${PORT:-8081}"
+# agentd (tools/agentd.py) owns the public $PORT: it serves the web UI, proxies
+# OpenAI traffic, and runs the /v1/agent tool loop. llama-server itself binds
+# the internal backend port below (run.sh sets PORT=8003 for the clients).
+BACKEND_PORT="${BACKEND_PORT:-8082}"
 CTX="${CTX:-8192}"
 # seppia-parity KV tuning: their 4090 config runs --quant kv=seal2,draft=int8.
 # llama.cpp has no seal2, and fp8 KV is NOT supported for arch qwen4exp
@@ -32,11 +33,11 @@ KVFLAGS="${KVFLAGS:--ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0}"
 # Measured +9.7% decode / +43% prefill (2026-12-17). Override with GGML_CUDA_GRAPH_OPT=0.
 export GGML_CUDA_GRAPH_OPT="${GGML_CUDA_GRAPH_OPT:-1}"
 
-# ---- stop mode: kill whatever is serving on $PORT, touch nothing else ----
+# ---- stop mode: kill whatever is serving on $PORT/$BACKEND_PORT, touch nothing else ----
 if [ "$MODE" = stop ]; then
-  pids=$(ss -ltnp "sport = :$PORT" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+  pids=$( { ss -ltnp "sport = :$PORT" 2>/dev/null; ss -ltnp "sport = :$BACKEND_PORT" 2>/dev/null; } | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
   if [ -z "$pids" ]; then
-    echo "[fullvram] nothing listening on :$PORT"
+    echo "[fullvram] nothing listening on :$PORT or :$BACKEND_PORT"
     exit 0
   fi
   for pid in $pids; do
@@ -47,8 +48,7 @@ if [ "$MODE" = stop ]; then
   for pid in $pids; do
     kill -0 "$pid" 2>/dev/null && { echo "[fullvram] force killing $pid"; kill -9 "$pid" 2>/dev/null || true; }
   done
-  echo "[fullvram] :$PORT is free. seppia is still STOPPED; bring it back with:"
-  echo "  cd $HOME/repo/sophia && ./run.sh start"
+  echo "[fullvram] :$PORT and :$BACKEND_PORT are free."
   exit 0
 fi
 
@@ -57,24 +57,54 @@ cd "$ROOT"
 SOPHIA="${SOPHIA:-$HOME/repo/sophia}"
 DRAFT="$SOPHIA/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
 
-# ---- 1. stop seppia (same call test_and_recover.sh uses) ----
+# sophia web UI: mount the repo's web/ dir at / so the server serves sophia's
+# UI instead of llama.cpp's built-in chat UI (--path replaces the embedded UI;
+# see tools/server/server-http.cpp: public_path mount point). Override with
+# UI_DIR=/some/dir. Falls back to the built-in UI if web/index.html is missing.
+UI_DIR="${UI_DIR:-$ROOT/../web}"
+UI_ARGS=()
+if [ -f "$UI_DIR/index.html" ]; then
+  UI_ARGS=(--path "$UI_DIR")
+else
+  echo "[fullvram] WARN: no $UI_DIR/index.html — using the built-in llama.cpp UI"
+fi
+
+# ---- 1. stop seppia (we take over its port/model slot) ----
 echo "[fullvram] stopping seppia..."
 ( cd "$SOPHIA" && ./run.sh stop ) >/dev/null 2>&1 || true
 if pgrep -f "seppia serve" >/dev/null 2>&1; then
   pkill -f "seppia serve" 2>/dev/null || true
   sleep 2
 fi
-# free the :8081 experiment server too, if it is around
-systemctl --user stop qwen4-chat >/dev/null 2>&1 || true
-systemctl --user reset-failed qwen4-chat >/dev/null 2>&1 || true
 
-# ---- 1b. make sure nothing else holds the target port ----
-port_pids=$(ss -ltnp "sport = :$PORT" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
-for pid in $port_pids; do
-  echo "[fullvram] freeing port $PORT: killing pid $pid"
-  kill "$pid" 2>/dev/null || true
-done
-[ -n "$port_pids" ] && sleep 1
+# ---- 1b. make sure nothing else holds the target ports ----
+free_port() {
+  local pids pid p
+  for p in "$PORT" "$BACKEND_PORT"; do
+    pids=$(ss -ltnp "sport = :$p" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+    for pid in $pids; do
+      echo "[fullvram] freeing port $p: killing pid $pid"
+      kill "$pid" 2>/dev/null || true
+    done
+    # graceful shutdowns can take seconds; wait for the socket to actually be
+    # released (else the new server races the old one and fails to bind)
+    for _ in $(seq 1 60); do
+      ss -ltn "sport = :$p" 2>/dev/null | grep -q LISTEN || break
+      sleep 1
+    done
+    # TIME_WAIT sockets from the old server (e.g. browser polling it every
+    # second) also block bind() — llama-server doesn't set SO_REUSEADDR — so
+    # wait for them to drain (up to ~70s) before giving up on the port.
+    for _ in $(seq 1 70); do
+      ss -tn state time-wait "sport = :$p" 2>/dev/null | grep -q . || break
+      sleep 1
+    done
+    pids=$(ss -ltnp "sport = :$p" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+    for pid in $pids; do kill -9 "$pid" 2>/dev/null || true; done
+    sleep 2
+  done
+}
+free_port
 
 # ---- wait for seppia's VRAM to drain ----
 for _ in $(seq 1 60); do
@@ -84,42 +114,17 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 
-# ---- gate: full offload needs ~22 GiB free ----
-# evict sdxs/wan2gp like bench_window/parity_window do; restart them when this
-# server stops (EXIT trap below), so a single ./run.sh df2 is self-contained.
+# ---- gate: full offload needs ~21 GiB free ----
+# Measured 2026-12-17: full-VRAM df2 serve works with ~21.5 GiB free on the
+# 4090 (21:56 run loaded + served fine). The old 21950 threshold + sdxs/wan
+# eviction was over-conservative; now we just require headroom and leave the
+# other GPU holders alone. Override with VRAM_GATE_MIB=...
 free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' '; }
-STOPPED_SERVICES=()
-SRV_PID=""
-restore_done=0
-restore_services() {
-  [ "$restore_done" = 1 ] && return
-  restore_done=1
-  local svc
-  for svc in "${STOPPED_SERVICES[@]:-}"; do
-    [ -n "$svc" ] || continue
-    echo "[fullvram] restore: restarting $svc"
-    systemctl --user start "$svc" >/dev/null 2>&1 || echo "[fullvram] WARN: failed to restart $svc"
-  done
-}
-trap 'restore_services' EXIT
-trap '[ -n "$SRV_PID" ] && kill "$SRV_PID" 2>/dev/null; exit 130' INT TERM
-
 free=$(free_mib)
-if [ "${free:-0}" -lt 21950 ]; then
-  for svc in sdxs-api.service wangp-dev; do
-    [ "$(free_mib)" -ge 21950 ] && break
-    if systemctl --user is-active --quiet "$svc"; then
-      echo "[fullvram] gate: stopping $svc (will restart when this server stops)"
-      if systemctl --user stop "$svc"; then STOPPED_SERVICES+=("$svc"); fi
-      sleep 3
-      echo "[fullvram] gate: free=$(free_mib) MiB after $svc"
-    fi
-  done
-  free=$(free_mib)
-fi
-echo "[fullvram] free VRAM: ${free:-?} MiB (need >= 21950)"
-if [ "${free:-0}" -lt 21950 ]; then
-  echo "[fullvram] NOT enough free even after eviction. Current holders:"
+VRAM_GATE_MIB="${VRAM_GATE_MIB:-21000}"
+echo "[fullvram] free VRAM: ${free:-?} MiB (need >= $VRAM_GATE_MIB)"
+if [ "${free:-0}" -lt "$VRAM_GATE_MIB" ]; then
+  echo "[fullvram] NOT enough free. Current holders:"
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader || true
   exit 3
 fi
@@ -145,41 +150,78 @@ case "$MODE" in
         [ "${AIMD:-0}" = 1 ] && SPEC+=(--spec-draft-aimd)
         [ -n "${CORPUS:-}" ] && SPEC+=(--spec-corpus "$CORPUS") ;;
 esac
-# extra spec-decode tuning, e.g. SPEC_EXTRA="--spec-draft-p-min 0.05 --spec-draft-n-min 1"
+# extra spec-decode tuning, e.g. SPEC_EXTRA="--spec-draft-p-min 0.05 --spec-draft-p-min 1"
 [ -n "${SPEC_EXTRA:-}" ] && SPEC+=(${SPEC_EXTRA})
 
-cat <<EOF
+# vision projector: enable image input when an mmproj sits next to the model
+# (override with MMPROJ=<path> or MMPROJ=none to disable)
+MMPROJ="${MMPROJ-}"
+if [ -z "$MMPROJ" ] && [ "$MMPROJ" != none ]; then
+  for c in models/UD-IQ4_XS/mmproj*.gguf; do
+    [ -f "$c" ] && MMPROJ="$c" && break
+  done
+fi
 
-[fullvram] seppia is STOPPED and will NOT auto-restart.
-[fullvram] serving Qwen4-35B-A3B UD-IQ4_XS full-VRAM (mode=$MODE) at:
-[fullvram]   http://127.0.0.1:$PORT   (built-in web UI + OpenAI-style API)
-[fullvram] Ctrl-C stops the server. To bring seppia back afterwards:
+echo "[fullvram] serving Qwen4-35B-A3B UD-IQ4_XS full-VRAM (mode=$MODE): engine on :$BACKEND_PORT, agent gateway + UI on :$PORT"
+echo "[fullvram] Ctrl-C stops the server."
 
-  cd $SOPHIA && setsid nohup ./build/sm89/seppia serve \\
-    ./Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \\
-    --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \\
-    --vram-budget 16gb --host 0.0.0.0 --port 8003 --model-id qwen4-dflash \\
-    --drafter-path ./Qwen4-35B-A3B/DFlash2 \\
-    --suffix-corpus $HOME/.cache/seppia/agent.suffix.bin \\
-    --kv-host-budget 4gb --kv-disk auto >> seppia.manual.log 2>&1 &
-
-For automated numbers instead, use the flow that DOES restart seppia:
-  ./scripts/test_and_recover.sh --test "bash scripts/fullvram_probe.sh"
-
-EOF
+# telemetry: keep the sophia HUD's /v1/stats fresh (static file under the
+# mounted web/ dir; the UI polls it same-origin every second). It polls the
+# engine's /props + /slots, so point it at the backend port.
+COL_KIND=none
+case "$MODE" in df2) COL_KIND=dflash2 ;; mtp3) COL_KIND=mtp ;; esac
+"$ROOT/scripts/stats_collector.sh" "$UI_DIR/v1/stats" "$BACKEND_PORT" "$COL_KIND" &
+COL_PID=$!
 
 mkdir -p "$ROOT/logs"
 SRV_LOG="$ROOT/logs/fullvram.$MODE.$(date +%Y%m%d-%H%M%S).log"
 echo "[fullvram] server log: $SRV_LOG"
 
-./llama.cpp/build/bin/llama-server \
-  -m models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
-  -ngl 999 -t 8 -c "$CTX" --parallel 1 \
-  ${KVFLAGS} \
-  --host 127.0.0.1 --port "$PORT" \
-  "${SPEC[@]}" --alias "qwen4-fullvram-$MODE" > "$SRV_LOG" 2>&1 &
-SRV_PID=$!
+# start the server; retry a few times if something steals the port between
+# free_port and bind (e.g. seppia relaunched from another terminal)
+SRV_PID=""
+AGENT_PID=""
+trap 'kill "$SRV_PID" "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null; exit 130' INT TERM
+trap 'kill "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null' EXIT
+attempt=1
+while :; do
+  ./llama.cpp/build/bin/llama-server \
+    -m models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+    -ngl 999 -t 8 -c "$CTX" --parallel 1 \
+    ${KVFLAGS} \
+    ${MMPROJ:+--mmproj "$MMPROJ"} \
+    --host 127.0.0.1 --port "$BACKEND_PORT" \
+    "${SPEC[@]}" --alias "qwen4-fullvram-$MODE" ${UI_ARGS[@]+"${UI_ARGS[@]}"} > "$SRV_LOG" 2>&1 &
+  SRV_PID=$!
+  sleep 3
+  if kill -0 "$SRV_PID" 2>/dev/null || [ "$attempt" -ge 3 ]; then break; fi
+  if grep -q "couldn't bind" "$SRV_LOG" 2>/dev/null; then
+    echo "[fullvram] bind failed (attempt $attempt) — re-freeing ports and retrying"
+    free_port
+    attempt=$((attempt + 1))
+  else
+    break
+  fi
+done
+
+# ---- agent gateway: owns the public $PORT (web UI + /v1/agent tool loop),
+# proxies OpenAI traffic to the engine on $BACKEND_PORT ----
+AGENTD="$ROOT/../tools/agentd.py"
+if [ -f "$AGENTD" ]; then
+  AGENTD_PORT="$PORT" BACKEND_URL="http://127.0.0.1:$BACKEND_PORT" \
+  UI_DIR="$UI_DIR" AGENT_WORKSPACE="${AGENT_WORKSPACE:-$ROOT/..}" \
+  python3 "$AGENTD" &
+  AGENT_PID=$!
+  echo "[fullvram] agentd on :$PORT (workspace ${AGENT_WORKSPACE:-$ROOT/..})"
+else
+  echo "[fullvram] WARN: $AGENTD missing — no /v1/agent, UI served by the engine only"
+fi
+
 tail -f "$SRV_LOG" &
 TAIL_PID=$!
-wait "$SRV_PID"
+if [ -n "$AGENT_PID" ]; then
+  wait "$SRV_PID" "$AGENT_PID" 2>/dev/null
+else
+  wait "$SRV_PID" 2>/dev/null
+fi
 kill "$TAIL_PID" 2>/dev/null

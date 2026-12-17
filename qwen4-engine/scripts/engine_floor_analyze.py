@@ -34,14 +34,40 @@ NJN_CLASSES = [
     ("hyperconn-misc",    r"dsv4_hc|k_bin_bcast|rms_norm|scale_f32|unary_op|cpy_|cat_|pad_f32", None),
     ("gemm-fp",           r"cutlass|ampere_|mul_mat_vec_f|mul_mat_f", None),
 ]
-# seppia classes: refine after first dump of actual kernel names
+# seppia classes v2: keyed to the REAL upstream kernel names
+# (~/repo/seppia @ 661ae11, extracted from src/kernels/**). Order matters:
+# first match wins. Verify unclassified % stays low after each trace.
 SEPPIA_CLASSES = [
-    ("moe",       r"moe|expert|wgemm|wgrad", None),
-    ("dense-tc",  r"s8tc|dense|tc_|int8", None),
-    ("attn-gdn",  r"gdn|gqa|attn|qsa|delta", None),
-    ("kv-codec",  r"seal|kv_|codec", None),
-    ("quantize",  r"quant|dequant", None),
-    ("other",     r".", None),
+    # spec/verify control kernels (host-driven accept/reject plumbing)
+    ("spec-control",  r"chain_(?:advance|undo)|set_step_inputs|width_select|verify_(?:publish|select|save|rollback|accept|coupled)|tap_kernel|update_token_counts", None),
+    # sampling / logits post-processing (no njn counterpart class; kept visible)
+    ("sampling",      r"softmax_|kth_pass|mass_pass|select_gumbel|trunc_|uniform_kernel|greedy_accept|rel_logits|sample_slots|residual_(?:fallback|kernel|sparse)", None),
+    # pruned head cascade (pass1 -> seed -> refine -> verify/finalize) + penalties
+    ("head",          r"pass1_|seed_exact|refine_plane|verify_finalize|finalize_mean|argmax_|penalt|bitmask|logit_bias|apply_logit|accum_mean|dist_single|unembed|head_logits|(^|_)filter_kernel|score_rows", None),
+    # MoE gate/up projections (proj_a/proj_b_gu, mx gate_up, exl3 gateup, wgemm up)
+    ("moe-gateup",    r"proj_a_|proj_b_gu|gateup|wgemm|exl3_moe_prefill_gu|moe_up_|mx_decode", None),
+    # MoE down + weighted combine (scatter-accumulate epilogue)
+    ("moe-down",      r"moe_down|down_b_|down_conv|_down_fused|exl3_moe_dec_down|combine_vec|combine_generic|weighted_sum", None),
+    # MoE weight codecs (EXL3 transforms, repack, nvfp4/mxfp8 codecs)
+    ("moe-codec",     r"exl3_(?:moe_group_rot|quant_to|reconstruct|repack|rot)|repack_s8tc|nvfp4_build_worklist|dequant_chunk32|dequant_mxfp8|dequant_nvfp4", None),
+    # GDN linear attention (conv1d + recurrent + gates + commits + gated norms)
+    ("gdn",           r"conv1d|conv_state|recurrent|compute_gates|commit_(?:conv|rec)|gdn|rms_norm_gated|static_conv", None),
+    # full attention (GQA/QSA decode+prefill, seal/kv codec, indexer, rings, KV packing)
+    ("attn",          r"gqa_|qsa_|compact_|decode_m1|decode_lb|decode_tc|decode_seal|decode_paged|prefill|indexer|ring_|select_topk|seal_|kv_|compress_|pack_(?:bf16|lb|k_|window|compressed)|patch_block_tables", None),
+    # MoE routing + slot machinery (router fused softmax-top8, worklist, cache slots)
+    ("moe-routing",   r"router|(^|_)topk|moe.*remap|(^|_)remap_kernel|split_tiles|stage_(?:select|fill)|(^|_)fill_kernel|(^|_)seed_kernel|moe_resize|build_slot|slot_to_pos|gate_inputs|gate_apply", None),
+    # activation/weight quantize machinery (the njn "quantize-overhead" analogue)
+    ("quantize",      r"quantize_|(^|_)quant_|pack_bf16_to_q8_0|unpack_int8|split_q8_0", None),
+    # dense projections + fused epilogues (int8 s8tc path, gemv family, mixes)
+    ("dense-proj",    r"s8tc_|gemv_|small_gemm|grouped_proj|_rows_kernel|mix_kernel|mix_pair|gated_mix|(^|_)silu|swiglu|act_inplace|bf16_row1_dot|w8a8_gemm|exl3_dense_linear", None),
+    # dense weight dequant (s8tc/int8/fp8 row dequants feeding the GEMVs)
+    ("dense-dequant", r"dequant_s8tc|dequant_tile|dequant_8bit|dequant_rows|int8_rows|fp8_rows", None),
+    # norms / elementwise / rope / embed (hyperconn-misc analogue)
+    ("norm-misc",     r"row_norm|_norm_kernel|add_|cast_|_to_f32|_to_bf16|mhc_|rope|scale_|unary|cpy_|cat_|pad_|embed_", None),
+    # fp/block GEMM (prefill-path; should be ~0 in decode traces)
+    ("gemm-fp",       r"block_gemm|(^|_)fp8|cutlass|ampere_|pack_fp8|pack_window_fp16", None),
+    # catch-all (kept explicit so unclassified % stays meaningful)
+    ("other",         r".", None),
 ]
 
 def export_sqlite(rep):

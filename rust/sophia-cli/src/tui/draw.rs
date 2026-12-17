@@ -1,0 +1,548 @@
+use ratatui::{
+    layout::{Constraint, Layout},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{Block, Paragraph, Wrap},
+    Frame,
+};
+
+use super::{md, state, App, MicMode};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum SelId {
+    Tool(usize, usize),
+    Thought(usize),
+    Group(usize),
+}
+
+pub struct Render {
+    pub lines: Vec<Line<'static>>,
+    pub tool_hits: Vec<(usize, usize, usize)>,
+    pub thought_hits: Vec<(usize, usize)>,
+    pub group_hits: Vec<(usize, usize)>,
+    pub link_hits: Vec<(usize, String)>,
+    pub copy_hits: Vec<(usize, usize)>,
+    pub jump_line: Option<usize>,
+    pub code_hits: Vec<(usize, u64)>,
+    pub attach_hits: Vec<(usize, usize, usize, usize, usize)>,
+    pub selectables: Vec<SelId>,
+}
+
+fn fnv64(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x00000100000001b3);
+    }
+    h
+}
+
+/// Word-wrap owned text; one returned string per screen row.
+pub fn wrap_owned(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(4);
+    let mut out: Vec<String> = Vec::new();
+    for para in text.split('\n') {
+        if para.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for word in para.split(' ') {
+            let add = word.chars().count();
+            if !line.is_empty() && line.chars().count() + 1 + add > width {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        out.push(line);
+    }
+    out
+}
+
+pub fn render_lines(app: &App, width: usize) -> Render {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut tool_hits = Vec::new();
+    let mut thought_hits = Vec::new();
+    let mut group_hits = Vec::new();
+    let mut link_hits = Vec::new();
+    let mut copy_hits = Vec::new();
+    let mut code_hits = Vec::new();
+    let mut attach_hits = Vec::new();
+    let mut selectables: Vec<SelId> = Vec::new();
+
+    for (ei, entry) in app.entries.iter().enumerate() {
+        match entry.role {
+            state::Role::User => {
+                let mut first = true;
+                for w in wrap_owned(&entry.text, width.saturating_sub(6)) {
+                    let prefix = if first { "you> " } else { "      " };
+                    first = false;
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            prefix,
+                            Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD),
+                        ),
+                        Span::raw(w),
+                    ]));
+                }
+                if !entry.attachments.is_empty() {
+                    let row = lines.len();
+                    let mut spans: Vec<Span> = vec![Span::styled(
+                        "  📎 ",
+                        Style::default().fg(Color::DarkGray),
+                    )];
+                    let mut col = 5usize;
+                    for (ci, a) in entry.attachments.iter().enumerate() {
+                        let label = if let Some(p) = a.strip_prefix("imagefile:") {
+                            format!(
+                                "img:{}",
+                                std::path::Path::new(p)
+                                    .file_name()
+                                    .map(|f| f.to_string_lossy().to_string())
+                                    .unwrap_or_else(|| p.to_string())
+                            )
+                        } else if let Some(p) = a.strip_prefix("file:") {
+                            std::path::Path::new(p)
+                                .file_name()
+                                .map(|f| f.to_string_lossy().to_string())
+                                .unwrap_or_else(|| p.to_string())
+                        } else if let Some(c) = a.strip_prefix("clip:") {
+                            format!("clip:{}", c.chars().take(30).collect::<String>())
+                        } else {
+                            a.clone()
+                        };
+                        let start = col;
+                        spans.push(Span::styled(
+                            format!(" {label} "),
+                            Style::default().fg(Color::Black).bg(Color::Cyan),
+                        ));
+                        col += label.chars().count() + 2;
+                        attach_hits.push((row, ei, ci, start, label.chars().count() + 2));
+                    }
+                    lines.push(Line::from(spans));
+                }
+            }
+            state::Role::Assistant => {
+                if !entry.reasoning.is_empty() {
+                    let row = lines.len();
+                    let mark = if entry.think_open { "▾" } else { "▸" };
+                    lines.push(Line::from(Span::styled(
+                        format!("· Thought {mark} (click or Tab+Enter)"),
+                        Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC),
+                    )));
+                    thought_hits.push((row, ei));
+                    selectables.push(SelId::Thought(ei));
+                    if entry.think_open {
+                        for w in wrap_owned(&entry.reasoning, width.saturating_sub(4)) {
+                            lines.push(Line::from(Span::styled(
+                                w,
+                                Style::default().fg(Color::DarkGray),
+                            )));
+                        }
+                    }
+                }
+                for block in md::blocks(&entry.text) {
+                    match block {
+                        md::Block::Text(t) => {
+                            for raw in t.split('\n') {
+                                for w in wrap_owned(raw, width) {
+                                    let (line, urls) = text_line(&w);
+                                    for u in urls {
+                                        link_hits.push((lines.len(), u));
+                                    }
+                                    lines.push(line);
+                                }
+                            }
+                        }
+                        md::Block::Code { lang, lines: code } => {
+                            let mut hash = fnv64(&lang);
+                            for l in &code {
+                                hash = fnv64(l) ^ hash.wrapping_mul(31);
+                            }
+                            let collapsed = app.collapsed_code.contains(&hash);
+                            let row = lines.len();
+                            lines.push(Line::from(Span::styled(
+                                format!(
+                                    "  ⌘ {lang}{}",
+                                    if collapsed { "  (collapsed — click)" } else { "" }
+                                ),
+                                Style::default().fg(Color::DarkGray),
+                            )));
+                            code_hits.push((row, hash));
+                            if !collapsed {
+                                for c in code {
+                                    for w in wrap_owned(&c, width.saturating_sub(2)) {
+                                        lines.push(Line::from(md::code_line(&w)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                if !entry.tools.is_empty() {
+                    let row = lines.len();
+                    let mark = if entry.tools_open { "−" } else { "+" };
+                    lines.push(Line::from(Span::styled(
+                        format!("  {mark} {} tool call(s)", entry.tools.len()),
+                        Style::default().fg(Color::DarkGray),
+                    )));
+                    group_hits.push((row, ei));
+                    selectables.push(SelId::Group(ei));
+                    if entry.tools_open {
+                        for (ti, tool) in entry.tools.iter().enumerate() {
+                            let row = lines.len();
+                            let mark = if !tool.done {
+                                "…"
+                            } else if tool.ok {
+                                "✓"
+                            } else {
+                                "✗"
+                            };
+                            let first_line = tool.args.lines().next().unwrap_or("");
+                            let head: String = first_line.chars().take(80).collect();
+                            lines.push(Line::from(vec![
+                                Span::styled(
+                                    format!("    {mark} {} ", tool.name),
+                                    Style::default().fg(Color::Cyan),
+                                ),
+                                Span::styled(head, Style::default().fg(Color::DarkGray)),
+                            ]));
+                            tool_hits.push((row, ei, ti));
+                            selectables.push(SelId::Tool(ei, ti));
+                            if tool.expanded {
+                                let body = tool.result.as_deref().unwrap_or("(pending)");
+                                for w in wrap_owned(body, width.saturating_sub(8)) {
+                                    lines.push(Line::from(Span::styled(
+                                        w,
+                                        Style::default().fg(Color::DarkGray),
+                                    )));
+                                }
+                            }
+                        }
+                    }
+                }
+                if !entry.text.is_empty() {
+                    let row = lines.len();
+                    lines.push(Line::from(Span::styled(
+                        "  [ copy ]",
+                        Style::default().fg(Color::DarkGray).add_modifier(Modifier::UNDERLINED),
+                    )));
+                    copy_hits.push((row, ei));
+                }
+            }
+            state::Role::Info => {
+                for w in wrap_owned(&entry.text, width) {
+                    lines.push(Line::from(Span::styled(
+                        w,
+                        Style::default().fg(Color::Yellow),
+                    )));
+                }
+            }
+        }
+    }
+
+    let mut jump_line = None;
+    if app.scroll > 0 {
+        jump_line = Some(lines.len());
+        lines.push(Line::from(Span::styled(
+            "  ↓ jump to latest",
+            Style::default().fg(Color::Blue).add_modifier(Modifier::UNDERLINED),
+        )));
+    }
+
+    Render {
+        lines,
+        tool_hits,
+        thought_hits,
+        group_hits,
+        link_hits,
+        copy_hits,
+        jump_line,
+        code_hits,
+        attach_hits,
+        selectables,
+    }
+}
+
+fn text_line(text: &str) -> (Line<'static>, Vec<String>) {
+    // URL segments get link styling; the rest goes through markdown-lite.
+    let mut urls = Vec::new();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut rest = text;
+    let base = Style::default();
+    loop {
+        let pos = rest
+            .find("http://")
+            .or_else(|| rest.find("https://"));
+        let Some(pos) = pos else {
+            if !rest.is_empty() {
+                spans.extend(md::md_line(rest, base));
+            }
+            break;
+        };
+        if pos > 0 {
+            let l = md::md_line(&rest[..pos], base);
+            spans.extend(l);
+        }
+        let after = &rest[pos..];
+        let end = after
+            .find(|c: char| c.is_whitespace())
+            .map_or(after.len(), |i| i);
+        let url = &after[..end];
+        urls.push(url.to_string());
+        spans.push(Span::styled(
+            url.to_string(),
+            base.fg(Color::Blue).add_modifier(Modifier::UNDERLINED),
+        ));
+        rest = &after[end..];
+    }
+    if spans.is_empty() {
+        spans.push(Span::raw(String::new()));
+    }
+    (Line::from(spans), urls)
+}
+
+pub fn draw(f: &mut Frame, app: &mut App) {
+    let area = f.area();
+    let [tabbar, transcript, composer, status] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Fill(1),
+        Constraint::Length(3),
+        Constraint::Length(1),
+    ])
+    .areas(area);
+
+    let mut spans: Vec<Span> = Vec::new();
+    let widths = state::tab_widths(&app.tabs);
+    for (i, tab) in app.tabs.iter().enumerate() {
+        let label: String = tab.title.chars().take(widths[i].saturating_sub(4)).collect();
+        let label = if label.is_empty() {
+            format!("tab {}", i + 1)
+        } else {
+            label
+        };
+        let style = if i == app.active {
+            Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+        spans.push(Span::styled(format!(" {label} "), style));
+        if i + 1 < app.tabs.len() {
+            spans.push(Span::styled("│", Style::default().fg(Color::DarkGray)));
+        }
+    }
+    f.render_widget(Paragraph::new(Line::from(spans)), tabbar);
+
+    let width = transcript.width.saturating_sub(2) as usize;
+    let render = render_lines(app, width);
+    let total = render.lines.len();
+    let visible = transcript.height as usize;
+    app.total_lines = total;
+    app.visible_h = visible;
+    app.selectable_ids = render.selectables;
+    let start = total.saturating_sub(visible + app.scroll as usize);
+    let end = (start + visible).min(total);
+    let window: Vec<Line> = render.lines[start..end].to_vec();
+    f.render_widget(Paragraph::new(window).wrap(Wrap { trim: false }), transcript);
+
+    if app.mention_open {
+        draw_mention_menu(f, app);
+    }
+    if app.settings_open {
+        draw_settings(f, app);
+    }
+    if let Some(p) = &app.picker {
+        let fw = f.area().width;
+        let fh = f.area().height;
+        let w = (fw * 60 / 100).max(20);
+        let h = (fh * 50 / 100).max(8);
+        let area = ratatui::layout::Rect::new((fw - w) / 2, (fh - h) / 2, w, h);
+        f.render_widget(ratatui::widgets::Clear, area);
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            " models — type to filter, Enter selects, Esc cancels",
+            Style::default().fg(Color::Yellow),
+        )));
+        for (i, (_, id)) in p.filtered().iter().enumerate().take(14) {
+            let style = if i == p.sel {
+                Style::default().fg(Color::Black).bg(Color::Cyan)
+            } else {
+                Style::default()
+            };
+            lines.push(Line::from(Span::styled(format!(" {id} "), style)));
+        }
+        f.render_widget(
+            Paragraph::new(lines).block(Block::bordered().title(" models ")),
+            area,
+        );
+    }
+
+    f.render_widget(
+        Paragraph::new(composer_line(app)).block(Block::bordered().title(" input ")),
+        composer,
+    );
+
+    let mode = if app.agent_mode { "build" } else { "plan" };
+    let mic = match app.mic_mode {
+        MicMode::Recording => {
+            let secs = app.mic_start.map(|s| s.elapsed().as_secs()).unwrap_or(0);
+            format!(" · ● {}:{:02}", secs / 60, secs % 60)
+        }
+        MicMode::Transcribing => " · …".to_string(),
+        MicMode::Idle => String::new(),
+    };
+    let ctx = if app.ctx_tokens > 0 {
+        format!(" · {} ({}%)", fmt_k(app.ctx_tokens), app.ctx_tokens * 100 / app.ctx_max.max(1))
+    } else {
+        String::new()
+    };
+    let tail = if app.busy {
+        format!(" · {}", app.status)
+    } else {
+        String::new()
+    };
+    let model = if app.cfg.model.is_empty() {
+        "(server default)"
+    } else {
+        app.cfg.model.as_str()
+    };
+    f.render_widget(
+        Paragraph::new(Line::from(Span::styled(
+            format!(" {mode} · {model}{tail}{mic}{ctx}"),
+            Style::default().fg(Color::DarkGray),
+        ))),
+        status,
+    );
+}
+
+fn composer_line(app: &App) -> Line<'static> {
+    let caret = app.caret.min(app.composer.chars().count());
+    let before: String = app.composer.chars().take(caret).collect();
+    let after: String = app.composer.chars().skip(caret).collect();
+    Line::from(vec![
+        Span::raw(before),
+        Span::styled(" ", Style::default().bg(Color::Gray).fg(Color::Black)),
+        Span::raw(after),
+    ])
+}
+
+fn fmt_k(v: u64) -> String {
+    if v >= 1_048_576 {
+        format!("{}M", v / 1_048_576)
+    } else if v >= 1024 {
+        format!("{}k", v / 1024)
+    } else {
+        v.to_string()
+    }
+}
+
+pub fn draw_mention_menu(f: &mut Frame, app: &App) {
+    let n = app.mention_cands.len().min(8);
+    if n == 0 {
+        return;
+    }
+    let h = (n + 2) as u16;
+    let area = ratatui::layout::Rect::new(
+        1,
+        f.area().height.saturating_sub(4 + h),
+        44.min(f.area().width.saturating_sub(2)),
+        h,
+    );
+    f.render_widget(ratatui::widgets::Clear, area);
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        " mentions (Enter inserts, Esc dismisses) ",
+        Style::default().fg(Color::Yellow),
+    )));
+    for (i, c) in app.mention_cands.iter().take(n).enumerate() {
+        let style = if i == app.mention_sel {
+            Style::default().fg(Color::Black).bg(Color::Cyan)
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(format!(" {c} "), style)));
+    }
+    f.render_widget(Paragraph::new(lines).block(Block::bordered()), area);
+}
+
+pub fn draw_settings(f: &mut Frame, app: &App) {
+    let ctx_count = app.tabs.get(app.active).map(|t| t.contexts.len()).unwrap_or(0);
+    let rows_total = 4 + ctx_count;
+    let h = ((rows_total + 2) as u16).min(f.area().height.saturating_sub(2));
+    let w = 58.min(f.area().width.saturating_sub(2));
+    let area = ratatui::layout::Rect::new(
+        (f.area().width.saturating_sub(w)) / 2,
+        (f.area().height.saturating_sub(h)) / 2,
+        w,
+        h,
+    );
+    f.render_widget(ratatui::widgets::Clear, area);
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        " Sophia settings ",
+        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+    )));
+    let verbosity = if app.cfg.verbosity.is_empty() {
+        "off".to_string()
+    } else {
+        app.cfg.verbosity.clone()
+    };
+    let rows = [
+        format!("Verbosity        {verbosity}   (left/right)"),
+        format!(
+            "Compact input    {}   (left/right)",
+            if app.cfg.compact_in > 0 { fmt_k(app.cfg.compact_in as u64) } else { "off".to_string() }
+        ),
+        format!("Compact output   {} chars   (left/right)", fmt_k(app.cfg.compact_out as u64)),
+    ];
+    for (i, r) in rows.iter().enumerate() {
+        let style = if i == app.settings_sel {
+            Style::default().fg(Color::Black).bg(Color::Cyan)
+        } else {
+            Style::default()
+        };
+        lines.push(Line::from(Span::styled(format!(" {r} "), style)));
+    }
+    lines.push(Line::from(Span::styled(
+        format!(" Contexts ({}):", ctx_count),
+        Style::default().fg(Color::DarkGray),
+    )));
+    if let Some(t) = app.tabs.get(app.active) {
+        for (i, c) in t.contexts.iter().enumerate() {
+            let row_idx = 3 + i;
+            let label: String = c.lines().next().unwrap_or("").chars().take(40).collect();
+            let style = if row_idx == app.settings_sel {
+                Style::default().fg(Color::Black).bg(Color::Cyan)
+            } else {
+                Style::default()
+            };
+            lines.push(Line::from(Span::styled(
+                format!("  {label}  (x deletes) "),
+                style,
+            )));
+        }
+    }
+    let add_row = 3 + ctx_count;
+    let add_label = if app.settings_add {
+        format!("  add context: {}█ ", app.settings_add_buf)
+    } else {
+        "  + add context   (Enter) ".to_string()
+    };
+    let style = if add_row == app.settings_sel {
+        Style::default().fg(Color::Black).bg(Color::Cyan)
+    } else {
+        Style::default()
+    };
+    lines.push(Line::from(Span::styled(format!(" {add_label}"), style)));
+    lines.push(Line::from(Span::styled(
+        "  Esc close",
+        Style::default().fg(Color::DarkGray),
+    )));
+    f.render_widget(
+        Paragraph::new(lines).block(Block::bordered().title(" settings ")),
+        area,
+    );
+}

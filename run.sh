@@ -1,43 +1,238 @@
 #!/usr/bin/env bash
-# njn runner - single entry point for the qwen4-engine serving/tuning stack.
+# run.sh — free the 4090 from strata and serve Qwen4-35B-A3B.
 #
-#   ./run.sh df2 | mtp3 | plain   serve UD-IQ4_XS on :8081 (override with PORT=).
-#                                 Stops seppia + VRAM holders via the gate;
-#                                 seppia does NOT auto-restart (cmd printed).
-#   ./run.sh stop                 kill whatever serves on :8081
-#   ./run.sh tune                 spec-decode tuning sweep (stops AND restores
-#                                 seppia + services on exit)
-#   ./run.sh status               GPU / seppia / :8081 snapshot
-set -euo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# This is sophia's run.sh; the only change is the engine underneath: the
+# model is loaded by qwen4-engine (our llama.cpp-based engine, served via
+# qwen4-engine/scripts/fullvram_serve.sh) instead of seppia. Everything else
+# — clients, CLI installers, harness fallback — is unchanged.
+#
+# Tweak the settings below (or override via environment, e.g. `DRAFTER=mtp ./run.sh`),
+# then run:  ./run.sh            start (default; foreground)
+#           ./run.sh stop       gracefully stop the server
+#           ./run.sh restart    stop if running, then start again
+#
+# NOTE: chat sessions served by the previous run may be lost on restart.
+set -uo pipefail
+cd "$(dirname "$0")"
+ROOT="$PWD"
 ENG="$ROOT/qwen4-engine"
+SERVE="$ENG/scripts/fullvram_serve.sh"
 
-case "${1:-help}" in
-  df2|mtp3|plain|stop)
-    exec "$ENG/scripts/fullvram_serve.sh" "$1" ;;
-  tune)
-    # KEEP_DOWN=1 PROBE_SEPPIA=0 ./run.sh tune  = fast loop, seppia stays down
-    exec bash "$ENG/scripts/tune_window.sh" ;;
-  seppia)
-    ( cd "$HOME/repo/sophia" && setsid nohup ./run.sh >> "$HOME/repo/sophia/seppia.window.log" 2>&1 </dev/null & )
-    echo "seppia: starting detached (cold load takes minutes); log: ~/repo/sophia/seppia.window.log" ;;
-  seppia-stop)
-    ( cd "$HOME/repo/sophia" && ./run.sh stop ) && echo "seppia: stopped" ;;
-  status)
-    echo "GPU: used $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1) MiB, free $(nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1) MiB"
-    if pgrep -x seppia >/dev/null 2>&1; then
-      echo "seppia: up (pid $(pgrep -x seppia | head -1))"
-    else
-      echo "seppia: down"
-    fi
-    p="${PORT:-8081}"
-    if ss -ltn "sport = :$p" 2>/dev/null | grep -q LISTEN; then
-      echo ":$p: listening"
-    else
-      echo ":$p: nothing listening"
-    fi
+stop_seppia() {
+  if ! pgrep -x seppia >/dev/null 2>&1; then
+    echo "[run] seppia is not running"
+    return 0
+  fi
+  echo "[run] stopping seppia (SIGTERM)..."
+  pkill -TERM -x seppia 2>/dev/null
+  for _ in $(seq 1 15); do
+    pgrep -x seppia >/dev/null 2>&1 || break
+    sleep 1
+  done
+  if pgrep -x seppia >/dev/null 2>&1; then
+    echo "[run] SIGTERM ignored after 15s, sending SIGKILL"
+    pkill -KILL -x seppia 2>/dev/null
+    sleep 1
+  fi
+  if pgrep -x seppia >/dev/null 2>&1; then
+    echo "[run] ERROR: seppia is still running" >&2
+    return 1
+  fi
+  echo "[run] seppia stopped; VRAM now $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1) MiB used"
+}
+
+# Port: sophia's clients expect the server on :8003 (the original seppia
+# port), overriding the engine script's own 8081 default. Set BEFORE dispatch
+# so `./run.sh stop` targets the same port the server binds.
+PORT="${PORT:-8003}"
+export PORT
+
+CMD="${1:-start}"
+case "$CMD" in
+  start)
+    stop_seppia || true  # Ensure clean start even if already running
+    ;;
+  stop)
+    # kill whatever serves on $PORT (our engine's llama-server, or a stray
+    # seppia that still holds the port)
+    exec "$SERVE" stop
+    ;;
+  restart)
+    stop_seppia || true
+    "$SERVE" stop || true
+    ;;
+  -h|--help|help)
+    echo "usage: ./run.sh [start|stop|restart]   (tunables live in the settings block below)"
+    echo "clients: sophia = Rust TUI (default) · sophia-cpp = legacy C++ TUI · rust/ = client sources"
+    exit 0
     ;;
   *)
-    echo "usage: $0 [df2|mtp3|plain|stop|tune|status|seppia|seppia-stop]" >&2
-    exit 2 ;;
+    echo "run.sh: unknown command '$CMD' (expected start|stop|restart)" >&2
+    exit 1
+    ;;
 esac
+
+# ─── settings ────────────────────────────────────────────────────────────────
+
+# Context window. qwen4-engine keeps the KV cache in VRAM (-ngl 999), so this
+# is VRAM-bounded (engine default: 8192). Seppia's 1M-context host-parked
+# window does NOT carry over to this engine.
+CTX="${CTX:-8192}"
+export CTX
+
+# Speculative drafter: dflash2 | mtp (native, zero download) | none | auto
+# Mapped to the engine's serve modes: dflash2/auto -> df2, mtp -> mtp3,
+# none -> plain (see fullvram_serve.sh).
+DRAFTER="${DRAFTER:-dflash2}"
+
+# Port: sophia's clients expect the server on :8003 (the original seppia
+# port), overriding the engine script's own 8081 default. The engine binds
+# 127.0.0.1.
+PORT="${PORT:-8003}"
+export PORT
+
+# Bind address (used by the harness fallback below; the engine itself binds
+# 127.0.0.1 via fullvram_serve.sh).
+HOST="${HOST:-0.0.0.0}"
+
+# Engine tuning passes through as environment to fullvram_serve.sh:
+# KVFLAGS, AIMD, CHAIN, CORPUS, COMBO, SPEC_EXTRA, GGML_CUDA_GRAPH_OPT.
+
+# ─── settings end ────────────────────────────────────────────────────────────
+
+MODEL="./qwen4-engine/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+# df2-mode drafter (Q8_0 gguf) used by fullvram_serve.sh; lives in the sophia tree
+DRAFTER_PATH="${SOPHIA:-$HOME/repo/sophia}/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
+
+# Ensure the Rust client (sophia-rs) is built and installed so the Rust track
+# is available from a shell after this script runs. The C++ TUI (`sophia`) is
+# still installed below until the Rust REPL/TUI lands (rust/README.md phases
+# 2-3) — flipping the `sophia` name now would leave no interactive client.
+ensure_rust_cli() {
+  if command -v sophia-rs >/dev/null 2>&1; then return 0; fi
+  command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "[run] NOTE: cargo not found — skipping sophia-rs install (rust/README.md)"
+    return 0
+  fi
+  if ! (cd rust && cargo build --release -p sophia-cli >/dev/null 2>&1); then
+    echo "[run] WARNING: sophia-rs build failed" >&2
+    return 0
+  fi
+  mkdir -p "$HOME/.local/bin"
+  cp -f rust/target/release/sophia-rs "$HOME/.local/bin/sophia-rs"
+  if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
+    ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null
+  fi
+  echo "[run] installed sophia-rs (Rust client) into ~/.local/bin"
+}
+ensure_rust_cli
+
+# Ensure the sophia CLI (sophia code / sophiacode) is installed so `sophia` works
+# from a shell after this script runs: PATH first, then ~/.local/bin, then any
+# local build tree, then a direct g++/c++ compile of the single translation unit.
+ensure_sophia_cli() {
+  if command -v sophia >/dev/null 2>&1; then return 0; fi
+  local dest="$HOME/.local/bin/sophia"
+  if [ -x "$dest" ]; then
+    if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia ]; then
+      ln -s "$dest" /usr/local/bin/sophia 2>/dev/null
+    fi
+    return 0
+  fi
+  local d
+  for d in build/sm89 build/sm86 build/sm120 build/dev build/release build/cpu-asan; do
+    if [ -x "$d/sophia" ]; then
+      mkdir -p "$HOME/.local/bin"
+      cp -f "$d/sophia" "$dest"
+      if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia ]; then
+        ln -s "$dest" /usr/local/bin/sophia 2>/dev/null
+      fi
+      echo "[run] installed sophia CLI from $d/sophia"
+      return 0
+    fi
+  done
+  if command -v g++ >/dev/null 2>&1 || command -v c++ >/dev/null 2>&1; then
+    mkdir -p "$HOME/.local/bin"
+    local cxx=g++
+    command -v g++ >/dev/null 2>&1 || cxx=c++
+    if "$cxx" -std=c++20 -O2 -Ithird_party -Iinclude tools/sophia_code.cpp -o "$dest" -pthread 2>/dev/null; then
+      echo "[run] compiled sophia CLI into ~/.local/bin"
+      if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia ]; then
+        ln -s "$dest" /usr/local/bin/sophia 2>/dev/null
+      fi
+      return 0
+    fi
+    echo "[run] WARNING: sophia CLI compile failed" >&2
+  else
+    echo "[run] NOTE: sophia CLI not installed (no build tree, no C++ compiler);" >&2
+    echo "[run]       run ./install.sh or build on a toolchain machine" >&2
+  fi
+  return 0
+}
+ensure_sophia_cli
+
+echo "[run] strata stopping disabled — proceeding directly to server start"
+# VRAM readiness: only block if something LARGE is still holding VRAM (a
+# transient job that may exit soon). Persistent small holders (desktop apps,
+# studio/wan services) must NOT stall startup — the engine's serve script
+# handles contention via its own VRAM gate. Baseline-relative so we never burn
+# the full timeout on services that will never exit.
+VRAM_WAIT_CEILING_MB="${VRAM_WAIT_CEILING_MB:-8000}"
+VRAM_WAIT_SECS="${VRAM_WAIT_SECS:-30}"
+used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
+used=${used:-99999}
+if [ "$used" -ge "$VRAM_WAIT_CEILING_MB" ]; then
+  echo "[run] VRAM busy (${used} MiB) — waiting up to ${VRAM_WAIT_SECS:-30}s for it to free..."
+  for _ in $(seq 1 "${VRAM_WAIT_SECS:-30}"); do
+    used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
+    used=${used:-99999}
+    [ "$used" -lt "$VRAM_WAIT_CEILING_MB" ] && break
+    sleep 1
+  done
+fi
+echo "[run] VRAM now ${used} MiB used"
+if [ "$used" -ge "${VRAM_WAIT_CEILING_MB}" ]; then
+  echo "[run] WARNING: other processes still hold VRAM:"
+  nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader
+fi
+
+if [ ! -f "$MODEL" ]; then
+  echo "[run] no local weights found — starting harness mode (OpenAI-compatible proxy)"
+  HB="./build/sm89/sophia_harness"
+  for cand in "$(command -v sophia_harness 2>/dev/null)" "$HOME/.local/bin/sophia_harness" "$HOME/.local/bin/seppia_harness" "$HB"; do
+    if [ -n "$cand" ] && [ -x "$cand" ]; then HB="$cand"; break; fi
+  done
+  [ -x "$HB" ] || { echo "run.sh: ERROR: no weights and no sophia_harness binary" >&2; exit 1; }
+  HB_ARGS=(--host "$HOST" --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}"
+           --port "${PORT:-8003}")
+  [ -n "${HARNESS_MODEL:-}" ] && HB_ARGS+=(--model "$HARNESS_MODEL")
+  exec "$HB" "${HB_ARGS[@]}"
+fi
+if [ ! -f "$(dirname "$MODEL")/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf" ]; then
+  echo "run.sh: ERROR: shard 2 must sit next to shard 1 in $(dirname "$MODEL")" >&2
+  exit 1
+fi
+case "$DRAFTER" in
+  dflash2|auto)
+    if [ ! -f "$DRAFTER_PATH" ]; then
+      echo "run.sh: ERROR: DFlash2 drafter weights missing at $DRAFTER_PATH" >&2
+      exit 1
+    fi ;;
+esac
+
+# ─── engine start (qwen4-engine) ─────────────────────────────────────────────
+
+# Map the DRAFTER setting to the engine's serve mode (fullvram_serve.sh):
+# it stops seppia, gates on free VRAM, and serves UD-IQ4_XS full-VRAM.
+case "$DRAFTER" in
+  dflash2|auto) ENGINE_MODE=df2 ;;
+  mtp)          ENGINE_MODE=mtp3 ;;
+  none)         ENGINE_MODE=plain ;;
+  *)
+    echo "run.sh: unknown DRAFTER '$DRAFTER' (expected dflash2|mtp|none|auto)" >&2
+    exit 1 ;;
+esac
+
+echo "[run] starting qwen4-engine serve (mode=$ENGINE_MODE, port=$PORT)..."
+exec "$SERVE" "$ENGINE_MODE"

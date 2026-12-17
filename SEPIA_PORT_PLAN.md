@@ -1,5 +1,18 @@
 # SEPIA_PORT_PLAN — parity by copying the implementation
 
+> **REVIEWED 2026-12-17 (v2) — read `SEPIA_PORT_PLAN_REVIEW.md` before acting
+> on this plan.** Headlines: (1) the pattern source is **`~/repo/seppia` =
+> sfumato-ai/seppia @ 661ae11** (the real upstream); `~/repo/sophia` is a
+> failed attempt (no shared git history) — this plan's "target sheet" came from
+> sophia's dead-end Rust engine and its windows 9–11 "seppiaph" baselines were
+> measured against sophia's build, so re-baseline against upstream before
+> further kernel work; (2) QEngine dst entries are void (out of scope by
+> directive) — target is the `qwen4-engine` llama fork; (3) upstream has evolved
+> past everything measured here (Phase 4A/4B/4C roofline, MoE S8TC, spec_policy
+> EVICT tree, cascaded DFlash2, GDN slots, fp8_a16) — several closed verdicts
+> (MoE leave-as-is, spec-track-closed, no-s8tc) must be re-verified at
+> re-baseline.
+
 Goal (2026-12-17 directive): reach `~/repo/seppia` performance by copying its
 implementation directly. **Seppia is our pattern** — our own reference
 implementation; copying it into njn is the intended work.

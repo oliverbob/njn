@@ -1,0 +1,114 @@
+use std::env;
+use std::fs;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Role {
+    #[default]
+    User,
+    Assistant,
+    Info,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub name: String,
+    #[serde(default)]
+    pub args: String,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub done: bool,
+    #[serde(default)]
+    pub expanded: bool,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Entry {
+    #[serde(default)]
+    pub role: Role,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub reasoning: String,
+    #[serde(default)]
+    pub tools: Vec<ToolCall>,
+    #[serde(default)]
+    pub think_open: bool,
+    #[serde(default = "default_true")]
+    pub tools_open: bool,
+    #[serde(default)]
+    pub attachments: Vec<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct TabState {
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub history: Vec<Value>,
+    #[serde(default)]
+    pub composer: String,
+    #[serde(default)]
+    pub caret: usize,
+    #[serde(default)]
+    pub past: Vec<String>,
+    #[serde(default)]
+    pub past_idx: Option<usize>,
+    #[serde(default)]
+    pub scroll: u16,
+    #[serde(default)]
+    pub agent_mode: bool,
+    #[serde(default)]
+    pub pastes: Vec<String>,
+    #[serde(default)]
+    pub contexts: Vec<String>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+pub struct TabsFile {
+    #[serde(default)]
+    pub active: usize,
+    #[serde(default)]
+    pub tabs: Vec<TabState>,
+}
+
+/// Same location the C++ client uses (~/.local/share/sophia-code/tabs.json).
+pub fn tabs_path() -> PathBuf {
+    let home = env::var("HOME").unwrap_or_default();
+    PathBuf::from(home).join(".local").join("share").join("sophia-code").join("tabs.json")
+}
+
+pub fn load_tabs() -> TabsFile {
+    fs::read_to_string(tabs_path())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_tabs(file: &TabsFile) -> anyhow::Result<()> {
+    let path = tabs_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, serde_json::to_string_pretty(file)?)?;
+    Ok(())
+}
+
+/// Display width of each tab label (title capped, plus padding).
+pub fn tab_widths(tabs: &[TabState]) -> Vec<usize> {
+    tabs.iter()
+        .map(|t| t.title.chars().count().clamp(1, 24) + 4)
+        .collect()
+}

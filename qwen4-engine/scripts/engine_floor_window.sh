@@ -38,13 +38,27 @@ PROBE="$ROOT/scripts/parity_probe.py"
 BIN_SERVER="$ROOT/llama.cpp/build/bin/llama-server"
 M="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 KV8="-ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0"   # window-7 plain-floor config
-SEPP_DIR="$HOME/repo/sophia"
-SEPP_BIN="$SEPP_DIR/build/sm89/seppia"
-SEPP_MODEL="$SEPP_DIR/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+# Seppia-side test binary. Default = sophia build (historical). For the REAL
+# upstream seppia: SEPP_DIR=$HOME/repo/seppia RUN_DF2=1 bash scripts/engine_floor_window.sh
+# The restore phase ALWAYS brings back the sophia service (run.sh) regardless.
+SEPP_DIR="${SEPP_DIR:-$HOME/repo/sophia}"
+SEPP_BIN="${SEPP_BIN:-$SEPP_DIR/build/sm89/seppia}"
+SEPP_MODEL="${SEPP_MODEL:-$SEPP_DIR/Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf}"
+# Optional separate binary for C2b (e.g. a v0.7.0 worktree build) while C2
+# stays on the main tree's HEAD; defaults to SEPP_BIN.
+SEPP_DIR2="${SEPP_DIR2:-$SEPP_DIR}"
+SEPP_BIN2="${SEPP_BIN2:-$SEPP_BIN}"
+# Optional phase C2b: full dflash2-config anchor (end-to-end tok/s, untraced).
+RUN_DF2="${RUN_DF2:-0}"
+SEPP_DRAFTER="${SEPP_DRAFTER:-$HOME/repo/sophia/Qwen4-35B-A3B/DFlash2}"
 
 SVCS=(ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service)
 STOPPED=()
 TRACED_PID="" TRACED_CHILD=""
+# OURSEP: non-empty while a server THIS window started is alive (C2/C2b).
+# restore() must kill it before the "seppia already up" check, or an orphan
+# test server would block the autorestart of the user's live service.
+OURSEP=""
 
 log() { echo "[efloor] $(date +%H:%M:%S) $*"; }
 free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' '; }
@@ -119,6 +133,17 @@ restore() {
         [ -n "$svc" ] || continue
         systemctl --user start "$svc" 2>/dev/null && log "restore: started $svc"
     done
+    # If THIS window started a test seppia (C2/C2b) and died before stopping it,
+    # kill it first - otherwise the pgrep check below would treat the orphan as
+    # "already up" and the user's live service would never come back.
+    if [ -n "$OURSEP" ]; then
+        log "restore: killing orphan test seppia (window-started)"
+        pkill -TERM -x seppia 2>/dev/null
+        for i in $(seq 1 15); do pgrep -x seppia >/dev/null 2>&1 || break; sleep 2; done
+        pgrep -x seppia >/dev/null 2>&1 && { log "restore: TERM ignored; KILL"; pkill -KILL -x seppia 2>/dev/null; sleep 3; }
+        for i in $(seq 1 30); do [ "$(free_mib)" -lt 8000 ] && break; sleep 2; done
+        OURSEP=""
+    fi
     if pgrep -x seppia >/dev/null 2>&1; then
         log "restore: seppia already up"
     else
@@ -195,9 +220,11 @@ REP2="$ROOT/logs/engine_floor.$STAMP.seppiaph"
 export SEPPIA_HOST_PIN_LIMIT_MB=24576
 # NOTE: no --suffix-corpus here: seppia refuses it with --drafter none
 # (window 9 C2 died on exactly that; the plain anchor must be drafter-free)
+OURSEP=1
 run_traced "$REP2" "$ROOT/logs/engine_floor.$STAMP.seppiaph.server.log" \
     "$SEPP_BIN" serve "$SEPP_MODEL" --drafter none --quant kv=seal2 \
-    --embed-host --ctx 1048576 --host 0.0.0.0 --port 8003 \
+    --embed-host --ctx 1048576 --vram-budget 16gb \
+    --host 0.0.0.0 --port 8003 \
     --model-id qwen4-dflash \
     --kv-host-budget 4gb --kv-disk auto
 if wait_health "$SEPPIA_URL/health" 600; then
@@ -209,7 +236,38 @@ else
 fi
 stop_traced "$REP2"
 for i in $(seq 1 90); do [ "$(free_mib)" -ge 20000 ] && break; sleep 2; done
+OURSEP=""
 log "C2 done; free=$(free_mib) MiB"
+
+# ---- phase C2b (opt-in, RUN_DF2=1): seppia FULL dflash2 config, untraced -----
+# Measures the real target end-to-end (drafter + seal2 + suffix corpus), the
+# config seppia actually ships. No nsys: the drafter's many small launches would
+# bloat the report; C2 already carries the kernel-class decomposition.
+if [ "$RUN_DF2" = 1 ]; then
+    log "C2b: seppia dflash2 full config (untraced) bin=$SEPP_BIN2"
+    export SEPPIA_HOST_PIN_LIMIT_MB=24576
+    OURSEP=1
+    ( cd "$SEPP_DIR2" && setsid nohup "$SEPP_BIN2" serve "$SEPP_MODEL" \
+        --drafter dflash2 --drafter-path "$SEPP_DRAFTER" \
+        --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
+        --vram-budget 16gb --host 0.0.0.0 --port 8003 \
+        --model-id qwen4-dflash \
+        --suffix-corpus "$HOME/.cache/seppia/agent.suffix.bin" \
+        --kv-host-budget 4gb --kv-disk auto \
+        >>"$ROOT/logs/engine_floor.$STAMP.seppiaphdf2.server.log" 2>&1 & )
+    if wait_health "$SEPPIA_URL/health" 900; then
+        log "C2b: seppia-df2 ready; probing"
+        probe_all seppiaphdf2 "$SEPPIA_URL"
+    else
+        log "C2b: seppia-df2 never healthy; tail:"
+        tail -8 "$ROOT/logs/engine_floor.$STAMP.seppiaphdf2.server.log"
+    fi
+    pkill -TERM -x seppia 2>/dev/null
+    for i in $(seq 1 15); do pgrep -x seppia >/dev/null 2>&1 || break; sleep 2; done
+    for i in $(seq 1 90); do [ "$(free_mib)" -ge 20000 ] && break; sleep 2; done
+    OURSEP=""
+    log "C2b done; free=$(free_mib) MiB"
+fi
 
 # ---- phase C3: njn plain bracket (no nsys) -----------------------------------
 log "C3: njn-plain position bracket (no nsys)"
@@ -241,12 +299,15 @@ for ln in open(sys.argv[1]):
     rows.setdefault(grp, {"dec": [], "ttft": []})
     rows[grp]["dec"].append(r["decode_tok_s"])
     rows[grp]["ttft"].append(r.get("ttft_ms", 0) or 0)
-for grp in ("seppialive", "njn1", "seppiaph", "njn2"):
+for grp in ("seppialive", "njn1", "seppiaph", "seppiaphdf2", "njn2"):
     if grp not in rows: continue
     d = rows[grp]["dec"]; t = rows[grp]["ttft"]
     print(f"{grp:12s} n={len(d):2d} decode med={st.median(d):7.1f} mean={st.mean(d):7.1f} min={min(d):6.1f} | ttft med={st.median(t):6.1f}ms")
 if "njn1" in rows and "seppiaph" in rows:
     a = st.median(rows["njn1"]["dec"]); b = st.median(rows["seppiaph"]["dec"])
     print(f"seppia-plain / njn-plain median ratio: {b/a:.2f}x")
+if "njn1" in rows and "seppiaphdf2" in rows:
+    a = st.median(rows["njn1"]["dec"]); b = st.median(rows["seppiaphdf2"]["dec"])
+    print(f"seppia-DF2 / njn-plain median ratio: {b/a:.2f}x  <- parity target")
 EOF
 log "window complete (restore via trap)"
