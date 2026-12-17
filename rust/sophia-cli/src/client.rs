@@ -50,8 +50,23 @@ impl Client {
             .json(body)
             .send()
             .await
-            .with_context(|| format!("POST {path}"))?
-            .error_for_status()?;
+            .with_context(|| format!("POST {path}"))?;
+
+        // Surface the server's error body (it carries the precise reason, e.g.
+        // "'workspace' is not a readable directory") instead of a bare status.
+        let status = resp.status();
+        if !status.is_success() {
+            let text = resp.text().await.unwrap_or_default();
+            let detail = serde_json::from_str::<serde_json::Value>(&text)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| text.trim().to_string());
+            anyhow::bail!("HTTP {} for {}: {}", status.as_u16(), path, detail);
+        }
 
         let mut stream = resp.bytes_stream();
         let mut parser = crate::sse::SseParser::default();
