@@ -1,3 +1,7 @@
+<p align="center">
+  <img alt="sophia code — the vibe-coding terminal client" src="docs/assets/sophiacode.png" width="100%">
+</p>
+
 # njn
 
 Local serving experiments around **Qwen4-35B-A3B** on a single RTX 4090: a
