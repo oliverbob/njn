@@ -308,28 +308,11 @@ fn text_line(text: &str) -> (Line<'static>, Vec<String>) {
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
 
-    // Tab bar (top row, always shown).
+    // Tab bar (top row, always shown): one raised/recessed tile per tab with a
+    // × close button, plus a trailing + to add one — matching the C++ client.
     let tabbar = Rect::new(area.x, area.y, area.width, 1);
-    let mut spans: Vec<Span> = Vec::new();
-    let widths = state::tab_widths(&app.tabs);
-    for (i, tab) in app.tabs.iter().enumerate() {
-        let label: String = tab.title.chars().take(widths[i].saturating_sub(4)).collect();
-        let label = if label.is_empty() {
-            format!("tab {}", i + 1)
-        } else {
-            label
-        };
-        let style = if i == app.active {
-            Style::default().fg(theme::SECONDARY).add_modifier(Modifier::BOLD)
-        } else {
-            Style::default().fg(theme::DIM)
-        };
-        spans.push(Span::styled(format!(" {label} "), style));
-        if i + 1 < app.tabs.len() {
-            spans.push(Span::styled("│", Style::default().fg(theme::DIM)));
-        }
-    }
-    f.render_widget(Paragraph::new(Line::from(spans)), tabbar);
+    let (tab_spans, _tab_hits) = tab_bar(&app.tabs, app.active);
+    f.render_widget(Paragraph::new(Line::from(tab_spans)), tabbar);
 
     let body = Rect::new(
         area.x,
@@ -431,6 +414,70 @@ pub fn draw(f: &mut Frame, app: &mut App) {
             area,
         );
     }
+}
+
+/// Which part of the tab bar a mouse click landed on.
+#[derive(Clone, Copy, PartialEq)]
+pub enum TabHit {
+    Label(usize),
+    Close(usize),
+    Plus,
+}
+
+/// Build the tab bar: one tile per tab (` label × `) — raised + bold when
+/// active, recessed + dim when idle — separated by ` │ `, with a trailing `+`
+/// to add a tab. Returns the spans to render plus the hit regions
+/// (start, end, what) so mouse clicks can switch / close / add tabs.
+pub fn tab_bar(
+    tabs: &[state::TabState],
+    active: usize,
+) -> (Vec<Span<'static>>, Vec<(usize, usize, TabHit)>) {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut hits: Vec<(usize, usize, TabHit)> = Vec::new();
+    let mut col = 0usize;
+    for (i, tab) in tabs.iter().enumerate() {
+        let is_active = i == active;
+        let bg = if is_active {
+            Color::Rgb(44, 46, 58) // raised tile
+        } else {
+            Color::Rgb(28, 26, 32) // recessed tile
+        };
+        let title = if tab.title.is_empty() {
+            format!("tab {}", i + 1)
+        } else {
+            tab.title.clone()
+        };
+        let label: String = title.chars().take(24).collect();
+        let lw = label.chars().count();
+
+        // " label "
+        let start = col;
+        let mut label_style =
+            Style::default().fg(if is_active { theme::TEXT } else { theme::DIM }).bg(bg);
+        if is_active {
+            label_style = label_style.add_modifier(Modifier::BOLD);
+        }
+        spans.push(Span::styled(format!(" {label} "), label_style));
+        col += 1 + lw + 1;
+        hits.push((start, col, TabHit::Label(i)));
+
+        // "× " close button, riding the same tile background.
+        let cstart = col;
+        spans.push(Span::styled("× ", Style::default().fg(theme::DIM).bg(bg)));
+        col += 2;
+        hits.push((cstart, col, TabHit::Close(i)));
+
+        if i + 1 < tabs.len() {
+            spans.push(Span::styled(" │ ", Style::default().fg(theme::DIM)));
+            col += 3;
+        }
+    }
+    // trailing "+" new-tab button.
+    spans.push(Span::raw("  "));
+    col += 2;
+    spans.push(Span::styled("+", Style::default().fg(theme::SECONDARY)));
+    hits.push((col, col + 1, TabHit::Plus));
+    (spans, hits)
 }
 
 /// The opencode-style welcome view: centered wordmark in the upper third, a

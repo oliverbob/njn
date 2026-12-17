@@ -369,6 +369,20 @@ impl App {
         self.restore_active();
     }
 
+    /// Close a specific tab (the × button), keeping the active tab sensible.
+    fn close_tab_at(&mut self, idx: usize) {
+        if self.tabs.len() <= 1 || idx >= self.tabs.len() {
+            return;
+        }
+        self.tabs.remove(idx);
+        if idx < self.active {
+            self.active -= 1;
+        } else if self.active >= self.tabs.len() {
+            self.active = self.tabs.len() - 1;
+        }
+        self.restore_active();
+    }
+
     fn byte_at(&self, caret: usize) -> usize {
         self.composer
             .char_indices()
@@ -1054,13 +1068,17 @@ impl App {
             MouseEventKind::ScrollDown => self.scroll_by(-3),
             MouseEventKind::Down(MouseButton::Left) => {
                 if m.row == 0 {
-                    let mut x = 0usize;
-                    for (i, w) in state::tab_widths(&self.tabs).iter().enumerate() {
-                        if (m.column as usize) < x + w {
-                            self.switch_tab(i);
+                    let (_, hits) = draw::tab_bar(&self.tabs, self.active);
+                    let col = m.column as usize;
+                    for (start, end, hit) in hits {
+                        if col >= start && col < end {
+                            match hit {
+                                draw::TabHit::Label(i) => self.switch_tab(i),
+                                draw::TabHit::Close(i) => self.close_tab_at(i),
+                                draw::TabHit::Plus => self.new_tab(),
+                            }
                             break;
                         }
-                        x += w;
                     }
                     return;
                 }

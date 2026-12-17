@@ -106,9 +106,4 @@ pub fn save_tabs(file: &TabsFile) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Display width of each tab label (title capped, plus padding).
-pub fn tab_widths(tabs: &[TabState]) -> Vec<usize> {
-    tabs.iter()
-        .map(|t| t.title.chars().count().clamp(1, 24) + 4)
-        .collect()
-}
+
