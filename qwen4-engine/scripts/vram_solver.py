@@ -30,9 +30,17 @@ DRAFT_MIB = 500          # dflash2 Q8_0 file is 431 MiB + workspaces
 KV_KIB_PER_TOK = 25      # q8_0 KV: seppia seal2 anchor 7.5 KiB/tok x ~3.3 (q8/seal2 ratio)
 COMPUTE_MIB = 508        # "CUDA0 compute buffer size of 507.5411 MiB" (13:06 crash log)
 COMPUTE_TRIM_MIB = 256   # floor kept after -b 1024 -ub 256
-POOLS_MIB = 2000         # VMM pools + CUDA graphs + spec-decode scratch. Residual:
-                         # observed peak in (21515, 21935] MiB free; known components
-                         # sum to 19863 -> residual ~1650-2070. 2000 is mid-range.
+POOLS_MIB = 2000         # VMM pools + CUDA graphs + spec-decode scratch.
+                         # Calibrated on full-offload anchors: 21515 free OOMed,
+                         # 21935 free served (2026-12-18) -> residual ~1650-2070.
+                         # WARNING: not constant across configs. The budget-mode
+                         # run of 13:19 (K=11, batch-trimmed, dflash device-buffer
+                         # variant) used ~3.5 GiB MORE than this model predicts
+                         # (engine ~20.5 GiB actual vs ~17.0 modeled). It still
+                         # fit because 21.4 GiB happened to be free. Until the
+                         # residual is decomposed (needs a -lv3 load trace), treat
+                         # declared budgets as ~2 GiB optimistic at your own risk
+                         # or declare budget+2000.
 MOE_LAYER_MIB = 420      # GGUF scan: 16.89 GiB experts / 40 allocated layers
 MOE_MAX_LAYERS = 40      # blk.40 experts exist but are unused by the loader
 MARGIN_MIB = 750         # free VRAM kept unused after placement
