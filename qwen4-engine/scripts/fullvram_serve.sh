@@ -126,9 +126,9 @@ done
 #   Decode is slower: per-token host<->device traffic for those layers.
 # below VRAM_FLOOR_MIB: fail fast.
 free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' '; }
-VRAM_GATE_MIB="${VRAM_GATE_MIB:-21000}"       # full-offload threshold (legacy gate name)
+VRAM_GATE_MIB="${VRAM_GATE_MIB:-21900}"       # full-offload threshold: 21935 free served fine (2026-12-18 12:38), 21515 OOMed in dflash verify (13:06)
 VRAM_FLOOR_MIB="${VRAM_FLOOR_MIB:-15000}"     # hard minimum to attempt a load
-NJN_FOOTPRINT_MIB="${NJN_FOOTPRINT_MIB:-20800}"     # GPU footprint of full offload
+NJN_FOOTPRINT_MIB="${NJN_FOOTPRINT_MIB:-22200}"     # GPU peak incl. spec-decode scratch + margin
 NJN_MOE_LAYER_MIB="${NJN_MOE_LAYER_MIB:-515}"       # expert MiB per layer moved to host
 NJN_MARGIN_MIB="${NJN_MARGIN_MIB:-750}"             # headroom kept below the budget
 NCMOE=0
