@@ -183,6 +183,16 @@ SRV_PID=""
 AGENT_PID=""
 trap 'kill "$SRV_PID" "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null; exit 130' INT TERM
 trap 'kill "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null' EXIT
+# Race guard: the gate above can go stale within seconds if another process
+# grabs VRAM (e.g. a reference-server restart overlapping the model load).
+# Re-check right before launching so we fail fast instead of dying mid-cudaMalloc.
+free_now=$(free_mib)
+if [ "${free_now:-0}" -lt "$VRAM_GATE_MIB" ]; then
+  echo "[fullvram] free VRAM dropped below gate before launch: ${free_now:-?} MiB (need >= $VRAM_GATE_MIB); holders:"
+  nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader || true
+  exit 3
+fi
+
 attempt=1
 while :; do
   ./llama.cpp/build/bin/llama-server \
@@ -203,6 +213,14 @@ while :; do
     break
   fi
 done
+
+# Fail fast if the engine died during startup (e.g. VRAM OOM while loading):
+# agentd against a dead backend only produces connection-refused noise.
+if ! kill -0 "$SRV_PID" 2>/dev/null; then
+  echo "[fullvram] engine died during startup — last lines of $SRV_LOG:" >&2
+  tail -20 "$SRV_LOG" >&2
+  exit 4
+fi
 
 # ---- agent gateway: owns the public $PORT (web UI + /v1/agent tool loop),
 # proxies OpenAI traffic to the engine on $BACKEND_PORT ----
