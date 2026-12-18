@@ -88,15 +88,17 @@ free_port() {
     done
     # graceful shutdowns can take seconds; wait for the socket to actually be
     # released (else the new server races the old one and fails to bind)
-    for _ in $(seq 1 60); do
+    for i in $(seq 1 60); do
       ss -ltn "sport = :$p" 2>/dev/null | grep -q LISTEN || break
+      [ $((i % 10)) -eq 1 ] && echo "[fullvram] waiting for :$p listener to release (${i}s/60s)..."
       sleep 1
     done
     # TIME_WAIT sockets from the old server (e.g. browser polling it every
     # second) also block bind() — llama-server doesn't set SO_REUSEADDR — so
     # wait for them to drain (up to ~70s) before giving up on the port.
-    for _ in $(seq 1 70); do
+    for i in $(seq 1 70); do
       ss -tn state time-wait "sport = :$p" 2>/dev/null | grep -q . || break
+      [ $((i % 10)) -eq 1 ] && echo "[fullvram] waiting for :$p TIME_WAIT sockets to drain (${i}s/70s) - the engine needs the port clear to bind..."
       sleep 1
     done
     pids=$(ss -ltnp "sport = :$p" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
