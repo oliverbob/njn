@@ -129,26 +129,34 @@ free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | 
 VRAM_GATE_MIB="${VRAM_GATE_MIB:-21900}"       # full-offload threshold: 21935 free served fine (2026-12-18 12:38), 21515 OOMed in dflash verify (13:06)
 VRAM_FLOOR_MIB="${VRAM_FLOOR_MIB:-15000}"     # hard minimum to attempt a load
 NJN_FOOTPRINT_MIB="${NJN_FOOTPRINT_MIB:-22200}"     # GPU peak incl. spec-decode scratch + margin
-NJN_MOE_LAYER_MIB="${NJN_MOE_LAYER_MIB:-515}"       # expert MiB per layer moved to host
+NJN_MOE_LAYER_MIB="${NJN_MOE_LAYER_MIB:-420}"       # expert MiB per layer (GGUF scan 2026-12-18: 16.89 GiB / 40 layers)
 NJN_MARGIN_MIB="${NJN_MARGIN_MIB:-750}"             # headroom kept below the budget
 # Budget mode (seppia-style): NJN_VRAM_BUDGET_MIB=18000 pins placement so the
 # engine fits the declared VRAM budget regardless of what is free. 0 (default)
 # = auto tier from free VRAM. Budget must fit in free VRAM (+ margin) or exit 3.
 NJN_VRAM_BUDGET_MIB="${NJN_VRAM_BUDGET_MIB:-0}"
 NCMOE=0
+SOLVER_EXTRA=""
 compute_tier() {
   free=$(free_mib)
   NCMOE=0
   if [ "$NJN_VRAM_BUDGET_MIB" -gt 0 ]; then
-    if [ $(( NJN_VRAM_BUDGET_MIB + NJN_MARGIN_MIB )) -gt "${free:-0}" ]; then
-      return 2
+    # Solver mode: vram_solver.py synthesizes the placement for the declared
+    # budget (batch trim first, then expert spill). rc 2 = budget does not fit
+    # free VRAM; rc 3 = budget below the achievable floor.
+    local out src
+    out=$(python3 "$ROOT/scripts/vram_solver.py" \
+            --budget "$NJN_VRAM_BUDGET_MIB" --free "${free:-0}" --ctx "${CTX:-8192}" 2>&1)
+    src=$?
+    if [ "$src" -eq 0 ]; then
+      eval "$out"
+      NCMOE="$SOLVER_NCMOE"
+      SOLVER_EXTRA="$SOLVER_EXTRA"
+      return 0
     fi
-    over=$(( NJN_FOOTPRINT_MIB - NJN_VRAM_BUDGET_MIB ))
-    if [ "$over" -gt 0 ]; then
-      NCMOE=$(( (over + NJN_MOE_LAYER_MIB - 1) / NJN_MOE_LAYER_MIB ))
-      [ "$NCMOE" -gt 40 ] && NCMOE=40
-    fi
-    return 0
+    SOLVER_ERR="$out"
+    [ "$src" -eq 3 ] && return 4
+    return 2
   fi
   if [ "${free:-0}" -lt "$VRAM_FLOOR_MIB" ]; then
     return 1
@@ -162,8 +170,12 @@ compute_tier() {
 }
 compute_tier; TIER_RC=$?
 if [ "$TIER_RC" -ne 0 ]; then
+  if [ "$TIER_RC" -eq 4 ]; then
+    echo "[fullvram] solver: ${SOLVER_ERR:-declared budget is below the achievable floor}"
+    exit 3
+  fi
   if [ "$TIER_RC" -eq 2 ]; then
-    echo "[fullvram] NJN_VRAM_BUDGET_MIB=$NJN_VRAM_BUDGET_MIB does not fit: only ${free:-?} MiB free (need budget + ${NJN_MARGIN_MIB} margin). Current holders:"
+    echo "[fullvram] NJN_VRAM_BUDGET_MIB=$NJN_VRAM_BUDGET_MIB does not fit: only ${free:-?} MiB free (${SOLVER_ERR:-}). Current holders:"
   else
     echo "[fullvram] free VRAM ${free:-?} MiB below floor ${VRAM_FLOOR_MIB} MiB. Current holders:"
   fi
@@ -172,7 +184,7 @@ if [ "$TIER_RC" -ne 0 ]; then
 fi
 echo "[fullvram] free VRAM: ${free} MiB (full offload >= $VRAM_GATE_MIB, floor $VRAM_FLOOR_MIB)"
 if [ "$NJN_VRAM_BUDGET_MIB" -gt 0 ]; then
-  echo "[fullvram] budget mode: ${NJN_VRAM_BUDGET_MIB} MiB -> --n-cpu-moe $NCMOE"
+  echo "[fullvram] budget mode: ${NJN_VRAM_BUDGET_MIB} MiB -> ${SOLVER_SUMMARY:-n-cpu-moe $NCMOE}"
 elif [ "$NCMOE" -gt 0 ]; then
   echo "[fullvram] tight VRAM: --n-cpu-moe $NCMOE (first $NCMOE layers' MoE experts stay on host; decode will be slower)"
 fi
@@ -243,8 +255,9 @@ fi
 EXTRA_ARGS=""
 if [ "$NCMOE" -gt 0 ]; then
   EXTRA_ARGS="--n-cpu-moe $NCMOE"
-else
-  EXTRA_ARGS=""
+fi
+if [ -n "${SOLVER_EXTRA:-}" ]; then
+  EXTRA_ARGS="${EXTRA_ARGS:+$EXTRA_ARGS }$SOLVER_EXTRA"
 fi
 
 attempt=1
