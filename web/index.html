@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark light">
 <title>sophia</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%230d0b09'/%3E%3Cpath fill='%23f4efe7' d='M8 0h1v16H8zM10 0h1v16h-1zM12 0h4v16h-4z'/%3E%3Cpath stroke='%23f4efe7' stroke-dasharray='1 1' d='M4.5 0v16M6.5 0v16M1.5 1v15M3.5 1v15M5.5 1v15M7.5 1v15M9.5 1v15M11.5 1v15'/%3E%3C/svg%3E">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' shape-rendering='crispEdges'%3E%3Crect width='16' height='16' fill='%231b1c1e'/%3E%3Cpath fill='%23f5f5f6' d='M8 0h1v16H8zM10 0h1v16h-1zM12 0h4v16h-4z'/%3E%3Cpath stroke='%23f5f5f6' stroke-dasharray='1 1' d='M4.5 0v16M6.5 0v16M1.5 1v15M3.5 1v15M5.5 1v15M7.5 1v15M9.5 1v15M11.5 1v15'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Martian+Mono:wdth,wght@87.5,400;87.5,500;87.5,600;100,400;100,500&family=Host+Grotesk:wght@400;500;600&display=swap">
@@ -13,24 +13,21 @@
 :root{
   --font-sans:"Host Grotesk",ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
   --font-mono:"Martian Mono",ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;
-  --lamp-950:oklch(15% .006 60);--lamp-900:oklch(18.5% .007 60);--lamp-850:oklch(22.5% .008 60);
-  --smoke-700:oklch(33% .009 65);--smoke-600:oklch(45% .01 65);--smoke-500:oklch(60% .01 70);
-  --smoke-400:oklch(70% .01 70);--smoke-300:oklch(82% .01 75);
-  --bone-200:oklch(90% .012 80);--bone-100:oklch(95.5% .012 80);--bone-50:oklch(98.2% .008 80);
-  --cinnabar-400:oklch(70% .175 35);--cinnabar-500:oklch(64% .205 33);--cinnabar-600:oklch(56% .19 32);
-  --bg:var(--lamp-950);--surface:var(--lamp-900);--raised:var(--lamp-850);
-  --line:var(--smoke-700);--line-strong:var(--smoke-600);
-  --text:var(--bone-100);--text-muted:var(--smoke-400);--text-faint:var(--smoke-500);
-  --accent:var(--cinnabar-500);--accent-ink:var(--lamp-950);--accent-text:var(--cinnabar-400);--focus:var(--cinnabar-400);
-  --code-bg:#110e0c;--syn-kw:#f76f4d;--syn-str:#d6a052;--syn-num:#d99b66;--syn-type:#9bb1d6;--syn-cmt:#847f7a;
+  /* Penguin "Frost" (modern) dark tokens, mapped to sophia's semantic names */
+  --bg:#1b1c1e;--surface:#232426;--raised:#2a2b2e;
+  --line:rgb(255 255 255/.07);--line-strong:rgb(255 255 255/.16);
+  --text:#f3f4f5;--text-muted:#979b9f;--text-faint:#686c71;
+  --accent:#f5f5f6;--accent-ink:#111214;--accent-text:#8bbff5;--focus:#8bbff5;
+  --danger:#e94e2a;--danger-text:#f0765a;
+  --code-bg:#161718;--syn-kw:#ebc247;--syn-str:#7ed185;--syn-num:#c9a8f0;--syn-type:#8bbff5;--syn-cmt:#686c71;
   --bayer:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 4' shape-rendering='crispEdges'%3E%3Cpath fill='%23000' d='M1 0h1v4H1zM3 0h1v4H3z'/%3E%3Cpath stroke='%23000' stroke-dasharray='1 1' d='M.5 0v4M2.5 0v4M4.5 0v4M6.5 0v4M8.5 0v4M10.5 0v4M5.5 1v3M7.5 1v3'/%3E%3C/svg%3E");
   color-scheme:dark;
 }
 :root[data-theme=light]{
-  --bg:var(--bone-50);--surface:var(--bone-100);--raised:#fff;--line:var(--bone-200);--line-strong:var(--smoke-300);
-  --text:var(--lamp-950);--text-muted:var(--smoke-600);--text-faint:oklch(54% .01 70);
-  --accent-text:var(--cinnabar-600);--focus:var(--cinnabar-600);
-  --code-bg:#efeae0;--syn-kw:#cc361e;--syn-str:#8a5614;--syn-num:#8f461e;--syn-type:#2c4a82;--syn-cmt:#736e69;
+  --bg:#fafafa;--surface:#fff;--raised:#f3f4f5;--line:#e9eaec;--line-strong:#d0d3d6;
+  --text:#232527;--text-muted:#686c71;--text-faint:#979b9f;
+  --accent:#232527;--accent-ink:#fff;--accent-text:#2f66c4;--focus:#2f66c4;--danger-text:#c23a1c;
+  --code-bg:#f5f6f7;--syn-kw:#cf222e;--syn-str:#0a3069;--syn-num:#953800;--syn-type:#0550ae;--syn-cmt:#6e7781;
   color-scheme:light;
 }
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;border:0 solid var(--line)}
@@ -40,6 +37,7 @@ button,input,select,textarea{font:inherit;color:inherit;background:none}
 button,select{cursor:pointer}
 button:disabled,textarea:disabled{cursor:default;opacity:.4}
 ::placeholder{color:var(--text-faint);opacity:1}
+::selection{background:color-mix(in oklab,var(--accent) 32%,transparent)}
 svg,img{display:block;flex:none}
 [hidden],.hidden{display:none!important}
 *{scrollbar-width:thin;scrollbar-color:var(--line-strong) transparent}
@@ -99,8 +97,8 @@ svg,img{display:block;flex:none}
 .status-dot{width:7px;height:7px;flex:none;border-radius:9999px;background:var(--text-faint)}
 .status-dot[data-state=ready]{background:var(--accent)}
 .status-dot[data-state=busy]{background:var(--accent);animation:.96s steps(2,end) infinite sf-blink}
-.status-dot[data-state=error]{background:none;box-shadow:inset 0 0 0 1.5px var(--accent-text)}
-.logs-pop{width:min(540px,calc(100vw - 32px));max-height:360px;display:flex;flex-direction:column}.logs-body{margin-top:8px;overflow:auto;font-size:11px;line-height:1.5;max-height:290px}.log-row{display:flex;gap:8px;padding:2px 0;border-bottom:1px solid var(--line);word-break:break-word}.log-row:last-child{border-bottom:0}.log-lvl-warn{color:#d97706}.log-lvl-error{color:var(--accent-text);font-weight:600}
+.status-dot[data-state=error]{background:none;box-shadow:inset 0 0 0 1.5px var(--danger-text)}
+.logs-pop{width:min(540px,calc(100vw - 32px));max-height:360px;display:flex;flex-direction:column}.logs-body{margin-top:8px;overflow:auto;font-size:11px;line-height:1.5;max-height:290px}.log-row{display:flex;gap:8px;padding:2px 0;border-bottom:1px solid var(--line);word-break:break-word}.log-row:last-child{border-bottom:0}.log-lvl-warn{color:#d97706}.log-lvl-error{color:var(--danger-text);font-weight:600}
 @keyframes sf-blink{0%,49%{opacity:1}50%,to{opacity:.22}}
 
 .ramp-bar{position:relative;height:6px;margin-top:6px;overflow:hidden;border-radius:1px;background:var(--raised)}
@@ -118,7 +116,7 @@ svg,img{display:block;flex:none}
 .btn-new{width:100%;justify-content:space-between;border-color:var(--line-strong);color:var(--text);font-size:12px}
 .btn-new:hover{background:var(--raised)}
 .btn-accent{border:0;background:var(--accent);padding:0 12px;font-size:12px;font-weight:500;color:var(--accent-ink)}
-.btn-accent:hover:not(:disabled){background:var(--cinnabar-400);color:var(--accent-ink)}
+.btn-accent:hover:not(:disabled){background:color-mix(in srgb,var(--accent) 88%,#fff);color:var(--accent-ink)}
 .btn-stop{border-color:var(--accent);background:var(--bg);padding:0 12px;font-size:12px;font-weight:500;color:var(--accent-text)}
 .btn-stop:hover{background:var(--raised);border-color:var(--accent);color:var(--accent-text)}
 .chip,.tab{height:28px;gap:6px;border-radius:6px;border-width:1px;background:var(--bg);padding:0 8px;font-size:11px;color:var(--text-muted)}
@@ -167,14 +165,14 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
 .think-body{border-top-width:1px;padding:10px 12px;font-size:13.5px;line-height:1.55;color:var(--text-muted);white-space:pre-wrap}
 .tool-card{padding:10px;font-family:var(--font-mono);font-size:12px}
 .tool-card pre{margin-top:4px;overflow-x:auto;white-space:pre-wrap;font-size:11.5px;color:var(--text-muted)}
-.err-box{border-color:var(--accent);padding:8px 12px;font-family:var(--font-mono);font-size:12px;color:var(--accent-text)}
+.err-box{border-color:var(--danger);padding:8px 12px;font-family:var(--font-mono);font-size:12px;color:var(--danger-text)}
 .asst-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding-top:2px}
 .live-pill{display:inline-flex;align-items:center;height:20px;min-width:0;max-width:100%;padding:0 8px;border-radius:9999px;border-width:1px;background:var(--surface);font-size:11px;line-height:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .turn-label{display:flex;align-items:center;gap:8px;font-family:var(--font-mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--text-faint)}
 .turn-label::after{content:"";flex:1;height:1px;background:var(--line)}
 .agent-ws{font-family:var(--font-mono);font-size:10.5px;color:var(--text-faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tool-out{max-height:160px;overflow:auto;white-space:pre-wrap;color:var(--text-muted)}
-.tool-out.bad{color:var(--accent-text)}
+.tool-out.bad{color:var(--danger-text)}
 
 .md{overflow-wrap:anywhere;font-size:15px;line-height:1.6}
 .md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}.md p{margin:0 0 12px}
@@ -623,6 +621,20 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
     return n;
   };
 
+  // Native <summary> disclosure is unreliable when CSS makes summary
+  // display:flex (click-to-toggle silently stops working), so every
+  // collapsible block gets an explicit toggle here. onToggle(open) reports
+  // the new state so callers can remember it across re-renders.
+  const wireDisclosure = (det, onToggle) => {
+    const sum = det && det.querySelector('summary');
+    if (!det || !sum) return;
+    sum.addEventListener('click', (e) => {
+      e.preventDefault();
+      det.open = !det.open;
+      if (onToggle) onToggle(det.open);
+    });
+  };
+
   const emptyEl = $('empty-state'), emptyMetaEl = $('empty-meta');
   let sessions = [], activeId = null, pendingImages = [], controller = null;
   let model = 'sophia', hasVision = false, lastStats = null, connTab = 'pi', hudLive = false, hudHistory = [], hudLastTurn = null, agentInfo = null;
@@ -964,6 +976,7 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
     const thinkSummary = h('summary', { html: ico('chev', 14, 'think-chev') }, thinkText);
     const thinkBody = h('div', { cls: 'think-body' }, msg.reasoning || '');
     const think = h('details', { cls: 'thinking' + (msg.reasoning ? '' : ' hidden'), open: live && msg.reasoning && !msg.content }, thinkSummary, thinkBody);
+    wireDisclosure(think);
     const content = h('div', { cls: 'md', html: msg.content ? md(msg.content) : '' });
     const tools = h('div', { cls: 'col' + (msg.tool_calls?.length ? '' : ' hidden'), style: 'gap:8px' });
     if (msg.tool_calls?.length) renderTools(tools, msg.tool_calls);
@@ -981,9 +994,11 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
     const n = msg.compactedCount || 0;
     const when = msg.compactedAt ? new Date(msg.compactedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
     const body = String(msg.content || '').replace(/^\[context_summary\]\s*/, '').replace(/\s*\[\/context_summary\]$/, '');
-    return h('details', { cls: 'thinking compact-note' },
+    const det = h('details', { cls: 'thinking compact-note' },
       h('summary', { html: ico('chev', 14, 'think-chev') + '<span>Compacted' + (n ? ' · ' + n + (n === 1 ? ' message' : ' messages') : '') + (when ? ' · ' + when : '') + '</span>' }),
       h('div', { cls: 'think-body' }, body));
+    wireDisclosure(det);
+    return det;
   }
 
   function renderChat() {
@@ -1344,17 +1359,35 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
     try { return JSON.stringify(JSON.parse(raw), null, 1); } catch (_) { return raw || ''; }
   };
 
-  function agentTurnView(t, index, live) {
+  function agentTurnView(t, index, live, turnOpen) {
     const box = h('div', { cls: 'col', style: 'gap:8px' });
     box.append(h('div', { cls: 'turn-label' }, 'turn ' + (index + 1)));
     if (t.reasoning) {
-      box.append(h('details', { cls: 'thinking', open: live && !t.text },
+      const det = h('details', { cls: 'thinking', open: turnOpen.has(index) ? turnOpen.get(index) : (live && !t.text) },
         h('summary', { html: ico('chev', 14, 'think-chev') + '<span>thought · ' + t.reasoning.length + ' chars</span>' }),
-        h('div', { cls: 'think-body' }, t.reasoning)));
+        h('div', { cls: 'think-body' }, t.reasoning));
+      wireDisclosure(det, (isOpen) => turnOpen.set(index, isOpen));
+      box.append(det);
     }
     if (t.text) box.append(h('div', { cls: 'md', html: md(t.text) }));
+    const argObj = (raw) => { try { return JSON.parse(raw) || {}; } catch (_) { return {}; } };
     for (const tool of t.tools || []) {
       const mark = tool.ok === null ? '…' : tool.ok ? '✓' : '✗';
+      if (tool.sub) {
+        const sub = tool.sub;
+        const a = argObj(tool.args);
+        const desc = sub.desc || a.description || 'task';
+        const prompt = sub.prompt || a.prompt || '';
+        const acts = (sub.tools || []).map((st) =>
+          h('div', {}, (st.ok === null ? '…' : st.ok ? '✓' : '✗') + ' ' + st.name));
+        box.append(h('div', { cls: 'tool-card' },
+          h('div', {}, mark + ' subagent · ' + desc),
+          prompt ? h('pre', {}, clipText(prompt, 400)) : null,
+          acts.length ? h('div', { cls: 'tool-out' }, acts) : null,
+          sub.text ? h('pre', { cls: 'tool-out' }, clipText(sub.text, 600)) : null,
+          tool.output != null ? h('pre', { cls: 'tool-out' + (tool.ok ? '' : ' bad') }, clipText(tool.output, 1600)) : null));
+        continue;
+      }
       box.append(h('div', { cls: 'tool-card' },
         h('div', {}, mark + ' tool · ' + tool.name),
         h('pre', {}, prettyArgs(tool.args)),
@@ -1365,6 +1398,9 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
 
   function agentView(msg) {
     const agent = msg.agent || (msg.agent = { turns: [], status: null, workspace: '', error: null });
+    // remembered disclosure state per turn, so refresh() rebuilds (which run
+    // on every streamed event) do not collapse thoughts the user opened
+    const turnOpen = new Map();
     const spin = h('span', { cls: 'mono-num agent-spin', style: 'color:var(--accent-text)' }, RAMP[0]);
     const wrap = h('article', { cls: 'msg-asst' });
     const head = h('div', { cls: 'row', style: 'gap:8px;min-height:20px' },
@@ -1385,7 +1421,7 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
       const running = !agent.status || agent.status === 'running';
       turnsEl.innerHTML = '';
       agent.turns.forEach((t, i) =>
-        turnsEl.append(agentTurnView(t, i, running && i === agent.turns.length - 1)));
+        turnsEl.append(agentTurnView(t, i, running && i === agent.turns.length - 1, turnOpen)));
       const wsRoots = Array.isArray(agent.roots) && agent.roots.length
         ? agent.roots
         : agent.workspace ? [agent.workspace] : [];
@@ -1465,11 +1501,29 @@ input[type=range].sf-range::-moz-range-thumb{width:13px;height:13px;border-radiu
         if (obj.content) cur.text += obj.content;
       } else if (event === 'tool_call') {
         if (!cur) newTurn();
-        cur.tools.push({ name: obj.name || '?', args: obj.arguments || '', ok: null, output: null });
+        cur.tools.push({ name: obj.name || '?', args: obj.arguments || '', id: obj.id || '', ok: null, output: null,
+                         sub: obj.name === 'task' ? { desc: '', prompt: '', text: '', tools: [], done: false, ok: null } : null });
       } else if (event === 'tool_result') {
         const tool = cur && [...cur.tools].reverse().find((t) => t.ok === null && t.name === obj.name);
         if (tool) { tool.ok = Boolean(obj.ok); tool.output = String(obj.output || ''); }
         if (chatTransport) turnClosed = true;                  // the chat transport has no turn events: text after a result begins the next turn
+      } else if (event === 'sub_start' || event === 'sub_delta' || event === 'sub_tool_call'
+                 || event === 'sub_tool_result' || event === 'sub_done') {
+        const subTool = cur && [...cur.tools].reverse().find((x) => x.sub && !x.sub.done);
+        if (subTool) {
+          const sub = subTool.sub;
+          if (event === 'sub_start') { sub.desc = obj.description || sub.desc; sub.prompt = obj.prompt || ''; }
+          else if (event === 'sub_delta') {
+            if (obj.kind !== 'reasoning' && obj.text) {
+              sub.text = (sub.text || '') + obj.text;
+              if (sub.text.length > 8000) sub.text = sub.text.slice(-8000);
+            }
+          } else if (event === 'sub_tool_call') { sub.tools.push({ name: obj.name || '?', ok: null }); }
+          else if (event === 'sub_tool_result') {
+            const st = [...sub.tools].reverse().find((x) => x.ok === null && x.name === obj.name);
+            if (st) st.ok = Boolean(obj.ok);
+          } else if (event === 'sub_done') { sub.done = true; sub.ok = Boolean(obj.ok); }
+        }
       } else if (event === 'error') msg.agent.error = obj.message || 'error';
       else if (event === 'harness') msg.agent.harness = obj;
       else if (event === 'done') {
