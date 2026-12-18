@@ -114,19 +114,43 @@ for _ in $(seq 1 60); do
   sleep 2
 done
 
-# ---- gate: full offload needs ~21 GiB free ----
-# Measured 2026-12-17: full-VRAM df2 serve works with ~21.5 GiB free on the
-# 4090 (21:56 run loaded + served fine). The old 21950 threshold + sdxs/wan
-# eviction was over-conservative; now we just require headroom and leave the
-# other GPU holders alone. Override with VRAM_GATE_MIB=...
+# ---- gate: tiered by free VRAM ----
+# full tier (free >= VRAM_GATE_MIB): -ngl 999 full offload, as before.
+#   Measured 2026-12-17: works with ~21.5 GiB free on the 4090.
+# degraded tier (VRAM_FLOOR_MIB <= free < VRAM_GATE_MIB): --n-cpu-moe K keeps
+#   the first K layers' MoE experts in host RAM so the model still loads on a
+#   tight card (policy 2026-12-18: minimum ~15 GB, consume more when free).
+#   Decode is slower: per-token host<->device traffic for those layers.
+# below VRAM_FLOOR_MIB: fail fast.
 free_mib() { nvidia-smi --query-gpu=memory.free --format=csv,noheader,nounits | head -1 | tr -d ' '; }
+VRAM_GATE_MIB="${VRAM_GATE_MIB:-21000}"       # full-offload threshold (legacy gate name)
+VRAM_FLOOR_MIB="${VRAM_FLOOR_MIB:-15000}"     # hard minimum to attempt a load
+NJN_FOOTPRINT_MIB="${NJN_FOOTPRINT_MIB:-20800}"     # GPU footprint of full offload
+NJN_MOE_LAYER_MIB="${NJN_MOE_LAYER_MIB:-515}"       # expert MiB per layer moved to host
+NJN_MARGIN_MIB="${NJN_MARGIN_MIB:-750}"             # headroom kept below the budget
+NCMOE=0
+compute_tier() {
+  free=$(free_mib)
+  NCMOE=0
+  if [ "${free:-0}" -lt "$VRAM_FLOOR_MIB" ]; then
+    return 1
+  fi
+  if [ "${free:-0}" -lt "$VRAM_GATE_MIB" ]; then
+    shortfall=$(( NJN_FOOTPRINT_MIB - free + NJN_MARGIN_MIB ))
+    NCMOE=$(( (shortfall + NJN_MOE_LAYER_MIB - 1) / NJN_MOE_LAYER_MIB ))
+    [ "$NCMOE" -gt 40 ] && NCMOE=40
+  fi
+  return 0
+}
 free=$(free_mib)
-VRAM_GATE_MIB="${VRAM_GATE_MIB:-21000}"
-echo "[fullvram] free VRAM: ${free:-?} MiB (need >= $VRAM_GATE_MIB)"
-if [ "${free:-0}" -lt "$VRAM_GATE_MIB" ]; then
-  echo "[fullvram] NOT enough free. Current holders:"
+if ! compute_tier; then
+  echo "[fullvram] free VRAM ${free:-?} MiB below floor ${VRAM_FLOOR_MIB} MiB. Current holders:"
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader || true
   exit 3
+fi
+echo "[fullvram] free VRAM: ${free} MiB (full offload >= $VRAM_GATE_MIB, floor $VRAM_FLOOR_MIB)"
+if [ "$NCMOE" -gt 0 ]; then
+  echo "[fullvram] tight VRAM: --n-cpu-moe $NCMOE (first $NCMOE layers' MoE experts stay on host; decode will be slower)"
 fi
 
 # ---- spec-decode flags ----
@@ -183,14 +207,19 @@ SRV_PID=""
 AGENT_PID=""
 trap 'kill "$SRV_PID" "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null; exit 130' INT TERM
 trap 'kill "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null' EXIT
-# Race guard: the gate above can go stale within seconds if another process
+# Race guard: the tier above can go stale within seconds if another process
 # grabs VRAM (e.g. a reference-server restart overlapping the model load).
-# Re-check right before launching so we fail fast instead of dying mid-cudaMalloc.
-free_now=$(free_mib)
-if [ "${free_now:-0}" -lt "$VRAM_GATE_MIB" ]; then
-  echo "[fullvram] free VRAM dropped below gate before launch: ${free_now:-?} MiB (need >= $VRAM_GATE_MIB); holders:"
+# Recompute right before launching so K matches current reality.
+if ! compute_tier; then
+  echo "[fullvram] free VRAM dropped below floor (${VRAM_FLOOR_MIB} MiB) before launch; holders:"
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader || true
   exit 3
+fi
+EXTRA_ARGS=""
+if [ "$NCMOE" -gt 0 ]; then
+  EXTRA_ARGS="--n-cpu-moe $NCMOE"
+else
+  EXTRA_ARGS=""
 fi
 
 attempt=1
@@ -199,6 +228,7 @@ while :; do
     -m models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
     -ngl 999 -t 8 -c "$CTX" --parallel 1 \
     ${KVFLAGS} \
+    ${EXTRA_ARGS} \
     ${MMPROJ:+--mmproj "$MMPROJ"} \
     --host 127.0.0.1 --port "$BACKEND_PORT" \
     "${SPEC[@]}" --alias "qwen4-fullvram-$MODE" ${UI_ARGS[@]+"${UI_ARGS[@]}"} > "$SRV_LOG" 2>&1 &
@@ -233,6 +263,15 @@ if [ -f "$AGENTD" ]; then
   echo "[fullvram] agentd on :$PORT (workspace ${AGENT_WORKSPACE:-$ROOT/..})"
 else
   echo "[fullvram] WARN: $AGENTD missing — no /v1/agent, UI served by the engine only"
+fi
+
+# ---- load progress bar (server SSE status stream; exits on loaded/dead/stall) ----
+python3 -u "$ROOT/scripts/load_progress.py" "$BACKEND_PORT" "$SRV_PID"
+
+if ! kill -0 "$SRV_PID" 2>/dev/null; then
+  echo "[fullvram] engine died during load - last lines of $SRV_LOG:" >&2
+  tail -20 "$SRV_LOG" >&2
+  exit 4
 fi
 
 tail -f "$SRV_LOG" &
