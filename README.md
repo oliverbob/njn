@@ -2,6 +2,10 @@
   <img alt="sophia code — the vibe-coding terminal client" src="docs/assets/sophiacode.png" width="100%">
 </p>
 
+<p align="center">
+  <a href="docs/assets/seppia-demo-qwen4-1m-804tps-41ms.mp4"><strong>&#9654; Demo: seppia serving Qwen4-35B-A3B — 804 tok/s, 41 ms TTFT, 1M context</strong></a>
+</p>
+
 # njn
 
 Local serving experiments around **Qwen4-35B-A3B** on a single RTX 4090: a
