@@ -131,10 +131,25 @@ VRAM_FLOOR_MIB="${VRAM_FLOOR_MIB:-15000}"     # hard minimum to attempt a load
 NJN_FOOTPRINT_MIB="${NJN_FOOTPRINT_MIB:-22200}"     # GPU peak incl. spec-decode scratch + margin
 NJN_MOE_LAYER_MIB="${NJN_MOE_LAYER_MIB:-515}"       # expert MiB per layer moved to host
 NJN_MARGIN_MIB="${NJN_MARGIN_MIB:-750}"             # headroom kept below the budget
+# Budget mode (seppia-style): NJN_VRAM_BUDGET_MIB=18000 pins placement so the
+# engine fits the declared VRAM budget regardless of what is free. 0 (default)
+# = auto tier from free VRAM. Budget must fit in free VRAM (+ margin) or exit 3.
+NJN_VRAM_BUDGET_MIB="${NJN_VRAM_BUDGET_MIB:-0}"
 NCMOE=0
 compute_tier() {
   free=$(free_mib)
   NCMOE=0
+  if [ "$NJN_VRAM_BUDGET_MIB" -gt 0 ]; then
+    if [ $(( NJN_VRAM_BUDGET_MIB + NJN_MARGIN_MIB )) -gt "${free:-0}" ]; then
+      return 2
+    fi
+    over=$(( NJN_FOOTPRINT_MIB - NJN_VRAM_BUDGET_MIB ))
+    if [ "$over" -gt 0 ]; then
+      NCMOE=$(( (over + NJN_MOE_LAYER_MIB - 1) / NJN_MOE_LAYER_MIB ))
+      [ "$NCMOE" -gt 40 ] && NCMOE=40
+    fi
+    return 0
+  fi
   if [ "${free:-0}" -lt "$VRAM_FLOOR_MIB" ]; then
     return 1
   fi
@@ -145,14 +160,20 @@ compute_tier() {
   fi
   return 0
 }
-free=$(free_mib)
-if ! compute_tier; then
-  echo "[fullvram] free VRAM ${free:-?} MiB below floor ${VRAM_FLOOR_MIB} MiB. Current holders:"
+compute_tier; TIER_RC=$?
+if [ "$TIER_RC" -ne 0 ]; then
+  if [ "$TIER_RC" -eq 2 ]; then
+    echo "[fullvram] NJN_VRAM_BUDGET_MIB=$NJN_VRAM_BUDGET_MIB does not fit: only ${free:-?} MiB free (need budget + ${NJN_MARGIN_MIB} margin). Current holders:"
+  else
+    echo "[fullvram] free VRAM ${free:-?} MiB below floor ${VRAM_FLOOR_MIB} MiB. Current holders:"
+  fi
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader || true
   exit 3
 fi
 echo "[fullvram] free VRAM: ${free} MiB (full offload >= $VRAM_GATE_MIB, floor $VRAM_FLOOR_MIB)"
-if [ "$NCMOE" -gt 0 ]; then
+if [ "$NJN_VRAM_BUDGET_MIB" -gt 0 ]; then
+  echo "[fullvram] budget mode: ${NJN_VRAM_BUDGET_MIB} MiB -> --n-cpu-moe $NCMOE"
+elif [ "$NCMOE" -gt 0 ]; then
   echo "[fullvram] tight VRAM: --n-cpu-moe $NCMOE (first $NCMOE layers' MoE experts stay on host; decode will be slower)"
 fi
 
@@ -213,8 +234,9 @@ trap 'kill "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>
 # Race guard: the tier above can go stale within seconds if another process
 # grabs VRAM (e.g. a reference-server restart overlapping the model load).
 # Recompute right before launching so K matches current reality.
-if ! compute_tier; then
-  echo "[fullvram] free VRAM dropped below floor (${VRAM_FLOOR_MIB} MiB) before launch; holders:"
+compute_tier; TIER_RC=$?
+if [ "$TIER_RC" -ne 0 ]; then
+  echo "[fullvram] VRAM tier invalid before launch (rc=$TIER_RC, free=${free:-?} MiB); holders:"
   nvidia-smi --query-compute-apps=pid,process_name,used_memory --format=csv,noheader || true
   exit 3
 fi
