@@ -2,7 +2,11 @@
   <img alt="sophia code — the vibe-coding terminal client" src="docs/assets/sophiacode.png" width="100%">
 </p>
 
-[▶ Demo: seppia serving Qwen4-35B-A3B — 804 tok/s, 41 ms TTFT, 1M context](docs/assets/seppia-demo-qwen4-1m-804tps-41ms.mp4)
+<p align="center">
+  <img alt="seppia serving Qwen4-35B-A3B — 804 tok/s, 41 ms TTFT, 1M context" src="docs/assets/seppia-demo-qwen4-1m-804tps-41ms.gif" width="100%">
+</p>
+
+[▶ Full-quality demo (mp4): seppia serving Qwen4-35B-A3B — 804 tok/s, 41 ms TTFT, 1M context](docs/assets/seppia-demo-qwen4-1m-804tps-41ms.mp4)
 
 # njn
 
