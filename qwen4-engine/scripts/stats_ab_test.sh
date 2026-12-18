@@ -34,6 +34,8 @@ port_pids() { # $1=port -> pids listening (may be empty)
 }
 
 stop_ref() {
+    # MANAGE_REF=0: an outer wrapper (night_window.sh) owns the reference lifecycle
+    [ "${MANAGE_REF:-1}" = 0 ] && { log "ref: MANAGE_REF=0 - leaving reference to the wrapper"; return 0; }
     local pids p
     pids="$(port_pids 8003)"
     if [ -z "$pids" ]; then
@@ -61,6 +63,7 @@ stop_ref() {
 }
 
 recover_ref() {
+    [ "${MANAGE_REF:-1}" = 0 ] && { log "recover: MANAGE_REF=0 - wrapper restores the reference"; return 0; }
     [ "$RECOVERED" = 1 ] && return 0
     if ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; then
         log "recover: something is already listening on :8003 — not starting a second server"
@@ -201,8 +204,16 @@ log "starting in ${ABORT_SECS}s — kill this script (pkill -f stats_ab_test) to
 sleep "$ABORT_SECS"
 stop_ref
 rc_on=1; rc_off=1
-run_arm on 1;  rc_on=$?
-run_arm off 0; rc_off=$?
+# ARM_ORDER controls arm sequence (default on,off). Use off,on for the
+# position-controlled reversal, or off,on,on,off for ABBA (appends samples).
+ARM_ORDER="${ARM_ORDER:-on,off}"
+for arm in ${ARM_ORDER//,/ }; do
+    case "$arm" in
+        on)  run_arm on 1;  rc_on=$? ;;
+        off) run_arm off 0; rc_off=$? ;;
+        *)   log "ARM_ORDER: unknown arm '$arm', skipped" ;;
+    esac
+done
 recover_ref
 
 # ---------- summary ----------
