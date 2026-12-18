@@ -59,6 +59,20 @@ fn render_agent_event(name: &str, value: &Value) -> String {
                 println!("\x1b[2m· workspace → {ws}\x1b[0m");
             }
         }
+        "sub_start" => {
+            let desc = value.get("description").and_then(Value::as_str).unwrap_or("task");
+            println!("\x1b[35m⧉ subagent: {desc}\x1b[0m");
+        }
+        "sub_tool_call" => {
+            let tool = value.get("name").and_then(Value::as_str).unwrap_or("?");
+            println!("\x1b[2m  · {tool}\x1b[0m");
+        }
+        "sub_done" => {
+            let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+            let turns = value.get("turns").and_then(Value::as_i64).unwrap_or(0);
+            let mark = if ok { "✓" } else { "✗" };
+            println!("\x1b[2m  {mark} subagent done ({turns} turns)\x1b[0m");
+        }
         "error" => {
             let msg = value.get("message").and_then(Value::as_str).unwrap_or("unknown");
             eprintln!("error: {msg}");
@@ -218,6 +232,10 @@ impl Repl {
     }
 
     async fn agent_turn(&mut self, input: &str) -> anyhow::Result<()> {
+        // Remember this turn so later requests carry it. The engine appends
+        // `task` as the final user message, so the wire history must stop
+        // before the current input (otherwise it would appear twice).
+        self.history.push(json!({ "role": "user", "content": input }));
         let mut body = json!({
             "task": input,
             "workspace": std::env::current_dir()?,
@@ -226,8 +244,8 @@ impl Repl {
         if !self.cfg.verbosity.is_empty() {
             body["effort"] = json!(self.cfg.verbosity);
         }
-        if !self.history.is_empty() {
-            body["history"] = serde_json::to_value(&self.history)?;
+        if self.history.len() > 1 {
+            body["history"] = serde_json::to_value(&self.history[..self.history.len() - 1])?;
         }
 
         let collected = Arc::new(Mutex::new(String::new()));

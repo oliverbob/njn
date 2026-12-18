@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::client::Client;
 use crate::config::Config;
-use state::{Entry, Role, TabState, ToolCall};
+use state::{Entry, Role, SubToolLine, TabState, ToolCall};
 
 const HELP: &str = "/exit /clear /agent on|off /model <name> /settings /help — Ctrl-C cancels, Ctrl-D quits, Ctrl-T new tab, Ctrl-W close tab, Shift-Left/Right switch tabs, F9 voice input";
 
@@ -124,6 +124,15 @@ pub struct App {
     /// so column-based hit regions map correctly.
     content_x: usize,
     visible_h: usize,
+    /// Width (cols) the transcript was last rendered at. The mouse hit-test
+    /// must re-render at this exact width, not an estimate: a different width
+    /// wraps lines differently, shifting every click onto the wrong row.
+    transcript_w: usize,
+    /// When set, the next frame pins this transcript line (absolute index) to
+    /// this screen row (0-based) instead of bottom-anchoring, so a click
+    /// toggle expands/collapses in place rather than jumping the view. The
+    /// draw consumes (takes) it once.
+    pending_anchor: Option<(usize, usize)>,
     term_w: u16,
     term_h: u16,
     selectable_ids: Vec<draw::SelId>,
@@ -186,6 +195,8 @@ impl App {
             evt_tx,
             total_lines: 0,
             visible_h: 0,
+            transcript_w: 0,
+            pending_anchor: None,
             content_x: 0,
             term_w: 80,
             term_h: 24,
@@ -904,6 +915,10 @@ impl App {
 
     fn start_agent(&mut self, input: &str) -> Result<()> {
         self.stream_prompt = input.chars().count();
+        // Remember this turn so later requests carry it. The engine appends
+        // `task` as the final user message, so the wire history must stop
+        // before the current input (otherwise it would appear twice).
+        self.history.push(json!({ "role": "user", "content": input }));
         let mut body = json!({
             "task": input,
             "workspace": std::env::current_dir()?,
@@ -912,8 +927,8 @@ impl App {
         if !self.cfg.verbosity.is_empty() {
             body["effort"] = json!(self.cfg.verbosity);
         }
-        if !self.history.is_empty() {
-            body["history"] = serde_json::to_value(&self.history)?;
+        if self.history.len() > 1 {
+            body["history"] = serde_json::to_value(&self.history[..self.history.len() - 1])?;
         }
         self.spawn(body, true)
     }
@@ -983,11 +998,17 @@ impl App {
                     self.closed = false;
                 }
                 "tool_call" => {
-                    let tool = ToolCall {
-                        name: value.get("name").and_then(Value::as_str).unwrap_or("?").to_string(),
-                        args: value.get("arguments").and_then(Value::as_str).unwrap_or("").to_string(),
-                        ..Default::default()
+                    let name = value.get("name").and_then(Value::as_str).unwrap_or("?").to_string();
+                    let args = value.get("arguments").and_then(Value::as_str).unwrap_or("").to_string();
+                    let is_sub = name == "task";
+                    let sub_desc = if is_sub {
+                        serde_json::from_str::<Value>(&args).ok()
+                            .and_then(|a| a.get("description").and_then(Value::as_str).map(str::to_string))
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
                     };
+                    let tool = ToolCall { name, args, is_sub, sub_desc, ..Default::default() };
                     self.ensure_assistant().tools.push(tool);
                 }
                 "tool_result" => {
@@ -995,6 +1016,48 @@ impl App {
                         t.ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
                         t.result = value.get("output").and_then(Value::as_str).map(str::to_string);
                         t.done = true;
+                    }
+                }
+                "sub_start" | "sub_delta" | "sub_tool_call" | "sub_tool_result" | "sub_done" => {
+                    let tool = self.entries.last_mut()
+                        .and_then(|e| e.tools.iter_mut().rev().find(|t| t.is_sub && !t.sub_done));
+                    if let Some(tool) = tool {
+                        match name.as_str() {
+                            "sub_start" => {
+                                if tool.sub_desc.is_empty() {
+                                    tool.sub_desc = value.get("description").and_then(Value::as_str)
+                                        .unwrap_or("").to_string();
+                                }
+                            }
+                            "sub_delta" => {
+                                if value.get("kind").and_then(Value::as_str) == Some("content") {
+                                    if let Some(text) = value.get("text").and_then(Value::as_str) {
+                                        tool.sub_text.push_str(text);
+                                        if tool.sub_text.len() > 8000 {
+                                            let mut cut = tool.sub_text.len() - 8000;
+                                            while cut < tool.sub_text.len()
+                                                && !tool.sub_text.is_char_boundary(cut) {
+                                                cut += 1;
+                                            }
+                                            tool.sub_text = tool.sub_text[cut..].to_string();
+                                        }
+                                    }
+                                }
+                            }
+                            "sub_tool_call" => tool.sub_tools.push(SubToolLine {
+                                name: value.get("name").and_then(Value::as_str).unwrap_or("?").to_string(),
+                                ok: None,
+                            }),
+                            "sub_tool_result" => {
+                                let tool_name = value.get("name").and_then(Value::as_str).unwrap_or("");
+                                let ok = value.get("ok").and_then(Value::as_bool).unwrap_or(false);
+                                if let Some(line) = tool.sub_tools.iter_mut().rev()
+                                    .find(|l| l.ok.is_none() && l.name == tool_name) {
+                                    line.ok = Some(ok);
+                                }
+                            }
+                            _ => tool.sub_done = true, // sub_done
+                        }
                     }
                 }
                 "error" => {
@@ -1240,11 +1303,22 @@ impl App {
                 // clicked screen row maps to the right line — term_h-5 was off by
                 // the tab bar + footer, making every click hit land 2 rows high.
                 let th = self.visible_h;
+                // m.row == 0 is the tab bar (handled above); clicks past the
+                // transcript (composer/footer) are not hit targets.
                 if (m.row as usize) >= 1 && (m.row as usize) <= th {
-                    let width = self.term_w.saturating_sub(2) as usize;
+                    // Re-render at the exact width the transcript was drawn at,
+                    // so line wrapping (and the click->row mapping) matches.
+                    let width = if self.transcript_w > 0 {
+                        self.transcript_w
+                    } else {
+                        self.term_w.saturating_sub(2) as usize
+                    };
                     let render = draw::render_lines(self, width);
                     let start = render.lines.len().saturating_sub(th + self.scroll as usize);
                     let idx = start + (m.row as usize - 1);
+                    // Pin the clicked row so the toggle that follows expands or
+                    // collapses in place; draw() consumes this anchor once.
+                    self.pending_anchor = Some((idx, m.row as usize - 1));
                     if let Some((_, ei, ti)) = render.tool_hits.iter().find(|(l, _, _)| *l == idx) {
                         if let Some(tool) =
                             self.entries.get_mut(*ei).and_then(|e| e.tools.get_mut(*ti))
