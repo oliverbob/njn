@@ -105,6 +105,71 @@ cd kernels/dense_gemm && make      # fused GEMV: test + bench
 cd ../tests && ./build.sh && ./test_convert_scratch   # convert-scratch mechanism
 ```
 
+## Running the server
+
+`./run.sh` is the serve entry point; it delegates to
+`qwen4-engine/scripts/fullvram_serve.sh`, which handles the VRAM gate, the
+keepalive freeze, and the port lifecycle.
+
+```bash
+./run.sh            # start (default)
+./run.sh stats      # start with quant-stats instrumentation (onsite/scratch counters)
+./run.sh stop       # stop whatever serves $PORT
+./run.sh restart
+```
+
+Environment (all optional):
+
+| var | default | meaning |
+|---|---|---|
+| `DRAFTER` | `dflash2` | drafter mode: `dflash2`/`auto` -> df2, `mtp` -> mtp3, `hybrid` -> MTP+DFlash2 chain, `none` -> plain |
+| `CTX` | `32768` | context size; VRAM-bound on a 24 GB card (128k OOMs) |
+| `PORT` | `8003` | public port (agentd gateway: web UI + OpenAI-compatible API) |
+| `HOST` | `0.0.0.0` | bind address clients connect to |
+| `DRAFTER_PATH` | repo `models/` copy | DFlash2 drafter gguf (sophia tree as fallback) |
+
+Pass-through knobs (env, forwarded to `fullvram_serve.sh` / the engine):
+`KVFLAGS` (KV quant, e.g. `-ctk q8_0 -ctv q8_0`), `AIMD` / `CHAIN` / `CORPUS`
+(df2-mode draft knobs), `COMBO` (mtp3 serving-knob pack), `SPEC_EXTRA`,
+`GGML_CUDA_GRAPH_OPT` (graph concurrency; shipping default 1), and
+`LLAMA_FFN_MOE=1` (opt-in fused MoE expert chain for prefill; see
+`qwen4-engine/MOE_FUSED_INTEGRATION.md`).
+
+Notes: starting takes the port (anything else on it, e.g. the reference
+server, is stopped), freezes the seppia keepalive watchdog for the session,
+and gates on free VRAM (~22 GB for full offload) before loading.
+
+### Hybrid drafter: serving & benchmarking
+
+The hybrid spec chain (`--spec-type draft-mtp,draft-dflash2` — MTP drafts
+first, DFlash2 covers the rounds MTP skips) is served with:
+
+```bash
+DRAFTER=hybrid ./run.sh            # hybrid mode on port 8003
+```
+
+Benchmark harness (one server load per config, identical prompts, temp 0,
+median over 5):
+
+```bash
+cd qwen4-engine
+bash scripts/serve_autorecover.sh run bash scripts/hybrid_window.sh
+```
+
+- `scripts/hybrid_window.sh` — position-matched A/B window: probes the live
+  production server on :8003 (`ref`) first, then the njn configs in the order
+  mtp → hybrid → plain → hybrid → mtp (the reversed second pass controls for
+  position; identical configs at different positions bound the noise). q8_0
+  KV, graph-concurrency default; logs under `logs/hybrid_window.<stamp>.*`.
+- `scripts/hybrid_smoke.sh` — correctness smoke: loads the hybrid chain,
+  fires 4 sequential requests on one slot (the cross-request KV-staleness
+  case), fails on truncated generations or position errors in the server log.
+- `scripts/serve_autorecover.sh` — wrapper for running GPU windows while the
+  production server is the active inference backend: holds the keepalive
+  watchdog's bench lock for the duration, then guarantees the server is back —
+  `run` exits 0 only after a 1-token completion succeeds. Also `wait [secs]`
+  (blocks until healthy) and `status`.
+
 ## Environment (as measured)
 
 - OS: Arch Linux (Omarchy), kernel `7.3.6-17-omarchy`
