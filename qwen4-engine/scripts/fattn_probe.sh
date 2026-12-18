@@ -23,7 +23,7 @@ REP="logs/fattn_probe.$STAMP"
 exec >>"$LOG" 2>&1
 
 SVCS=(ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service)
-MODEL="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+MODEL="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 BIN="$ROOT/llama.cpp/build/bin/llama-cli"
 NTOK=${NTOK:-256}
 PROMPT="$ROOT/prompts/long_8k.txt"
@@ -44,7 +44,7 @@ restore() {
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
             --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > the reference server.manual.log 2>&1 < /dev/null &)
+            > seppia.manual.log 2>&1 < /dev/null &)
         for i in $(seq 1 120); do
             sleep 5
             curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && {

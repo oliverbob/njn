@@ -20,9 +20,9 @@ LOG="logs/ab_head_window.$STAMP.log"
 SUMMARY="logs/ab_head_window.$STAMP.summary"
 exec >>"$LOG" 2>&1
 
-MODEL_A="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-MODEL_B="$ROOT/models/UD-IQ4_XS-Q4KHEAD/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-MODEL_B="$ROOT/models/UD-IQ4_XS-Q4KHEAD/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+MODEL_A="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+MODEL_B="$ROOT/../models/UD-IQ4_XS-Q4KHEAD/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+MODEL_B="$ROOT/../models/UD-IQ4_XS-Q4KHEAD/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 PORT=8085
 GEN_TOKENS="${GEN_TOKENS:-256}"
 PROMPTS="${PROMPTS:-$ROOT/prompts/agent_prompts.txt}"
@@ -91,7 +91,7 @@ restore() {
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
             --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > the reference server.manual.log 2>&1 < /dev/null &)
+            > seppia.manual.log 2>&1 < /dev/null &)
         local i
         for i in $(seq 1 120); do
             sleep 5

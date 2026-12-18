@@ -22,9 +22,9 @@ exec >>"$LOG" 2>&1
 
 GRACE=${GRACE:-20}
 SVCS=(ginto-recovery.timer wangp.service sdxs-api.service sdxs-studio.service)
-MODEL="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+MODEL="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 BIN="$ROOT/llama.cpp/build/bin/llama-cli"
-PROMPT="Explain in detail how a transformer neural network works: attention, the feed-forward expert layers, and how the model is trained. Be thorough and technical."
+PROMPT="${PROMPT:-Explain in detail how a transformer neural network works: attention, the feed-forward expert layers, and how the model is trained. Be thorough and technical.}"
 Ntokens=${Ntokens:-160}
 
 ref_up() { ss -ltn "sport = :8003" 2>/dev/null | grep -q LISTEN; }
@@ -45,7 +45,7 @@ restore() {
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
             --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > the reference server.manual.log 2>&1 < /dev/null &)
+            > seppia.manual.log 2>&1 < /dev/null &)
         for i in $(seq 1 120); do
             sleep 5
             curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && {
@@ -108,4 +108,34 @@ tail -c 1200 "$FUSED"
 echo
 echo "=== baseline output tail ==="
 tail -c 1200 "$BASE"
+
+# optional V5 throughput gate (MOE_FUSED_INTEGRATION.md §4): pp512 A/B + tg
+# regression check, both orderings to bound position drift. Runs before the
+# EXIT-trap restore, so seppia stays stopped for the whole phase.
+if [ "${RUN_BENCH:-0}" = "1" ]; then
+    BENCH="$ROOT/llama.cpp/build/bin/llama-bench"
+    bench_run() { # $1 = mode (fused|base), $2 = tag
+        local out="$ROOT/logs/ffn_moe_validate.$STAMP.bench-$2.log"
+        echo "[validate] $(date -Is) llama-bench $1 ($2)"
+        if [ "$1" = "fused" ]; then
+            LLAMA_FFN_MOE=1 "$ROOT/llama.cpp/build/bin/llama-bench" -m "$MODEL" \
+                -ngl 999 -t 8 -p 512 -n 128 -r 2 --no-warmup -o jsonl >"$out" 2>&1
+        else
+            "$ROOT/llama.cpp/build/bin/llama-bench" -m "$MODEL" \
+                -ngl 999 -t 8 -p 512 -n 128 -r 2 --no-warmup -o jsonl >"$out" 2>&1
+        fi
+    }
+    set +e
+    bench_run base  b1; bench_run fused f1
+    bench_run fused f2; bench_run base  b2
+    set -e
+    echo "=== V5 bench summary (pp512 / tg128, avg ns per run) ==="
+    for tag in b1 f1 f2 b2; do
+        f="$ROOT/logs/ffn_moe_validate.$STAMP.bench-$tag.log"
+        echo "-- $tag"
+        grep -E '"test": "(pp512|tg128)"' "$f" 2>/dev/null \
+            | sed -E 's/.*"test": "([^"]+)".*"avg_ns": ([0-9.]+).*/  \1  \2 ns/'
+    done
+fi
+
 echo "[validate] $(date -Is) window complete (restore via trap)"

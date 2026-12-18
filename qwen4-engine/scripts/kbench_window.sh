@@ -48,7 +48,7 @@ restore() {
             --drafter-path ./Qwen4-35B-A3B/DFlash2 \
             --suffix-corpus "$REF_SUFFIX_CORPUS" \
             --kv-host-budget 4gb --kv-disk auto \
-            > the reference server.manual.log 2>&1 < /dev/null &)
+            > seppia.manual.log 2>&1 < /dev/null &)
         for i in $(seq 1 120); do
             sleep 5
             curl -sf -m 3 http://127.0.0.1:8003/v1/models >/dev/null 2>&1 && {
