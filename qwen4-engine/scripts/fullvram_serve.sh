@@ -93,12 +93,13 @@ free_port() {
       [ $((i % 10)) -eq 1 ] && echo "[fullvram] waiting for :$p listener to release (${i}s/60s)..."
       sleep 1
     done
-    # TIME_WAIT sockets from the old server (e.g. browser polling it every
-    # second) also block bind() — llama-server doesn't set SO_REUSEADDR — so
-    # wait for them to drain (up to ~70s) before giving up on the port.
-    for i in $(seq 1 70); do
+    # TIME_WAIT sockets do NOT block the bind: the server sets SO_REUSEADDR on
+    # its listen socket before ::bind (server-http.cpp set_socket_options ->
+    # httplib create_socket applies options before bind_or_connect). This short
+    # grace period is belt-and-suspenders only.
+    for i in $(seq 1 5); do
       ss -tn state time-wait "sport = :$p" 2>/dev/null | grep -q . || break
-      [ $((i % 10)) -eq 1 ] && echo "[fullvram] waiting for :$p TIME_WAIT sockets to drain (${i}s/70s) - the engine needs the port clear to bind..."
+      [ $((i % 10)) -eq 1 ] && echo "[fullvram] waiting for :$p TIME_WAIT sockets to drain (${i}s/5s)..."
       sleep 1
     done
     pids=$(ss -ltnp "sport = :$p" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
