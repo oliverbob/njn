@@ -81,7 +81,7 @@ fn spawn_session(cwd: &std::path::Path, cmd: Option<&[String]>, out: mpsc::Unbou
     builder.cwd(cwd.to_path_buf());
     let child = pair.slave.spawn_command(builder).map_err(|e| format!("spawn: {e}"))?;
     let killer = child.clone_killer();
-    let mut reader = pair.master.try_clone_reader().map_err(|e| format!("reader: {e}"))?;
+    let reader = pair.master.try_clone_reader().map_err(|e| format!("reader: {e}"))?;
     let writer = pair.master.take_writer().map_err(|e| format!("writer: {e}"))?;
     drop(pair.slave);
 
