@@ -523,12 +523,10 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
         <option value="local">Local Docker — this machine</option>
         <option value="production">Production Docker — server</option>
       </select>
-      <button class="btn" id="dr-up" title="Up one level">Up</button>
-      <button class="btn" id="dr-refresh" title="Reload folder">Refresh</button>
+      <button class="btn" id="dr-refresh" title="Reload tree">Refresh</button>
     </div>
     <div id="dr-meter" class="num faint" style="font-size:11px">…</div>
-    <div id="dr-crumbs" class="num faint" style="font-size:10.5px;display:flex;gap:4px;flex-wrap:wrap;align-items:center"></div>
-    <div id="dr-files" style="display:flex;flex-direction:column;gap:2px;max-height:46vh;overflow:auto"></div>
+    <div id="dr-tree" style="max-height:46vh;overflow:auto"></div>
     <pre id="dr-preview" class="num faint hide" style="border:1px solid var(--edge);border-radius:8px;padding:8px;font-size:10.5px;white-space:pre-wrap;max-height:30vh;overflow:auto;margin:0"></pre>
     <div class="flex" style="gap:6px;align-items:center">
       <button class="btn" id="dr-upload-btn">Upload files</button>
@@ -2604,107 +2602,87 @@ $('sb-create').addEventListener('click', async () => {
   } catch (e) { $('sb-status').textContent = 'create failed: ' + ((e && e.message) || e); }
 });
 
-/* ---- drive browser (sandboxd /v1/fs/*) ---- */
+/* ---- drive browser (sandboxd /v1/fs/*) — VS-style tree ---- */
 const DR_LABEL = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker' };
-let drState = { drive: 'my', path: '' };
 function setDrive(open) {
   $('drive-panel').classList.toggle('shown', open);
   if (open) {
     setHosting(false);
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
-    drLoad();
+    drLoadTree();
   }
 }
 function drBase() { return $('sb-url').value.trim() || SB_DEFAULT; }
 function fmtGB(b) { return b == null ? '?' : (b / 1073741824).toFixed(1) + 'G'; }
 function fmtSize(n) {
   if (n == null) return '';
-  if (n < 1024) return n + ' B';
-  const u = ['KB', 'MB', 'GB', 'TB'];
-  let i = -1;
-  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
-  return n.toFixed(n < 10 ? 1 : 0) + ' ' + u[i];
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? String(n) : n.toFixed(n < 10 ? 1 : 0)) + ' ' + u[i];
 }
-async function drLoad() {
-  $('dr-status').textContent = 'loading…';
-  try {
-    const res = await fetch(drBase() + '/v1/fs/list?drive=' + drState.drive + '&path=' + encodeURIComponent(drState.path));
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    drCrumbs(data.root, data.path);
-    drFiles(data.entries);
-    await drMeter();
-    $('dr-status').textContent = (data.entries || []).length ? (data.entries.length + ' items') : 'empty folder';
-  } catch (e) { $('dr-status').textContent = 'drive: ' + ((e && e.message) || e); }
-}
-function drBase() { return $('sb-url').value.trim() || SB_DEFAULT; }
-function fmtGB(b) { return b == null ? '?' : (b / 1073741824).toFixed(1) + 'G'; }
-function fmtSize(n) {
-  if (n == null) return '';
-  if (n < 1024) return n + ' B';
-  const u = ['KB', 'MB', 'GB', 'TB'];
-  let i = -1;
-  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
-  return n.toFixed(n < 10 ? 1 : 0) + ' ' + u[i];
-}
-function drCrumbs(root, path) {
-  const el = $('dr-crumbs');
-  el.textContent = '';
-  const mk = (label, p) => {
-    const bt = document.createElement('button');
-    bt.className = 'btn plain';
-    bt.style.cssText = 'font-size:10.5px;padding:2px 6px';
-    bt.textContent = label;
-    bt.addEventListener('click', () => { drState.path = p; $('dr-preview').classList.add('hide'); drLoad(); });
-    return bt;
+let drSel = '';
+function drRow(name, path, isDir, size, depth) {
+  const drv = $('dr-drive').value;
+  const wrap = document.createElement('div');
+  const row = document.createElement('div');
+  row.style.cssText = 'display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer;padding-left:' + (4 + depth * 12) + 'px;white-space:nowrap';
+  row.addEventListener('mouseenter', () => { row.style.background = 'var(--card2)'; });
+  row.addEventListener('mouseleave', () => { row.style.background = ''; });
+  const tri = document.createElement('span');
+  tri.style.cssText = 'width:10px;flex:none;font-size:9px;color:var(--ink2)';
+  tri.textContent = isDir ? '▸' : '';
+  const nm = document.createElement('span');
+  nm.className = 'num';
+  nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis';
+  nm.textContent = name + (isDir ? '/' : '');
+  const sz = document.createElement('span');
+  sz.className = 'num faint';
+  sz.style.cssText = 'font-size:10px;flex:none';
+  sz.textContent = isDir ? '' : fmtSize(size);
+  const kids = document.createElement('div');
+  kids.style.display = 'none';
+  let loaded = false;
+  const open = async () => {
+    if (!isDir) return;
+    drSel = path;
+    if (!loaded) {
+      loaded = true;
+      try {
+        const res = await fetch(drBase() + '/v1/fs/list?drive=' + drv + '&path=' + encodeURIComponent(path));
+        const data = await res.json();
+        if (data.error) throw new Error(data.error);
+        for (const e of (data.entries || [])) {
+          kids.append(drRow(e.name, path ? path + '/' + e.name : e.name, e.dir, e.size, depth + 1));
+        }
+        if (!(data.entries || []).length) {
+          const d = document.createElement('div');
+          d.className = 'num faint';
+          d.style.cssText = 'padding-left:' + ((depth + 1) * 12 + 22) + 'px;font-size:10px';
+          d.textContent = '(empty)';
+          kids.append(d);
+        }
+      } catch (err) {
+        const d = document.createElement('div');
+        d.className = 'num faint';
+        d.style.cssText = 'padding-left:' + ((depth + 1) * 12 + 22) + 'px;font-size:10px';
+        d.textContent = 'error: ' + ((err && err.message) || err);
+        kids.append(d);
+      }
+    }
+    const isOpen = kids.style.display !== 'none';
+    kids.style.display = isOpen ? 'none' : '';
+    tri.textContent = isOpen ? '▸' : '▼';
   };
-  el.append(mk(root, ''));
-  let acc = '';
-  for (const seg of (path || '').split('/').filter(Boolean)) {
-    acc += (acc ? '/' : '') + seg;
-    el.append(document.createTextNode(' / '), mk(seg, acc));
-  }
+  row.addEventListener('click', () => { if (isDir) open(); else drOpenFile(path, name); });
+  row.append(tri, nm, sz);
+  wrap.append(row, kids);
+  wrap._expand = open;
+  return wrap;
 }
-function drFiles(entries) {
-  const el = $('dr-files');
-  el.textContent = '';
-  for (const e of (entries || [])) {
-    const row = document.createElement('div');
-    row.style.cssText = 'display:flex;gap:8px;align-items:center;padding:4px 6px;border-radius:6px;cursor:pointer';
-    row.addEventListener('mouseenter', () => { row.style.background = 'var(--card2)'; });
-    row.addEventListener('mouseleave', () => { row.style.background = ''; });
-    const icon = document.createElement('span');
-    icon.textContent = e.dir ? '▸' : '·';
-    icon.style.cssText = 'font-size:11px;color:var(--ink2)';
-    const name = document.createElement('span');
-    name.className = 'num';
-    name.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-    name.textContent = e.name + (e.dir ? '/' : '');
-    const meta = document.createElement('span');
-    meta.className = 'num faint';
-    meta.style.fontSize = '10px';
-    meta.textContent = e.dir ? '' : fmtSize(e.size);
-    row.append(icon, name, meta);
-    row.addEventListener('click', () => {
-      if (e.dir) {
-        drState.path = drState.path ? drState.path + '/' + e.name : e.name;
-        $('dr-preview').classList.add('hide');
-        drLoad();
-      } else drOpenFile(e.name);
-    });
-    el.append(row);
-  }
-  if (!(entries || []).length) {
-    const d = document.createElement('div');
-    d.className = 'num faint';
-    d.style.fontSize = '10.5px';
-    d.textContent = 'nothing here yet';
-    el.append(d);
-  }
-}
-async function drOpenFile(name) {
-  const url = drBase() + '/v1/fs/file?drive=' + drState.drive + '&path=' +
-    encodeURIComponent((drState.path ? drState.path + '/' : '') + name);
+async function drOpenFile(path, name) {
+  const url = drBase() + '/v1/fs/file?drive=' + $('dr-drive').value + '&path=' +
+    encodeURIComponent(path ? path + '/' + name : name);
   const pv = $('dr-preview');
   const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
   const texty = ['txt', 'md', 'log', 'json', 'env', 'yaml', 'yml', 'sh', 'py', 'js', 'html', 'css', 'csv', 'conf', 'ini', 'toml', ''];
@@ -2716,17 +2694,29 @@ async function drOpenFile(name) {
   }
   window.open(url, '_blank');
 }
+async function drLoadTree() {
+  const el = $('dr-tree');
+  el.textContent = '';
+  const label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker' }[$('dr-drive').value] || $('dr-drive').value;
+  const root = drRow(label, '', true, null, 0);
+  el.append(root);
+  root._expand();
+  $('dr-preview').classList.add('hide');
+  await drMeter();
+  $('dr-status').textContent = '';
+}
 async function drMeter() {
   try {
     const data = await (await fetch(drBase() + '/v1/drive')).json();
+    const drv = $('dr-drive').value;
     let used, total, label;
-    if (drState.drive === 'my') {
+    if (drv === 'my') {
       if (!data.pool) { $('dr-meter').textContent = 'My Drive is not mounted on this machine.'; return; }
       used = data.pool.used; total = data.pool.total; label = 'My Drive';
     } else {
-      const p = (data.profiles || []).find((x) => x.profile === drState.drive);
+      const p = (data.profiles || []).find((x) => x.profile === drv);
       if (!p) { $('dr-meter').textContent = 'No such drive.'; return; }
-      used = p.used; total = p.total; label = DR_LABEL[drState.drive] || p.profile;
+      used = p.used; total = p.total; label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker' }[drv] || drv;
     }
     const pct = total ? Math.round((used / total) * 100) : 0;
     $('dr-meter').textContent = label + ': ' + fmtGB(used) + ' of ' + fmtGB(total) + ' used (' + pct + '%)';
@@ -2734,29 +2724,23 @@ async function drMeter() {
 }
 $('rn-drive').addEventListener('click', () => setDrive(true));
 $('dr-close').addEventListener('click', () => setDrive(false));
-$('dr-drive').addEventListener('change', () => { drState.drive = $('dr-drive').value; drState.path = ''; $('dr-preview').classList.add('hide'); drLoad(); });
-$('dr-up').addEventListener('click', () => {
-  const i = drState.path.lastIndexOf('/');
-  drState.path = i < 0 ? '' : drState.path.slice(0, i);
-  drLoad();
-});
-$('dr-refresh').addEventListener('click', drLoad);
+$('dr-drive').addEventListener('change', drLoadTree);
+$('dr-refresh').addEventListener('click', drLoadTree);
 $('dr-upload-btn').addEventListener('click', () => $('dr-upload-file').click());
 $('dr-upload-file').addEventListener('change', async () => {
   const files = $('dr-upload-file').files;
   if (!files.length) return;
   for (const f of files) {
-    const res = await fetch(drBase() + '/v1/fs/upload?drive=' + drState.drive + '&path=' +
-      encodeURIComponent(drState.path) + '&name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+    const res = await fetch(drBase() + '/v1/fs/upload?drive=' + $('dr-drive').value + '&path=' +
+      encodeURIComponent(drSel) + '&name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
     const j = await res.json().catch(() => null);
     $('dr-status').textContent = res.ok ? ('uploaded ' + f.name) : ('upload failed: ' + ((j && j.error) || res.status));
   }
   $('dr-upload-file').value = '';
-  drLoad();
+  drLoadTree();
 });
 $('dr-howto').addEventListener('click', async () => {
   const el = $('dr-docs');
-  if (!el.classList.contains('hide')) { el.classList.add('hide'); el.textContent = ''; return; }
   try {
     const data = await (await fetch(drBase() + '/v1/drive/instructions?profile=local')).json();
     el.textContent = data.text || '(no instructions)';
