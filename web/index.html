@@ -551,8 +551,9 @@ body.drive-on #rightnav,body.host-on #rightnav{display:none}
     <div id="dr-bottom" style="flex:1;min-height:90px;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:10px">
       <div id="dr-btabs" class="flex" style="gap:4px"></div>
       <div id="dr-pane-details" class="hide" style="display:flex;flex-direction:column;gap:6px">
-        <div id="dr-det-meta" class="num faint" style="font-size:10.5px;white-space:pre-wrap"></div>
         <div id="dr-det-prev" style="max-height:300px;overflow:auto;border:1px solid var(--edge);border-radius:8px;display:none"></div>
+        <div id="dr-det-ctrl" class="flex" style="gap:4px;display:none"></div>
+        <div id="dr-det-meta" class="num faint" style="font-size:10.5px;white-space:pre-wrap"></div>
       </div>
       <div id="dr-pane-websites" style="display:none;flex-direction:column;gap:2px"></div>
       <div id="dr-pane-projects" style="display:none;flex-direction:column;gap:2px"></div>
@@ -2855,8 +2856,10 @@ let drPrevToken = 0;
 function drRenderDetails() {
   const meta = $('dr-det-meta');
   const prev = $('dr-det-prev');
+  const ctrl = $('dr-det-ctrl');
   const token = ++drPrevToken;
   prev0(prev);
+  ctrl0(ctrl);
   if (!drSelItem) {
     meta0(meta, 'click a file or folder in the tree above');
     return;
@@ -2870,42 +2873,46 @@ function drRenderDetails() {
     'size:  ' + (s.isDir ? '—' : fmtSize(s.size)),
   ].join('\n'));
   if (s.isDir) return;
-  const ext = s.name.includes('.') ? s.name.split('.').pop().toLowerCase() : '';
   const url = drBase() + '/v1/fs/file?drive=' + s.drv + '&path=' +
     encodeURIComponent(s.path || s.name) + '&inline=1&_=' + Date.now();
   const e0 = ext0(s.name);
   const rawUrl = drBase() + '/v1/fs/raw/' + s.drv + '/' +
     (s.path || s.name).split('/').map(encodeURIComponent).join('/') +
     '?_=' + Date.now();
-  if (e0 === 'html' || e0 === 'htm' || DR_TEXTY.includes(e0)) {
-    const bar = document.createElement('div');
-    bar.className = 'flex';
-    bar.style.cssText = 'gap:4px;margin-bottom:4px';
-    const mkBtn = (label) => {
-      const b = document.createElement('button');
-      b.className = 'btn';
-      b.style.cssText = 'font-size:10px;height:auto;padding:2px 8px';
-      b.textContent = label;
-      bar.append(b);
-      return b;
-    };
-    const bSrc = mkBtn('Source');
-    const isHtml = e0 === 'html' || e0 === 'htm';
-    const bRen = (isHtml) ? mkBtn('Rendered') : null;
+  const isHtml = e0 === 'html' || e0 === 'htm';
+  if (isHtml || DR_TEXTY.includes(e0)) {
     const srcBox = document.createElement('div');
-    const renBox = document.createElement('iframe');
-    renBox0(renBox, rawUrl);
-    let srcMode = true;
+    let renBox = null;
+    if (isHtml) {
+      renBox = document.createElement('iframe');
+      renBox0(renBox, rawUrl);
+      prev.append(renBox);
+    }
+    prev.append(srcBox);
+    prev.style.display = 'block';
+    let srcMode = !isHtml; // rendered is the default for html; plain text has no rendered form
+    let bSrc = null;
+    let bRen = null;
     const apply = () => {
       srcBox.style.display = srcMode ? '' : 'none';
-      renBox.style.display = srcMode ? 'none' : '';
-      bSrc.style.background = srcMode ? 'var(--card2)' : '';
+      if (renBox) renBox.style.display = srcMode ? 'none' : '';
+      if (bSrc) bSrc.style.background = srcMode ? 'var(--card2)' : '';
       if (bRen) bRen.style.background = srcMode ? '' : 'var(--card2)';
     };
-    bSrc.addEventListener('click', () => { srcMode = true; apply(); });
-    if (bRen) bRen.addEventListener('click', () => { srcMode = false; apply(); });
-    prev.append(bar, srcBox, renBox);
-    prev.style.display = 'block';
+    if (isHtml) {
+      ctrl.style.display = 'flex';
+      const mkBtn = (label, fn) => {
+        const b = document.createElement('button');
+        b.className = 'btn';
+        b.style.cssText = 'font-size:10px;height:auto;padding:2px 8px';
+        b.textContent = label;
+        b.addEventListener('click', fn);
+        ctrl.append(b);
+        return b;
+      };
+      bSrc = mkBtn('Source', () => { srcMode = true; apply(); });
+      bRen = mkBtn('Rendered', () => { srcMode = false; apply(); });
+    }
     apply();
     (async () => {
       try {
@@ -2937,7 +2944,13 @@ function drRenderDetails() {
   prev.style.display = 'block';
 }
 function prev0(el) { el.style.display = 'none'; el.textContent = ''; }
+function ctrl0(el) { el.textContent = ''; el.style.display = 'none'; }
 function meta0(el, text) { el.textContent = text; }
+function d0(el, text) {
+  el.className = 'num';
+  el.style.cssText = 'padding:8px;font-size:10.5px;color:var(--bad, #e5534b);white-space:pre-wrap';
+  el.textContent = text;
+}
 function ext0(name) { return name.includes('.') ? name.split('.').pop().toLowerCase() : ''; }
 function pre0(el) { el.className = 'num faint'; el.style.cssText = 'margin:0;padding:8px;font-size:10.5px;white-space:pre-wrap'; }
 function a0(el, url) {
