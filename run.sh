@@ -491,6 +491,40 @@ esac
 # removes or overwrites anything the user has configured. Works wherever this
 # bash script runs (Linux, macOS, git-bash/WSL on Windows); steps that need a
 # tool (incus) are skipped with a note when it is absent.
+# Ensure a container is reachable via plain SSH (key auth + ssh alias).
+# Non-destructive: never overwrites keys, sshd_config, or existing config
+# entries; only appends or refreshes its own managed alias block.
+provision_container_ssh() {
+  local ct="$1"
+  command -v incus >/dev/null 2>&1 || return 0
+  command -v ssh-keygen >/dev/null 2>&1 || return 0
+  local key="$HOME/.ssh/id_ed25519"
+  [ -f "$key" ] || ssh-keygen -t ed25519 -N "" -f "$HOME/.ssh/id_ed25519" -q
+  incus file push "$ROOT/tools/ensure_container_ssh.sh" \
+    "$ct/usr/local/bin/ensure_container_ssh.sh" >/dev/null 2>&1 || return 0
+  incus file push "$key.pub" "$ct/tmp/sophia_host_key.pub" >/dev/null 2>&1 || return 0
+  incus exec "$ct" -- sh -c '
+    mkdir -p /root/.ssh && touch /root/.ssh/authorized_keys
+    grep -qxf /tmp/sophia_host_key.pub /root/.ssh/authorized_keys 2>/dev/null \
+      || cat /tmp/sophia_host_key.pub >> /root/.ssh/authorized_keys
+    sh /usr/local/bin/ensure_container_ssh.sh
+  ' >/dev/null 2>&1 || true
+  local ip
+  ip=$(incus exec "$ct" -- hostname -I 2>/dev/null | awk "{print \$1}")
+  [ -n "$ip" ] || return 0
+  sed -i "/^# sophia-managed:$ct\$/,/^# \/sophia-managed:$ct\$/d" "$HOME/.ssh/config" 2>/dev/null
+  if [ -s "$HOME/.ssh/config" ] && [ -n "$(tail -c1 "$HOME/.ssh/config")" ]; then
+    echo >> "$HOME/.ssh/config"
+  fi
+  {
+    echo "# sophia-managed:$ct"
+    echo "Host $ct"
+    echo "  HostName $ip"
+    echo "  User root"
+    echo "# /sophia-managed:$ct"
+  } >> "$HOME/.ssh/config"
+}
+
 provision_drives() {
   local prof d
   for prof in default local production; do
@@ -509,6 +543,7 @@ provision_drives() {
       incus file push "$ROOT/tools/ensure_www_server.sh" \
         "$ct/usr/local/bin/ensure_www_server.sh" >/dev/null 2>&1 || true
       incus exec "$ct" -- sh /usr/local/bin/ensure_www_server.sh >/dev/null 2>&1 || true
+      provision_container_ssh "$ct"
     else
       echo "[run] incus container '$ct' not found; skipping www web server"
     fi
