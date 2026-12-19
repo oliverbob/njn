@@ -276,6 +276,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #dr-tabs button svg{flex:none;opacity:.85}
 #dr-tabs button:hover,#dr-btabs button:hover{color:var(--ink)}
 #dr-split{height:8px;margin:8px -12px 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
+#dr-web-split{height:8px;margin:6px 0 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
 #dr-split:hover{background:var(--card2)}
 #dr-tabs button.on,#dr-btabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
 #dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
@@ -560,7 +561,14 @@ body.drive-on #rightnav,body.host-on #rightnav{display:none}
           <div id="dr-det-ws" style="display:none"></div>
         </div>
       </div>
-      <div id="dr-pane-websites" style="display:none;flex-direction:column;gap:2px"></div>
+      <div id="dr-pane-websites" style="display:none;flex-direction:column;gap:0;min-height:0">
+        <div id="dr-web-tree" style="flex:0 0 45%;overflow:auto;min-height:60px"></div>
+        <div id="dr-web-split" title="Drag to resize"></div>
+        <div id="dr-web-detail" style="flex:1;overflow:auto;min-height:0;display:none;flex-direction:column;gap:6px;padding-top:8px">
+          <div id="dr-web-code"></div>
+          <div id="dr-web-view"></div>
+        </div>
+      </div>
       <div id="dr-pane-projects" style="display:none;flex-direction:column;gap:2px"></div>
     </div>
   </div>
@@ -2800,49 +2808,14 @@ function drRow(name, drv, path, isDir, size, depth) {
     tri.style.transform = isOpen ? '' : 'rotate(90deg)';
     if (isDir) ico.textContent = isOpen ? '📁' : '📂';
   };
-  let prevBox = null;
-  let prevLoaded = false;
-  const rowExt = ext0(name);
-  const previewable = DR_TEXTY.includes(rowExt) || DR_IMAGE.includes(rowExt);
-  const drFilePreview = async () => {
-    if (!previewable) return;
-    if (!prevBox) {
-      prevBox = document.createElement('div');
-      prevBox.style.cssText = 'display:none;margin:2px 0 4px ' + (18 + depth * 12) + 'px';
-      wrap.append(prevBox);
-    }
-    if (prevBox.style.display !== 'none') { prevBox.style.display = 'none'; return; }
-    prevBox.style.display = 'block';
-    if (prevLoaded) return;
-    prevLoaded = true;
-    try {
-      const url = drBase() + '/v1/fs/raw/' + drv + '/' +
-        path.split('/').map(encodeURIComponent).join('/');
-      if (DR_IMAGE.includes(rowExt)) {
-        const img = document.createElement('img');
-        img.src = url;
-        img.style.cssText = 'max-width:100%;display:block;border-radius:6px';
-        prevBox.append(img);
-        return;
-      }
-      const res = await fetch(url);
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const text = await res.text();
-      const shown = text.length > 20000 ? text.slice(0, 20000) + '\n… truncated …' : text;
-      prevBox.append(drCodeView(shown, rowExt)); // second row: the code
-      if (rowExt === 'html' || rowExt === 'htm') {
-        const fr = document.createElement('iframe'); // third row: the rendered preview
-        fr.src = url;
-        fr.style.cssText = 'width:100%;height:240px;border:0;border-radius:6px;background:#fff;margin-top:4px';
-        prevBox.append(fr);
-      }
-    } catch (e) {
-      prevBox.append(drCodeView('preview failed: ' + ((e && e.message) || e), ''));
-    }
-  };
   row.addEventListener('click', () => {
+    if (drv === 'www') {
+      if (isDir) { open(); return; }
+      drWebOpen(path, name);
+      return;
+    }
     drSelect(drv, path, name, isDir, size);
-    if (isDir) open(); else drFilePreview();
+    if (isDir) open();
   });
   row.draggable = true;
   row.addEventListener('dragstart', (e) => drSetDrag(e, { drv, path, name, isDir, size }));
@@ -2928,7 +2901,7 @@ function drShowBottom() {
   $('dr-pane-details').classList.toggle('hide', drBottom !== 'details');
   $('dr-pane-websites').style.display = drBottom === 'websites' ? 'flex' : 'none';
   $('dr-pane-projects').style.display = drBottom === 'projects' ? 'flex' : 'none';
-  if (drBottom === 'websites' && !$('dr-pane-websites').firstChild) drLoadWeb();
+  if (drBottom === 'websites' && !$('dr-web-tree').firstChild) drLoadWeb();
   if (drBottom === 'projects') drLoadProjects();
 }
 function drRenderBTabs() {
@@ -3183,10 +3156,53 @@ function drHint(text) {
 }
 function drLoadWeb() {
   // www renders as an expandable tree root, exactly like the drive panel
-  const els = [$('dr-pane-websites'), $('host-sites')].filter(Boolean);
-  for (const el of els) {
-    el.textContent = '';
-    el.append(drRow('www', 'www', '', true, null, 0));
+  const tree = $('dr-web-tree');
+  if (tree) {
+    tree.textContent = '';
+    tree.append(drRow('www', 'www', '', true, null, 0));
+  }
+  const host = $('host-sites');
+  if (host) {
+    host.textContent = '';
+    host.append(drRow('www', 'www', '', true, null, 0));
+  }
+  const det = $('dr-web-detail');
+  if (det) det.style.display = 'none';
+}
+async function drWebOpen(path, name) {
+  const code = $('dr-web-code');
+  const view = $('dr-web-view');
+  const det = $('dr-web-detail');
+  if (!code || !view || !det) return;
+  code.textContent = '';
+  view.textContent = '';
+  det.style.display = 'flex';
+  // keep the Details pane in sync (Enter Workspace etc.) without switching tabs
+  drSelItem = { drv: 'www', path, name, isDir: false, size: null };
+  drRenderDetails();
+  const ext = ext0(name);
+  const url = drBase() + '/v1/fs/raw/www/' + path.split('/').map(encodeURIComponent).join('/');
+  try {
+    if (DR_IMAGE.includes(ext0(name))) {
+      const img = document.createElement('img');
+      img.src = url;
+      img.style.cssText = 'max-width:100%;display:block;border-radius:6px';
+      view.append(img);
+      return;
+    }
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const text = await res.text();
+    const shown = text.length > 20000 ? text.slice(0, 20000) + '\n… truncated …' : text;
+    code.append(drCodeView(shown, ext));
+    if (ext === 'html' || ext === 'htm') {
+      const fr = document.createElement('iframe');
+      fr.src = url;
+      fr.style.cssText = 'width:100%;height:260px;border:0;border-radius:6px;background:#fff';
+      view.append(fr);
+    }
+  } catch (e) {
+    code.append(drCodeView('preview failed: ' + ((e && e.message) || e), ''));
   }
 }
 function drFavs() {
@@ -3279,6 +3295,30 @@ function drSplitInit() {
 }
 function sp0(el) { return el && el.closest('aside'); }
 drSplitInit();
+/* websites pane: draggable divider between the www tree and the code/view area */
+(function webSplitInit() {
+  const sp = $('dr-web-split');
+  const tree = $('dr-web-tree');
+  const pane = $('dr-pane-websites');
+  if (!sp || !tree || !pane) return;
+  sp.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    sp.setPointerCapture(ev.pointerId);
+    const move = (e) => {
+      const rect = pane.getBoundingClientRect();
+      const h = Math.min(Math.max(60, e.clientY - rect.top), pane.clientHeight - 80);
+      tree.style.flex = '0 0 ' + h + 'px';
+    };
+    const up = () => {
+      sp.removeEventListener('pointermove', move);
+      sp.removeEventListener('pointerup', up);
+      sp.removeEventListener('pointercancel', up);
+    };
+    sp.addEventListener('pointermove', move);
+    sp.addEventListener('pointerup', up);
+    sp.addEventListener('pointercancel', up);
+  });
+})();
 /* pane drop zones: websites = move into current www dir, projects = favorite, details = select */
 drZone($('dr-pane-websites'), (item) => drMoveTo(item, 'www', ''));
 drZone($('dr-pane-projects'), (item) => {
