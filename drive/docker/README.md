@@ -55,7 +55,7 @@ never touched.
 ## Storage location (expandable)
 
 The daemon's data root is **not** inside this directory: `state/docker` is a
-symlink to `/srv/data/docker` on `/dev/nvme1n1` (ext4, mounted at `/srv/data`
+symlink to `/srv/data/sophiadock` on `/dev/nvme1n1` (ext4, mounted at `/srv/data`
 via fstab UUID with `nofail`). That disk also holds ~132 GB of old home
 backups, so docker gets a dedicated subdirectory — non-destructive. If those
 backups are ever disposable, wiping the disk frees the full ~931 GB for docker.
