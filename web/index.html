@@ -272,7 +272,8 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #drive-panel{width:var(--drw,340px)}
 #dr-resizer,#hr-resizer{position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize;z-index:5}
 #dr-tabs{display:flex;gap:4px;flex-wrap:wrap}
-#dr-tabs button{font-family:var(--sans);font-size:12.5px;padding:4px 12px;border-radius:6px;border:1px solid transparent;background:none;color:var(--ink2);cursor:pointer}
+#dr-tabs button{font-family:var(--sans);font-size:12.5px;padding:4px 12px;border-radius:6px;border:1px solid transparent;background:none;color:var(--ink2);cursor:pointer;display:flex;align-items:center;gap:6px}
+#dr-tabs button svg{flex:none;opacity:.85}
 #dr-tabs button:hover{color:var(--ink)}
 #dr-tabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
 #dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
@@ -2606,6 +2607,11 @@ $('sb-create').addEventListener('click', async () => {
 });
 
 /* ---- drive browser (sandboxd /v1/fs/*) — tabs under the My Drive heading ---- */
+const DR_ICONS = {
+  mycomputer: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="2" width="9" height="6" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4.5 10.5h3M6 8v2.5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+  local: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><ellipse cx="6" cy="3.2" rx="4" ry="1.7" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2 3.2v5.6c0 .95 1.8 1.7 4 1.7s4-.75 4-1.7V3.2M2 6c0 .95 1.8 1.7 4 1.7s4-.75 4-1.6" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>',
+  production: '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.8" width="9" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="1.5" y="6.8" width="9" height="3.4" rx="1" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M3.4 3.5h.9M3.4 8.5h.9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
+};
 const DR_TABS = [
   { id: 'mycomputer', name: 'My Computer' },
   { id: 'local', name: 'Local' },
@@ -2645,7 +2651,8 @@ function drRenderTabs() {
   for (const t of DR_TABS) {
     const b = document.createElement('button');
     b.className = (t.id === drTab) ? 'on' : '';
-    b.textContent = t.name;
+    b.innerHTML = (DR_ICONS[t.id] || '') + '<span></span>';
+    b.lastChild.textContent = t.name;
     b.addEventListener('click', () => {
       drTab = t.id;
       drSel = { drv: t.id, path: '' };
