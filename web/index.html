@@ -3032,9 +3032,13 @@ function drTermLaunch(target) {
   if (!ws) { if (st) st.textContent = 'no root known for this drive yet — open a folder on it first'; return; }
   const cmd = ws.kind === 'host'
     ? 'cd ' + shq(ws.path) + ' && clear && ' + SOPHIA_TERM_CMD
-    : 'incus exec -t ' + ws.ct + ' -- sh -c ' + shq('cd ' + shq(ws.path) + ' && ' + SOPHIA_TERM_CMD);
+    // the container's own sophia is a minimal REPL; the full TUI is the host
+    // one, and container paths don't exist on the host, so just launch it
+    : SOPHIA_TERM_CMD;
   termRun(cmd);
-  if (st) st.textContent = 'terminal: ' + (ws.kind === 'host' ? ws.path : ws.ct + ':' + ws.path);
+  if (st) st.textContent = ws.kind === 'host'
+    ? 'terminal: ' + ws.path
+    : 'terminal: sophia TUI (host) — ' + ws.ct + ':' + ws.path + ' lives in the container';
 }
 /* fullscreen overlay for a pane's content (code or preview) */
 function drPaneFull(title, el) {
