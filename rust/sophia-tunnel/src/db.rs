@@ -193,3 +193,32 @@ pub fn remove_tunnel(subdomain: &str) {
         let _ = c.execute("DELETE FROM tunnels WHERE subdomain=?1", params![subdomain]);
     }
 }
+
+/// Flip a tunnel's enabled flag (dashboard start/stop). Returns true if a row
+/// was updated.
+pub fn set_tunnel_enabled(subdomain: &str, enabled: bool) -> bool {
+    if let Ok(c) = connection().lock() {
+        match c.execute(
+            "UPDATE tunnels SET enabled=?1 WHERE subdomain=?2",
+            params![enabled as i64, subdomain],
+        ) {
+            Ok(n) => return n > 0,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// Point a tunnel at a new local address (dashboard edit).
+pub fn set_tunnel_local(subdomain: &str, local: &str) -> bool {
+    if let Ok(c) = connection().lock() {
+        match c.execute(
+            "UPDATE tunnels SET local=?1 WHERE subdomain=?2",
+            params![local, subdomain],
+        ) {
+            Ok(n) => return n > 0,
+            Err(_) => return false,
+        }
+    }
+    false
+}

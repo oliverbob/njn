@@ -27,6 +27,14 @@ pub enum ControlCommand {
     /// Live-remove a tunnel: unregister `subdomain` on the server and drop it
     /// from the local set.
     RemoveTunnel { subdomain: String },
+    /// Enable/disable a tunnel (dashboard start/stop). Persists the `enabled`
+    /// flag and registers/unregisters it live.
+    SetTunnelEnabled { subdomain: String, enabled: bool },
+    /// Point a tunnel at a new local address (dashboard edit). Persists and
+    /// re-registers live.
+    UpdateTunnel { subdomain: String, local: String },
+    /// Re-register a tunnel live (dashboard restart): drop + re-send NewProxy.
+    RestartTunnel { subdomain: String },
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -56,6 +64,9 @@ pub struct TunnelState {
     /// Human-friendly name from "Create Website Tunnel" (empty when none).
     pub label: String,
     pub registered: bool,
+    /// Whether the tunnel is enabled (dashboard start/stop). false = stopped:
+    /// still listed, but not registered with the server.
+    pub enabled: bool,
     pub requests: u64,
     pub req_bytes: u64,
     pub resp_bytes: u64,
@@ -79,6 +90,9 @@ pub struct SharedState {
     started_secs: i64,
     control_tx: mpsc::UnboundedSender<ControlCommand>,
     server: String,
+    /// Public hostname suffix tunnels are reachable under (from config).
+    /// Empty falls back to the host part of `server`.
+    domain: String,
 }
 
 impl SharedState {
@@ -86,12 +100,12 @@ impl SharedState {
         tunnels: &[crate::config::TunnelConfig],
         control_tx: mpsc::UnboundedSender<ControlCommand>,
         server: String,
+        domain: String,
     ) -> Self {
         let mut map = HashMap::new();
         for t in tunnels {
-            if !t.enabled {
-                continue;
-            }
+            // Include disabled tunnels too: the dashboard lists stopped tunnels
+            // (greyed, with a Start action) instead of hiding them.
             let name = t.proxy_name();
             map.insert(
                 name.clone(),
@@ -101,6 +115,7 @@ impl SharedState {
                     subdomain: t.subdomain.clone(),
                     local: t.local.clone(),
                     registered: false,
+                    enabled: t.enabled,
                     requests: 0,
                     req_bytes: 0,
                     resp_bytes: 0,
@@ -117,6 +132,7 @@ impl SharedState {
             started_secs: now(),
             control_tx,
             server,
+            domain,
         }
     }
 
@@ -174,6 +190,7 @@ impl SharedState {
                 local: local.to_string(),
                 label: label.to_string(),
                 registered: false,
+                enabled: true,
                 requests: 0,
                 req_bytes: 0,
                 resp_bytes: 0,
@@ -181,6 +198,18 @@ impl SharedState {
                 last_request_at: 0,
             },
         );
+    }
+
+    /// Flip a tunnel's enabled flag (dashboard start/stop). The entry stays
+    /// listed either way; `enabled=false` renders as "stopped".
+    pub fn set_tunnel_enabled(&self, name: &str, enabled: bool) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(t) = inner.tunnels.get_mut(name) {
+            t.enabled = enabled;
+            if !enabled {
+                t.registered = false;
+            }
+        }
     }
 
     /// Forget a tunnel removed live (dashboard delete / cleanup).
@@ -236,7 +265,7 @@ impl SharedState {
         tunnels.sort_by(|a, b| a.name.cmp(&b.name));
         serde_json::json!({
             "server": server,
-            "domain": domain_of(&server),
+            "domain": if self.domain.is_empty() { domain_of(&server) } else { self.domain.clone() },
             "connected": inner.connected,
             "run_id": inner.run_id,
             "reconnects": inner.reconnects,
@@ -284,7 +313,7 @@ local = "127.0.0.1:2020"
 "#,
         )
         .unwrap();
-        let state = SharedState::new(&w.tunnels, unbounded_tx(), "example.com:7000".into());
+        let state = SharedState::new(&w.tunnels, unbounded_tx(), "example.com:7000".into(), String::new());
         state.mark_registered("sophia-http", "");
         state.record_request(
             ReqRecord {

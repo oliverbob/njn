@@ -408,11 +408,35 @@ async fn handle(
             }
             let body = read_body(req).await;
             let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
-            let code = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
+            let code_raw = v.get("code").and_then(|x| x.as_str()).unwrap_or("");
+            let code = code_raw.trim();
+            let epoch = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            // Masked diagnostics: length + time-step only, never the code
+            // itself. Tells us apart: transport corruption (wrong length /
+            // non-JSON) vs clock/secret mismatch (intact code, still rejected).
+            state.log(
+                "info",
+                &format!(
+                    "2fa attempt: body={}B json={} code_len={} trimmed={} step={}",
+                    body.len(),
+                    v.is_object(),
+                    code.len(),
+                    code != code_raw,
+                    epoch / 30
+                ),
+            );
             let secret = ctx.effective().totp_secret;
             if !secret.is_empty() && !crate::totp::verify(&secret, code) {
+                state.log(
+                    "warn",
+                    &format!("2fa rejected: code_len={} step={} (±1 window checked)", code.len(), epoch / 30),
+                );
                 return respond_json(StatusCode::UNAUTHORIZED, br#"{"ok":false}"#);
             }
+            state.log("info", &format!("2fa accepted: step={}", epoch / 30));
             let mut resp = respond_json(StatusCode::OK, br#"{"ok":true}"#);
             resp.headers_mut().insert(
                 header::SET_COOKIE,
@@ -618,6 +642,46 @@ async fn handle(
             }
             respond_json(StatusCode::OK, &format!(r#"{{"ok":true,"removed":{removed}}}"#).into_bytes())
         }
+        // Per-tunnel actions: /api/tunnels/{sub}/{start|stop|restart|edit}.
+        // The exact /api/tunnels and /api/tunnels/cleanup arms above are tried
+        // first, so this only catches the {sub}/{action} shape.
+        (Method::POST, p) if p.starts_with("/api/tunnels/") => {
+            let rest = &p["/api/tunnels/".len()..];
+            let mut parts = rest.splitn(2, '/');
+            let sub = parts.next().unwrap_or("");
+            let action = parts.next().unwrap_or("");
+            if !valid_subdomain(sub) {
+                return respond_json(StatusCode::BAD_REQUEST, br#"{"ok":false,"error":"bad subdomain"}"#);
+            }
+            if !crate::db::load_tunnels().iter().any(|(s, ..)| s == sub) {
+                return respond_json(StatusCode::NOT_FOUND, br#"{"ok":false,"error":"no such tunnel"}"#);
+            }
+            match action {
+                "start" => {
+                    state.send_control(ControlCommand::SetTunnelEnabled { subdomain: sub.to_string(), enabled: true });
+                    respond_json(StatusCode::OK, br#"{"ok":true}"#)
+                }
+                "stop" => {
+                    state.send_control(ControlCommand::SetTunnelEnabled { subdomain: sub.to_string(), enabled: false });
+                    respond_json(StatusCode::OK, br#"{"ok":true}"#)
+                }
+                "restart" => {
+                    state.send_control(ControlCommand::RestartTunnel { subdomain: sub.to_string() });
+                    respond_json(StatusCode::OK, br#"{"ok":true}"#)
+                }
+                "edit" => {
+                    let body = read_body(req).await;
+                    let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+                    let local = normalize_local(v.get("local").and_then(|x| x.as_str()).unwrap_or(""));
+                    if local.is_empty() {
+                        return respond_json(StatusCode::BAD_REQUEST, br#"{"ok":false,"error":"bad local address (use a port or host:port)"}"#);
+                    }
+                    state.send_control(ControlCommand::UpdateTunnel { subdomain: sub.to_string(), local });
+                    respond_json(StatusCode::OK, br#"{"ok":true}"#)
+                }
+                _ => respond_json(StatusCode::NOT_FOUND, br#"{"ok":false,"error":"unknown action"}"#),
+            }
+        }
         (Method::DELETE, p) if p.starts_with("/api/tunnels/") => {
             let sub = &p["/api/tunnels/".len()..];
             if !valid_subdomain(sub) {
@@ -632,6 +696,24 @@ async fn handle(
         }
         _ => respond(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec()),
     }
+}
+
+/// Normalize a "local" target for tunnel edit: accept "2020" (-> 127.0.0.1:2020)
+/// or "host:port". Returns "" when unusable.
+fn normalize_local(s: &str) -> String {
+    let s = s.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if let Some((host, port)) = s.rsplit_once(':') {
+        if !host.is_empty() && port.parse::<u16>().is_ok() {
+            return format!("{host}:{port}");
+        }
+    }
+    if let Ok(port) = s.parse::<u16>() {
+        return format!("127.0.0.1:{port}");
+    }
+    String::new()
 }
 
 /// DNS-label shape for a single subdomain: a-z0-9 and dashes, alphanumeric at

@@ -119,7 +119,7 @@ async fn run() -> anyhow::Result<()> {
         tunnels = to_rows(db::load_tunnels());
     }
     let (control_tx, control_rx) = mpsc::unbounded_channel::<ControlCommand>();
-    let state = Arc::new(SharedState::new(&tunnels, control_tx, cfg.server_addr()));
+    let state = Arc::new(SharedState::new(&tunnels, control_tx, cfg.server_addr(), cfg.domain.clone()));
 
     // ---- dashboard (ngrok-style admin server, loopback by default)
     if cfg.admin.enabled {

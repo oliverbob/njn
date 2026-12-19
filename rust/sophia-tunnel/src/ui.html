@@ -178,8 +178,12 @@ td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)
 .formmsg.err{color:var(--bad2)}
 .formmsg a{color:var(--link);cursor:pointer;text-decoration:underline}
 .tlabel{font:500 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tun .top .tdel{width:26px;height:26px;opacity:.55}
-.tun .top .tdel:hover{opacity:1;color:var(--bad2);border-color:color-mix(in srgb,var(--bad2) 45%,transparent)}
+.tacts{display:flex;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--edge);flex-wrap:wrap}
+.tacts .btn.icon{width:28px;height:28px;opacity:.75}
+.tacts .btn.icon:hover{opacity:1}
+.tun.stopped{opacity:.62}
+.tun.stopped .host{color:var(--ink3)}
+.badge.muted{background:var(--card2);color:var(--ink3)}
 
 /* settings */
 .setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--edge);flex-wrap:wrap}
@@ -711,18 +715,50 @@ $("ctClean").onclick = async () => {
   } catch (e) { ctMsg("cannot reach the dashboard", "err"); }
 };
 
-/* remove a tunnel from its card */
+/* per-tunnel card actions: delete + start/stop/restart/edit/logs */
 $("tunnels").addEventListener("click", async (e) => {
-  const btn = e.target.closest(".tdel");
-  if (!btn) return;
-  const sub = btn.dataset.sub;
-  if (!confirm(`Remove tunnel ${sub}?\n\nIt stops serving immediately and is deleted from this client.`)) return;
+  const del = e.target.closest(".tdel");
+  const act = e.target.closest(".tact");
+  if (!del && !act) return;
+  const sub = (del || act).dataset.sub;
+  if (del) {
+    if (!confirm(`Remove tunnel ${sub}?\n\nIt stops serving immediately and is deleted from this client.`)) return;
+    try {
+      const r = await fetch("/api/tunnels/" + encodeURIComponent(sub), { method: "DELETE" });
+      if (!r.ok) {
+        const j = await r.json().catch(() => ({}));
+        alert(j.error || "remove failed");
+      }
+      poll();
+    } catch (e2) { alert("cannot reach the dashboard"); }
+    return;
+  }
+  const action = act.dataset.action;
+  if (action === "logs") {
+    sessionFilter = sub;
+    showTab("sessions");
+    return;
+  }
+  if (action === "edit") {
+    const mapB = act.closest(".tun") && act.closest(".tun").querySelector(".map b");
+    const cur = mapB ? mapB.textContent : "";
+    const curPort = cur.includes(":") ? cur.split(":").pop() : cur;
+    const port = prompt("Local port for this tunnel:", curPort);
+    if (port === null) return;
+    try {
+      const r = await fetch(`/api/tunnels/${encodeURIComponent(sub)}/edit`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ local: port.trim() }),
+      });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || "edit failed"); }
+      poll();
+    } catch (e2) { alert("cannot reach the dashboard"); }
+    return;
+  }
+  // start / stop / restart
   try {
-    const r = await fetch("/api/tunnels/" + encodeURIComponent(sub), { method: "DELETE" });
-    if (!r.ok) {
-      const j = await r.json().catch(() => ({}));
-      alert(j.error || "remove failed");
-    }
+    const r = await fetch(`/api/tunnels/${encodeURIComponent(sub)}/${action}`, { method: "POST" });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); alert(j.error || "action failed"); }
     poll();
   } catch (e2) { alert("cannot reach the dashboard"); }
 });
@@ -795,18 +831,36 @@ function renderOverview(s) {
 
   $("tunnels").innerHTML = tunnels.map(t => {
     const host = t.subdomain + "." + (s.domain || "");
-    const link = t.registered && t.subdomain
+    const stopped = t.enabled === false;
+    const state = t.enabled === false ? "stopped" : (t.registered ? "live" : "offline");
+    const stateCls = t.enabled === false ? "muted" : (t.registered ? "ok" : "bad");
+    const link = (t.registered && t.subdomain)
       ? `<a href="https://${esc(host)}" target="_blank" rel="noreferrer">${esc(host)}</a>`
       : esc(host);
-    const del = t.subdomain
-      ? `<button class="btn icon tdel" data-sub="${esc(t.subdomain)}" title="Remove tunnel" aria-label="Remove tunnel">
-           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7h18M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M8 7l1 12a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9L16 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-         </button>`
+    const hasSub = !!t.subdomain;
+    const act = (action, title, svg, show) => hasSub && show
+      ? `<button class="btn icon tact" data-sub="${esc(t.subdomain)}" data-action="${action}" title="${title}" aria-label="${title}">${svg}</button>`
       : "";
+    const ic = {
+      start: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 6l10 6-10 6V6z"/></svg>',
+      stop: '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="1.5"/></svg>',
+      restart: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2.2 5.5" stroke-linecap="round"/><path d="M20 4v7h-7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      logs: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 4h8l3 3v13H7z" stroke-linejoin="round"/><path d="M15 4v3h3M9.5 11h6M9.5 15h6" stroke-linecap="round"/></svg>',
+      edit: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 20h4L18 10l-4-4L4 16v4z" stroke-linejoin="round"/><path d="M14 6l4 4" stroke-linecap="round"/></svg>',
+      del: '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 7h18M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M8 7l1 12a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9L16 7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    };
+    const actions = hasSub ? `<div class="tacts">
+      ${act("start", "Start", ic.start, stopped)}
+      ${act("stop", "Stop", ic.stop, !stopped)}
+      ${act("restart", "Restart", ic.restart, !stopped)}
+      ${act("logs", "View requests", ic.logs, true)}
+      ${act("edit", "Edit port", ic.edit, true)}
+      ${act("delete", "Remove tunnel", ic.del, true)}
+    </div>` : "";
     return `
-    <div class="tun">
+    <div class="tun${stopped ? " stopped" : ""}">
       ${t.label ? `<div class="tlabel">${esc(t.label)}</div>` : ""}
-      <div class="top"><span class="host">${link}</span><span style="display:flex;gap:6px;align-items:center"><span class="badge ${t.registered ? "ok" : "bad"}">${t.registered ? "live" : "offline"}</span>${del}</span></div>
+      <div class="top"><span class="host">${link}</span><span class="badge ${stateCls}">${state}</span></div>
       <div class="map">→ <b>${esc(t.local)}</b> · proxy ${esc(t.name)}</div>
       <div class="stats">
         <span>${t.requests} req</span>
@@ -814,13 +868,22 @@ function renderOverview(s) {
         ${t.last_request_at ? "<span>last " + hhmmss(t.last_request_at) + "</span>" : ""}
       </div>
       ${t.last_error ? `<div class="err">${esc(t.last_error)}</div>` : ""}
+      ${actions}
     </div>`;
   }).join("") || '<div class="empty">no tunnels configured</div>';
 }
 
+let sessionFilter = null; // set by a tunnel card's "view requests" action
 function renderSessions(s) {
-  const reqs = s.requests || [];
-  $("reqCount").textContent = reqs.length ? "· " + reqs.length : "";
+  const all = s.requests || [];
+  const reqs = sessionFilter ? all.filter(r => r.tunnel === sessionFilter) : all;
+  const rc = $("reqCount");
+  if (sessionFilter) {
+    rc.innerHTML = `· <a href="#" id="clearFilter" style="color:var(--link)">filtered: ${esc(sessionFilter)} ✕</a>`;
+    $("clearFilter").onclick = (e) => { e.preventDefault(); sessionFilter = null; poll(); };
+  } else {
+    rc.textContent = all.length ? "· " + all.length : "";
+  }
   $("requests").innerHTML = reqs.length ? reqs.map(r => {
     const cls = r.status >= 500 ? "s5" : r.status >= 400 ? "s4" : r.status >= 300 ? "s3" : r.status >= 200 ? "s2" : "s0";
     return `<tr>

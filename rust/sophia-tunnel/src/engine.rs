@@ -224,9 +224,30 @@ impl Engine {
             }
         });
 
-        // 6. Register every enabled tunnel.
+        // 6. Register every enabled tunnel. The local DB is the source of
+        // truth so dashboard start/stop/edit survive a reconnect; fall back to
+        // the startup set if the store is momentarily unreadable.
+        let db_rows = crate::db::load_tunnels();
+        let session_tunnels: Vec<TunnelConfig> = if db_rows.is_empty() {
+            self.tunnels.clone()
+        } else {
+            db_rows
+                .into_iter()
+                .filter(|(_, _, _, enabled, _, _)| *enabled)
+                .map(|(sub, local, proxy, _, key, label)| TunnelConfig {
+                    subdomain: sub,
+                    local,
+                    name: Some(proxy),
+                    key,
+                    label,
+                    host_header_rewrite: None,
+                    port: None,
+                    enabled: true,
+                })
+                .collect()
+        };
         let mut tunnels_by_name: HashMap<String, TunnelConfig> = HashMap::new();
-        for t in &self.tunnels {
+        for t in &session_tunnels {
             if !t.enabled {
                 continue;
             }
@@ -426,6 +447,125 @@ impl Engine {
                                     state.log("error", "remove-tunnel: control writer gone");
                                 } else {
                                     state.log("info", &format!("tunnel {subdomain} removed"));
+                                }
+                            }
+                        }
+                        Some(ControlCommand::SetTunnelEnabled { subdomain, enabled }) => {
+                            // DB is the source of truth; find the tunnel there so a
+                            // stopped tunnel can be started again.
+                            if let Some((sub, local, proxy, _, key, label)) = crate::db::load_tunnels()
+                                .into_iter()
+                                .find(|(s, ..)| *s == subdomain)
+                            {
+                                crate::db::set_tunnel_enabled(&sub, enabled);
+                                if enabled {
+                                    tunnels.lock().unwrap_or_else(|p| p.into_inner()).insert(
+                                        proxy.clone(),
+                                        crate::config::TunnelConfig {
+                                            subdomain: sub.clone(),
+                                            local: local.clone(),
+                                            name: Some(proxy.clone()),
+                                            key: key.clone(),
+                                            label: label.clone(),
+                                            host_header_rewrite: None,
+                                            port: None,
+                                            enabled: true,
+                                        },
+                                    );
+                                    state.set_tunnel_enabled(&proxy, true);
+                                    let mut metas = None;
+                                    if let Some(k) = key.as_deref().filter(|k| !k.is_empty()) {
+                                        let mut m = std::collections::HashMap::new();
+                                        m.insert("ginto_key".to_string(), k.to_string());
+                                        metas = Some(m);
+                                    }
+                                    let np = NewProxy {
+                                        proxy_name: proxy.clone(),
+                                        proxy_type: "http".into(),
+                                        metas,
+                                        subdomain: Some(sub.clone()),
+                                        host_header_rewrite: None,
+                                        port: None,
+                                    };
+                                    if let Ok(frame) = wire::encode_msg(TYPE_NEW_PROXY, &np) {
+                                        if frame_tx.send(frame).is_err() {
+                                            state.log("error", "set-enabled: control writer gone");
+                                        } else {
+                                            state.log("info", &format!("tunnel {sub} started"));
+                                        }
+                                    }
+                                } else {
+                                    tunnels.lock().unwrap_or_else(|p| p.into_inner())
+                                        .retain(|_, c| c.subdomain != sub);
+                                    state.set_tunnel_enabled(&proxy, false);
+                                    let dp = wire::DeleteProxy { subdomain: sub.clone() };
+                                    if let Ok(frame) = wire::encode_msg(TYPE_DELETE_PROXY, &dp) {
+                                        if frame_tx.send(frame).is_err() {
+                                            state.log("error", "set-enabled: control writer gone");
+                                        } else {
+                                            state.log("info", &format!("tunnel {sub} stopped"));
+                                        }
+                                    }
+                                }
+                            } else {
+                                state.log("warn", &format!("set-enabled: '{subdomain}' not in store"));
+                            }
+                        }
+                        Some(ControlCommand::UpdateTunnel { subdomain, local }) => {
+                            crate::db::set_tunnel_local(&subdomain, &local);
+                            let (proxy, label) = {
+                                let mut t = tunnels.lock().unwrap_or_else(|p| p.into_inner());
+                                match t.values_mut().find(|c| c.subdomain == subdomain) {
+                                    Some(cfg) => {
+                                        cfg.local = local.clone();
+                                        (cfg.proxy_name(), cfg.label.clone().unwrap_or_default())
+                                    }
+                                    None => (String::new(), String::new()),
+                                }
+                            };
+                            if proxy.is_empty() {
+                                state.log("info", &format!("tunnel {subdomain} local set to {local} (applies when started)"));
+                            } else {
+                                state.remove_tunnel_state(&proxy);
+                                state.add_tunnel_state(&proxy, &subdomain, &local, &label);
+                                state.log("info", &format!("tunnel {subdomain} -> {local}"));
+                            }
+                        }
+                        Some(ControlCommand::RestartTunnel { subdomain }) => {
+                            let cfg = {
+                                let t = tunnels.lock().unwrap_or_else(|p| p.into_inner());
+                                t.values().find(|c| c.subdomain == subdomain).cloned()
+                            };
+                            match cfg {
+                                Some(cfg) => {
+                                    let dp = wire::DeleteProxy { subdomain: subdomain.clone() };
+                                    if let Ok(f) = wire::encode_msg(TYPE_DELETE_PROXY, &dp) {
+                                        let _ = frame_tx.send(f);
+                                    }
+                                    let mut metas = None;
+                                    if let Some(k) = cfg.key.as_deref().filter(|k| !k.is_empty()) {
+                                        let mut m = std::collections::HashMap::new();
+                                        m.insert("ginto_key".to_string(), k.to_string());
+                                        metas = Some(m);
+                                    }
+                                    let np = NewProxy {
+                                        proxy_name: cfg.proxy_name(),
+                                        proxy_type: "http".into(),
+                                        metas,
+                                        subdomain: Some(subdomain.clone()),
+                                        host_header_rewrite: None,
+                                        port: None,
+                                    };
+                                    if let Ok(f) = wire::encode_msg(TYPE_NEW_PROXY, &np) {
+                                        if frame_tx.send(f).is_err() {
+                                            state.log("error", "restart: control writer gone");
+                                        } else {
+                                            state.log("info", &format!("tunnel {subdomain} restarted"));
+                                        }
+                                    }
+                                }
+                                None => {
+                                    state.log("warn", &format!("restart: '{subdomain}' is not active"));
                                 }
                             }
                         }
@@ -656,6 +796,7 @@ mod handshake_test {
             metas: None,
             subdomain: Some("sophia".into()),
             host_header_rewrite: None,
+            port: None,
         };
         let frame = wire::encode_msg(TYPE_NEW_PROXY, &np).unwrap();
         writer.write_msg(&frame).await.unwrap();

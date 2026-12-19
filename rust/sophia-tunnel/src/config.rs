@@ -22,6 +22,14 @@ use anyhow::{Context, Result};use serde::Deserialize;
 pub struct Config {
     /// frps address: "host" or "host:port" (port defaults to 7000, like frp).
     pub server: String,
+    /// Public hostname suffix that tunnels are reachable under, e.g.
+    /// "silverqueen.pro" — a tunnel on subdomain "app" is app.<domain>.
+    /// This is the address visitors type; it is usually NOT the dial address
+    /// in `server` (which is the edge's IP:port). Optional: when empty the
+    /// host part of `server` is used for display, which is only correct when
+    /// you dial the public hostname itself.
+    #[serde(default)]
+    pub domain: String,
     /// frps auth token (the same one frpc's `[auth] token` uses).
     pub token: String,
     #[serde(default)]
