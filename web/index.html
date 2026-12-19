@@ -294,8 +294,8 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #dr-tabs button svg{flex:none;opacity:.85}
 #dr-tabs button:hover,#dr-btabs button:hover{color:var(--ink)}
 #dr-split{height:8px;margin:8px -12px 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
-#dr-web-split,#host-web-split,#dr-web-csplit,#host-web-csplit{height:8px;margin:6px 0 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);touch-action:none;position:relative}
-#dr-web-split::after,#host-web-split::after,#dr-web-csplit::after,#host-web-csplit::after{content:'';position:absolute;left:0;right:0;top:-5px;bottom:-5px}
+#dr-web-split,#host-web-split,#dr-web-csplit,#host-web-csplit,#host-chat-split{height:8px;margin:6px 0 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge);touch-action:none;position:relative}
+#dr-web-split::after,#host-web-split::after,#dr-web-csplit::after,#host-web-csplit::after,#host-chat-split::after{content:'';position:absolute;left:0;right:0;top:-5px;bottom:-5px}
 #dr-resizer,#hr-resizer{position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize;z-index:5;touch-action:none}
 .pane-full{position:absolute;top:4px;right:4px;z-index:5;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:1px solid var(--edge);border-radius:6px;background:var(--card);color:var(--ink2);cursor:pointer;padding:0}
 .pane-full:hover{color:var(--ink);border-color:var(--edge2)}
@@ -305,11 +305,6 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #dr-tabs button.on,#dr-btabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
 #dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
 #host-panel.shown,#drive-panel.shown{transform:none}
-#rightnav{position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:45;display:flex;flex-direction:column;gap:2px;padding:6px 4px;background:var(--card);border:1px solid var(--edge);border-right:0;border-radius:10px 0 0 10px}
-body.drive-on #rightnav{right:var(--drw,340px)}
-body.host-on #rightnav{right:var(--hrw,360px)}
-#rightnav button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 7px;font-size:9.5px;letter-spacing:.02em;color:var(--ink2);background:none;border:0;border-radius:7px;cursor:pointer}
-#rightnav button:hover{color:var(--ink);background:var(--card2)}
 .sheet{width:100%;max-width:560px;max-height:90dvh;overflow-y:auto;border:1px solid var(--edge2);border-radius:10px;background:var(--card);padding:16px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
 .kv{display:flex;align-items:center;gap:8px;border:1px solid var(--edge);border-radius:6px;background:var(--paper);padding:6px 8px 6px 10px}
 .kv .k{width:78px;flex:none;white-space:nowrap}
@@ -416,6 +411,11 @@ body.host-on #rightnav{right:var(--hrw,360px)}
       </span>
       <span class="num faint" id="bar-ctx" style="font-size:11px;flex:none"></span>
       <span class="grow"></span>
+      <button class="btn icon" id="rn-sandboxes" title="Sandboxes" aria-label="Sandboxes"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M2 5l5-3 5 3v4l-5 3-5-3z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+      <button class="btn icon" id="rn-drive" title="Drive" aria-label="Drive"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="7" r="1.4" fill="currentColor"/></svg></button>
+      <button class="btn icon" id="rn-hosting" title="Hosting" aria-label="Hosting"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><rect x="2" y="2.5" width="10" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="8" width="10" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+      <button class="btn icon" id="rn-chatws" title="Chat with this workspace" aria-label="Chat with this workspace"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M2.5 2.5h9v6.5h-5L4 11.5V9H2.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg></button>
+      <button class="btn icon" id="rn-term" title="Open terminal here and launch sophia" aria-label="Open terminal here and launch sophia"><svg viewBox="0 0 14 14" width="14" height="14" aria-hidden="true"><path d="M2.5 3.5l3.5 3.5-3.5 3.5M7.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
       <button class="btn icon" id="btn-term" aria-pressed="false" title="Live terminal" aria-label="Live terminal"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 4l4.5 4L3 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
       <button class="btn" id="btn-models"><span>Models</span></button>
       <button class="btn" id="btn-connect"><span>Connect</span></button>
@@ -557,7 +557,8 @@ body.host-on #rightnav{right:var(--hrw,360px)}
           <button id="host-web-view-full" class="pane-full" title="Fullscreen preview" aria-label="Fullscreen preview" style="display:none"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M7 1L7.5 4.5M11 1L7.5 4.5M1 11V7M1 11h4M1 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
-  <div id="host-chat" style="flex:0 0 30%;min-height:80px;overflow:auto;padding:8px 12px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--edge)"></div>
+  <div id="host-chat-split" title="Drag to resize" style="display:none"></div>
+  <div id="host-chat" style="flex:none;height:220px;min-height:80px;overflow:auto;padding:8px 12px;display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--edge)"></div>
   <div id="host-composer">
     <textarea id="hcomp-in" rows="2" placeholder="Chat with sophia… (Enter sends, Shift+Enter newline)" spellcheck="false"></textarea>
     <div class="hcomp-bar">
@@ -640,13 +641,6 @@ body.host-on #rightnav{right:var(--hrw,360px)}
   </div>
 </div>
 
-<nav id="rightnav" aria-label="Stack panels">
-  <button id="rn-sandboxes" title="Sandboxes"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2 5l5-3 5 3v4l-5 3-5-3z" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>Sandboxes</span></button>
-  <button id="rn-drive" title="Drive"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="7" r="1.4" fill="currentColor"/></svg><span>Drive</span></button>
-  <button id="rn-hosting" title="Hosting details"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2.5" width="10" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="8" width="10" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>Hosting</span></button>
-  <button id="rn-chatws" title="Chat with this workspace"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2.5 2.5h9v6.5h-5L4 11.5V9H2.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg><span>Chat</span></button>
-  <button id="rn-term" title="Open terminal here and launch sophia"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M2.5 3.5l3.5 3.5-3.5 3.5M7.5 10.5h4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Term</span></button>
-</nav>
 <div class="sheetwrap hide" id="sheet-sandboxes" role="dialog" aria-modal="true">
   <div class="sheet">
     <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
@@ -3333,6 +3327,10 @@ async function drWebOpen(path, name, target) {
   if (pfx === 'host-web-') { det.style.flex = '0 0 auto'; det.style.height = '360px'; }
   const sp = $(pfx + 'split');
   if (sp) sp.style.display = 'block';
+  if (pfx === 'host-web-') {
+    const cs = $('host-chat-split');
+    if (cs) cs.style.display = 'block';
+  }
   const cfB = $(pfx + 'code-full');
   const vfB = $(pfx + 'view-full');
   if (cfB) cfB.style.display = 'none';
@@ -3527,6 +3525,7 @@ webSplit('dr-web-split', 'dr-web-tree', true, 'sophia.webtreeh');
 webSplit('host-web-split', 'host-sites', false, 'sophia.hostwebh');
 webSplit('dr-web-csplit', 'dr-web-code-wrap', true, 'sophia.webcodeh');
 webSplit('host-web-csplit', 'host-web-code-wrap', true, 'sophia.hostcodeh');
+webSplit('host-chat-split', 'host-chat', false, 'sophia.hostchath');
 /* pane drop zones: websites = move into current www dir, projects = favorite, details = select */
 drZone($('dr-pane-websites'), (item) => drMoveTo(item, 'www', ''));
 drZone($('dr-pane-projects'), (item) => {
@@ -3638,6 +3637,8 @@ $('host-web-close').addEventListener('click', () => {
   if (d) d.style.display = 'none';
   const sp = $('host-web-split');
   if (sp) sp.style.display = 'none';
+  const cs = $('host-chat-split');
+  if (cs) cs.style.display = 'none';
 });
 $('host-web-min').addEventListener('click', () => {
   const d = $('host-web-detail');
