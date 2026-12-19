@@ -423,8 +423,28 @@ impl hyper::service::Service<Request<Incoming>> for Svc {
 
     fn call(&self, req: Request<Incoming>) -> Self::Future {
         let st = self.st.clone();
-        Box::pin(async move { Ok(route(req, st).await) })
+        Box::pin(async move {
+            // Browser clients on other machines talk to this harness directly
+            // (Models dialog Test/Fetch), so every response carries CORS and
+            // preflights are answered here.
+            if req.method() == Method::OPTIONS {
+                let mut resp = Response::new(body::from_bytes(Bytes::new()));
+                *resp.status_mut() = hyper::StatusCode::NO_CONTENT;
+                cors_headers(&mut resp);
+                return Ok(resp);
+            }
+            let mut resp = route(req, st).await;
+            cors_headers(&mut resp);
+            Ok(resp)
+        })
     }
+}
+
+fn cors_headers(resp: &mut Response<Chan>) {
+    let h = resp.headers_mut();
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().expect("static header"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, PUT, DELETE, OPTIONS".parse().expect("static header"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type, authorization".parse().expect("static header"));
 }
 
 #[tokio::main]
