@@ -2760,7 +2760,7 @@ function drOpenFile(drv, path, name) {
     return;
   }
   const url = drBase() + '/v1/fs/file?drive=' + drv + '&path=' +
-    encodeURIComponent(path ? path + '/' + name : name);
+    encodeURIComponent(path || name);
   window.open(url, '_blank');
 }
 async function drLoadTree(p) {
@@ -2865,17 +2865,17 @@ function drRenderDetails() {
   meta0(meta, [
     'name:  ' + s.name + (s.isDir ? '/' : ''),
     'drive: ' + s.drv,
-    'path:  ' + (s.path ? s.path + '/' + s.name : s.name),
+    'path:  ' + (s.path || s.name),
     'type:  ' + (s.isDir ? 'directory' : 'file'),
     'size:  ' + (s.isDir ? '—' : fmtSize(s.size)),
   ].join('\n'));
   if (s.isDir) return;
   const ext = s.name.includes('.') ? s.name.split('.').pop().toLowerCase() : '';
   const url = drBase() + '/v1/fs/file?drive=' + s.drv + '&path=' +
-    encodeURIComponent((s.path ? s.path + '/' : '') + s.name) + '&inline=1&_=' + Date.now();
+    encodeURIComponent(s.path || s.name) + '&inline=1&_=' + Date.now();
   const e0 = ext0(s.name);
   const rawUrl = drBase() + '/v1/fs/raw/' + s.drv + '/' +
-    ((s.path ? s.path.split('/') : []).concat([s.name])).map(encodeURIComponent).join('/') +
+    (s.path || s.name).split('/').map(encodeURIComponent).join('/') +
     '?_=' + Date.now();
   if (e0 === 'html' || e0 === 'htm' || DR_TEXTY.includes(e0)) {
     const bar = document.createElement('div');
@@ -3017,13 +3017,26 @@ async function drLoadWeb() {
       for (const e of (data.entries || [])) {
         el.append(drMiniRow(e,
           () => { drWebPath = drWebPath ? drWebPath + '/' + e.name : e.name; drLoadWeb(); },
-          () => drOpenFile('www', drWebPath, e.name)));
+          () => drOpenFile('www', drWebPath ? drWebPath + '/' + e.name : e.name, e.name)));
       }
       if (!(data.entries || []).length) el.append(drHint('empty — /var/www has no entries yet'));
     }
   } catch (err) { for (const el of els) el.append(drHint('websites: ' + ((err && err.message) || err))); }
 }
-function drFavs() { return store.get('sophia.projects', []); }
+function drFavs() {
+  const list = store.get('sophia.projects', []);
+  // one-time repair: old saves doubled the folder name (Documents/html/html)
+  if (!store.get('sophia.projects.fixed', false)) {
+    for (const f of list) {
+      if (f.path && f.name && f.path.endsWith('/' + f.name) && f.path.length > f.name.length + 1) {
+        f.path = f.path.slice(0, -(f.name.length + 1));
+      }
+    }
+    store.put('sophia.projects', list);
+    store.put('sophia.projects.fixed', true);
+  }
+  return list;
+}
 async function drLoadProjects() {
   const el = $('dr-pane-projects');
   el.textContent = '';
@@ -3033,7 +3046,7 @@ async function drLoadProjects() {
   if (drSelItem && drSelItem.isDir) {
     add.textContent = 'Add selected folder';
     add.addEventListener('click', () => {
-      const p = drSelItem.path ? drSelItem.path + '/' + drSelItem.name : drSelItem.name;
+      const p = drSelItem.path || drSelItem.name;
       const list = drFavs().filter((f) => f.path !== p);
       list.push({ name: drSelItem.name, path: p, drv: drSelItem.drv });
       store.put('sophia.projects', list);
