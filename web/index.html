@@ -2944,6 +2944,38 @@ function drJump(f) {
   drRenderTabs();
   drLoadTree(f.path);
 }
+/* ---- drive panel splitter (persisted) ---- */
+function drSplitInit() {
+  const sp = $('dr-split');
+  const top = $('dr-top');
+  const panel = sp0(sp);
+  if (!sp || !top || !panel) return;
+  const saved = store.get('sophia.drtoph', 0);
+  if (saved) top.style.flex = '0 0 ' + saved + 'px';
+  let lastH = saved || 0;
+  sp.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    sp.setPointerCapture(ev.pointerId);
+    const move = (e) => {
+      const rect = panel.getBoundingClientRect();
+      const h = Math.min(Math.max(120, e.clientY - rect.top - 44), panel.clientHeight - 150);
+      lastH = h;
+      top.style.flex = '0 0 ' + h + 'px';
+    };
+    const up = () => {
+      sp.removeEventListener('pointermove', move);
+      sp.removeEventListener('pointerup', up);
+      sp.removeEventListener('pointercancel', up);
+      if (lastH) store.put('sophia.drtoph', lastH);
+    };
+    sp.addEventListener('pointermove', move);
+    sp.addEventListener('pointerup', up);
+    sp.addEventListener('pointercancel', up);
+  });
+}
+function sp0(el) { return el && el.closest('aside'); }
+drSplitInit();
+
 /* ---- resizable right panels ---- */
 function drResizer(handleId, varName, storeKey, min, max) {
   const el = $(handleId);
