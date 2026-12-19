@@ -535,7 +535,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 <script>
 (() => {
 'use strict';
-const LS = { sess: 'sophia.sessions.v1', cfg: 'sophia.settings.v1', theme: 'sophia.theme', key: 'sophia.apiKey', prov: 'sophia.providers.v1' };
+const LS = { sess: 'sophia.sessions.v1', cfg: 'sophia.settings.v1', theme: 'sophia.theme', key: 'sophia.apiKey', prov: 'sophia.providers.v1', base: 'sophia.base', model: 'sophia.model' };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -559,6 +559,9 @@ const store = {
   raw(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   put(k, v) { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch { /* quota */ } },
 };
+// OpenAI-compatible base override (Models dialog); '' = same origin.
+S.base = store.raw(LS.base) || '';
+S.model = store.raw(LS.model) || S.model;
 
 const num = (n) => n == null || Number.isNaN(n) ? '—'
   : n >= 1048576 && n % 1048576 === 0 ? (n / 1048576) + 'M'
@@ -576,6 +579,8 @@ function authHeaders(extra) {
   if (k) h.Authorization = 'Bearer ' + k;
   return h;
 }
+// OpenAI wire path: prefixed with the configured base (Models dialog) when set.
+const wire = (p) => (S.base ? S.base.replace(/\/+$/, '') : '') + p;
 async function api(url, init, prompt401) {
   const res = await fetch(url, Object.assign({}, init, { headers: authHeaders(init?.headers) }));
   if (res.status === 401 && prompt401) { $('p-keyrow').classList.remove('hide'); $('p-keyhint').classList.remove('hide'); openParams(true); $('p-key').focus(); }
@@ -1273,7 +1278,7 @@ async function runChat(s, afterShrink) {
   };
 
   try {
-    const res = await api('/v1/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: S.abort.signal }, true);
+    const res = await api(wire('/v1/chat/completions'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: S.abort.signal }, true);
     if (!res.ok) throw await errText(res);
     for await (const { json: obj } of sse(res)) {
       if (obj.error?.message) throw new Error(obj.error.message);
@@ -2029,52 +2034,65 @@ const effectiveBase = () => {
   return b || ($('md-provider').value === 'sophia' ? 'http://127.0.0.1:8003/v1' : '');
 };
 async function fetchModels(quiet, preselect) {
-  const base = effectiveBase();
+  const base = effectiveBase().replace(/\/+$/, '');
   const sel = $('md-list');
   const keep = sel.value || preselect || '';
   sel.textContent = '';
   if (!quiet) $('md-status').textContent = 'fetching…';
+  // Direct OpenAI call, exactly like any ollama-style client — no server proxy.
+  let list = null;
   try {
-    const res = await api('/v1/upstream/models?base=' + encodeURIComponent(base), { cache: 'no-store' });
-    const list = (res.ok ? await res.json() : null)?.data;
-    for (const m of Array.isArray(list) ? list : []) sel.add(new Option(m.id || m.name, m.id));
-    if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
-    $('md-status').textContent = quiet ? '' : (Array.isArray(list) ? list.length : 0) + ' models';
-  } catch { if (!quiet) $('md-status').textContent = 'model fetch failed'; }
+    const res = await fetch(base.replace(/\/+$/, '') + '/models', { headers: authHeaders({}) });
+    if (res.ok) list = (await res.json()).data;
+  } catch { /* unreachable or CORS-blocked */ }
+  for (const m of Array.isArray(list) ? list : []) sel.add(new Option(m.id || m.name, m.id));
+  if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
+  $('md-status').textContent = quiet ? '' : (Array.isArray(list) ? list.length + ' models' : 'fetch failed — server unreachable or CORS-blocked');
 }
 async function loadModelsSheet() {
   fillProviders();
-  let cur = {};
-  try { const r = await api('/v1/upstream', { cache: 'no-store' }); if (r.ok) cur = await r.json(); } catch { /* offline */ }
-  $('md-active').textContent = (cur.upstream || 'unset') + (cur.model ? ' · ' + cur.model : '');
-  if (cur.upstream) {
-    $('md-base').value = cur.upstream;
-    $('md-provider').value = cur.upstream.includes(':11434') ? 'ollama' : 'custom';
-  } else {
-    $('md-base').value = 'http://127.0.0.1:11434/v1';
-    $('md-provider').value = 'ollama';
-  }
-  await fetchModels(true, cur.model);
+  $('md-active').textContent = (S.base || location.origin + '/v1') + (S.model ? ' · ' + S.model : '');
+  $('md-base').value = S.base || location.origin + '/v1';
+  $('md-provider').value = S.base ? (S.base.includes(':11434') ? 'ollama' : 'custom') : 'sophia';
+  await fetchModels(true, S.model);
 }
 async function applyModel() {
   const base = effectiveBase(), model = $('md-list').value;
   if (!base || !model) { $('md-status').textContent = 'base url and model required'; return; }
-  try {
-    const res = await api('/v1/upstream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ upstream: base, model, api_key: $('md-key').value.trim() }) });
-    const body = res.ok ? null : await res.json().catch(() => null);
-    $('md-status').textContent = res.ok ? 'applied' : 'apply failed: ' + errText(body?.error, 'HTTP ' + res.status);
-    if (res.ok) { loadModelsSheet(); refreshStats(); }
-  } catch { $('md-status').textContent = 'apply failed'; }
+  // Pure client-side switch: the UI becomes an OpenAI client of `base`.
+  S.base = base;
+  S.model = model;
+  const key = $('md-key').value.trim();
+  if (key) store.put(LS.key, key);
+  store.put(LS.base, S.base);
+  store.put(LS.model, S.model);
+  const bar = $('bar-model');
+  if (bar) bar.textContent = S.model;
+  $('md-status').textContent = 'applied';
+  loadModelsSheet();
+  refreshStats();
 }
 async function testUpstream() {
-  const base = effectiveBase();
+  const base = effectiveBase().replace(/\/+$/, '');
   if (!base) { $('md-status').textContent = 'base url required'; return; }
   $('md-status').textContent = 'testing…';
+  const model = $('md-list').value;
+  const body = { messages: [{ role: 'user', content: 'ping' }], stream: false, max_tokens: 1 };
+  if (model) body.model = model;
+  const t0 = performance.now();
   try {
-    const res = await api('/v1/upstream/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base, key: $('md-key').value.trim(), model: $('md-list').value }) });
-    const r = await res.json().catch(() => null);
-    $('md-status').textContent = r?.ok ? `test ok · ${Math.round(r.latency_ms)} ms` : `test failed: ${errText(r?.error, 'HTTP ' + res.status)}`;
-  } catch { $('md-status').textContent = 'test failed'; }
+    const res = await fetch(base.replace(/\/+$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+      body: JSON.stringify(body),
+    });
+    const j = await res.json().catch(() => null);
+    $('md-status').textContent = res.ok
+      ? `test ok · ${Math.round(performance.now() - t0)} ms`
+      : `test failed: ${errText((await res.json().catch(() => null))?.error, 'HTTP ' + res.status)}`;
+  } catch (e) {
+    $('md-status').textContent = `test failed: ${(e && e.message) || e} (unreachable or CORS-blocked)`;
+  }
 }
 function saveProvider() {
   const base = effectiveBase();
