@@ -2017,6 +2017,13 @@ function fillProviders() {
     sel.add(new Option(label, val));
   }
 }
+// Server errors may arrive as a string or as an {error: {message}} object
+// (agentd); render both readably instead of "[object Object]".
+function errText(e, fallback) {
+  if (typeof e === 'string' && e) return e;
+  if (e && typeof e === 'object') return e.message || JSON.stringify(e);
+  return fallback;
+}
 const effectiveBase = () => {
   const b = $('md-base').value.trim();
   return b || ($('md-provider').value === 'sophia' ? 'http://127.0.0.1:8003/v1' : '');
@@ -2055,7 +2062,7 @@ async function applyModel() {
   try {
     const res = await api('/v1/upstream', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ upstream: base, model, api_key: $('md-key').value.trim() }) });
     const body = res.ok ? null : await res.json().catch(() => null);
-    $('md-status').textContent = res.ok ? 'applied' : 'apply failed: ' + (body?.error || 'HTTP ' + res.status);
+    $('md-status').textContent = res.ok ? 'applied' : 'apply failed: ' + errText(body?.error, 'HTTP ' + res.status);
     if (res.ok) { loadModelsSheet(); refreshStats(); }
   } catch { $('md-status').textContent = 'apply failed'; }
 }
@@ -2066,7 +2073,7 @@ async function testUpstream() {
   try {
     const res = await api('/v1/upstream/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ base, key: $('md-key').value.trim(), model: $('md-list').value }) });
     const r = await res.json().catch(() => null);
-    $('md-status').textContent = r?.ok ? `test ok · ${Math.round(r.latency_ms)} ms` : `test failed: ${r?.error || 'HTTP ' + res.status}`;
+    $('md-status').textContent = r?.ok ? `test ok · ${Math.round(r.latency_ms)} ms` : `test failed: ${errText(r?.error, 'HTTP ' + res.status)}`;
   } catch { $('md-status').textContent = 'test failed'; }
 }
 function saveProvider() {

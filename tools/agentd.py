@@ -40,10 +40,12 @@ import platform
 import re
 import shlex
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -58,6 +60,84 @@ PORT = int(os.environ.get("AGENTD_PORT") or os.environ.get("PORT") or "8003")
 BACKEND_URL = (os.environ.get("BACKEND_URL") or "http://127.0.0.1:8081").rstrip("/")
 BACKEND = urllib.parse.urlsplit(BACKEND_URL)
 UI_DIR = Path(os.environ.get("UI_DIR") or str(REPO_ROOT / "web")).resolve()
+
+# ── upstream override (web UI Models dialog) ────────────────────────────────
+# When an upstream is applied in the UI, chat traffic (proxy + agent loop) goes
+# there instead of BACKEND_URL. Persisted so the choice survives restarts;
+# same JSON shape as sophia-harness's harness-upstream.json.
+UPSTREAM_CFG_FILE = Path(os.environ.get("AGENTD_UPSTREAM_FILE")
+                         or str(Path.home() / ".config" / "sophia" / "agentd-upstream.json"))
+_upstream = {"base": "", "model": "", "key": ""}
+
+
+def load_upstream_cfg():
+    global _upstream
+    try:
+        data = json.loads(UPSTREAM_CFG_FILE.read_text())
+    except Exception:
+        return
+    _upstream = {"base": str(data.get("upstream") or ""),
+                 "model": str(data.get("model") or ""),
+                 "key": str(data.get("key") or "")}
+
+
+UPSTREAM_CFG_FILE = Path(os.environ.get("AGENTD_UPSTREAM_FILE")
+                         or str(Path.home() / ".config" / "sophia" / "agentd-upstream.json"))
+_upstream = {"base": "", "model": "", "key": ""}
+
+
+def save_upstream_cfg():
+    try:
+        UPSTREAM_CFG_FILE.parent.mkdir(parents=True, exist_ok=True)
+        UPSTREAM_CFG_FILE.write_text(json.dumps(
+            {"upstream": _upstream["base"], "model": _upstream["model"], "key": _upstream["key"]}))
+    except Exception as e:
+        log("could not persist upstream config: %s" % e)
+
+
+def norm_upstream_base(base):
+    """Normalize an OpenAI-style base URL so it always carries its /v1 suffix."""
+    base = (base or "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        return ""
+    if not base.endswith("/v1"):
+        base += "/v1"
+    return base
+
+
+def active_backend():
+    """SplitResult the chat traffic goes to: configured upstream if set."""
+    if _upstream["base"]:
+        try:
+            return urllib.parse.urlsplit(_upstream["base"])
+        except ValueError:
+            pass
+    return BACKEND
+
+
+def backend_conn(timeout):
+    sp = active_backend()
+    if sp.scheme == "https":
+        return http.client.HTTPSConnection(sp.hostname, sp.port or 443, timeout=timeout)
+    return http.client.HTTPConnection(sp.hostname, sp.port or 80, timeout=timeout)
+
+
+def upstream_path(path):
+    """Map a client path onto the active backend (keeps /v1 prefixes aligned)."""
+    sp = active_backend()
+    bp = (sp.path or "").rstrip("/")
+    if not bp or path.startswith(bp + "/") or path == bp:
+        return path
+    return bp + path
+
+
+def own_hostnames():
+    names = {"127.0.0.1", "localhost", "0.0.0.0", socket.gethostname()}
+    try:
+        names |= set(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    return names
 
 AGENT_WORKSPACE_DEFAULT = Path(os.environ.get("AGENT_WORKSPACE") or str(REPO_ROOT)).resolve()
 AGENT_BASH = os.environ.get("AGENT_BASH", "1") not in ("0", "false", "no")
@@ -118,9 +198,12 @@ _backend_ctx = 8192
 
 def backend_request(method, path, body=None, timeout=30):
     """One-shot request to the backend; returns (status, bytes)."""
-    conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=timeout)
+    conn = backend_conn(timeout)
     try:
-        conn.request(method, path, body=body, headers={"Accept": "application/json"})
+        headers = {"Accept": "application/json"}
+        if _upstream["key"]:
+            headers["Authorization"] = "Bearer " + _upstream["key"]
+        conn.request(method, upstream_path(path), body=body, headers=headers)
         resp = conn.getresponse()
         return resp.status, resp.read()
     finally:
@@ -129,6 +212,8 @@ def backend_request(method, path, body=None, timeout=30):
 
 def backend_model():
     global _backend_model
+    if _upstream["model"]:
+        return _upstream["model"]
     if _backend_model:
         return _backend_model
     try:
@@ -964,10 +1049,13 @@ def stream_chat_turn(messages, tools, effort, cancel_check, on_delta, tel=None):
     t0 = time.monotonic()
     t_first = t_last = None
     n_tok = 0
-    conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=900)
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+    if _upstream["key"]:
+        headers["Authorization"] = "Bearer " + _upstream["key"]
+    conn = backend_conn(900)
     try:
-        conn.request("POST", "/v1/chat/completions", body=json.dumps(body).encode(),
-                     headers={"Content-Type": "application/json", "Accept": "text/event-stream"})
+        conn.request("POST", upstream_path("/v1/chat/completions"), body=json.dumps(body).encode(),
+                     headers=headers)
         resp = conn.getresponse()
         if resp.status != 200:
             err_body = resp.read(4096).decode("utf-8", "replace")
@@ -1441,7 +1529,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/v1/logs":
             return self.send_json(200, {"logs": []})
         if path == "/v1/upstream":
-            return self.send_json(200, {"upstream": "", "model": ""})
+            return self.send_json(200, {"upstream": _upstream["base"], "model": _upstream["model"],
+                                        "key_set": bool(_upstream["key"])})
         if path == "/v1/upstream/models":
             return self.route_upstream_models()
         if path in ("/", "/index.html"):
@@ -1457,9 +1546,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlsplit(self.path).path
         if path == "/v1/agent":
             return self.route_agent()
-        if path in ("/v1/upstream", "/v1/upstream/test"):
-            return self.send_json(501, {"error": {"message": "upstream routing is not configured "
-                                                              "in agentd", "type": "not_supported"}})
+        if path == "/v1/upstream":
+            return self.route_upstream_apply()
+        if path == "/v1/upstream/test":
+            return self.route_upstream_test()
         return self.proxy("POST")
 
     def do_PUT(self):
@@ -1533,13 +1623,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def route_upstream_models(self):
         qs = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
-        base = (qs.get("base") or [""])[0]
+        base = (qs.get("base") or [""])[0] or _upstream["base"]
         if not base:
             return self.send_json(200, {"data": []})
-        if not base.startswith(("http://", "https://")):
+        base = norm_upstream_base(base)
+        if not base:
             return self.send_json(400, {"error": {"message": "base must be an http(s) URL"}})
         try:
-            req = urllib.request.Request(base.rstrip("/") + "/v1/models",
+            req = urllib.request.Request(base.rstrip("/") + "/models",
                                          headers={"User-Agent": WEB_AGENT})
             with urllib.request.urlopen(req, timeout=10) as resp:
                 data = resp.read()
@@ -1550,6 +1641,71 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(data)
         except Exception as e:
             self.send_json(502, {"error": {"message": "upstream unreachable: %s" % e}})
+
+    def route_upstream_apply(self):
+        """POST /v1/upstream — make an upstream the active backend (Models dialog Apply)."""
+        body = self.parse_body_json()
+        if not isinstance(body, dict):
+            return self.send_json(400, {"error": {"message": "body must be a JSON object"}})
+        base = norm_upstream_base(body.get("upstream") or "")
+        if not base:
+            return self.send_json(400, {"error": {"message": "upstream must be an http(s) URL"}})
+        sp = urllib.parse.urlsplit(base)
+        if sp.port == PORT and (sp.hostname or "") in own_hostnames():
+            return self.send_json(400, {"error": {"message":
+                "refusing to use this server as its own upstream (infinite recursion)"}})
+        try:
+            req = urllib.request.Request(base.rstrip("/") + "/models",
+                                         headers={"User-Agent": WEB_AGENT})
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                resp.read(256)
+        except Exception as e:
+            return self.send_json(400, {"error": {"message": "upstream unreachable: %s" % e}})
+        global _backend_model
+        _upstream["base"] = base
+        _upstream["model"] = str(body.get("model") or "")
+        if body.get("api_key"):
+            _upstream["key"] = str(body["api_key"])
+        _backend_model = None  # re-detect model list against the new upstream
+        save_upstream_cfg()
+        log("upstream set to %s (model=%s)" % (base, _upstream["model"] or "-"))
+        return self.send_json(200, {"ok": True})
+
+    def route_upstream_test(self):
+        """POST /v1/upstream/test — ping a base with a 1-token completion."""
+        body = self.parse_body_json() or {}
+        base = norm_upstream_base(body.get("base") or "") or _upstream["base"]
+        if not base:
+            return self.send_json(400, {"error": {"message": "no base given and no upstream configured"}})
+        key = (body.get("key") or "").strip() or _upstream["key"]
+        model = (body.get("model") or "").strip() or _upstream["model"]
+        probe = {"messages": [{"role": "user", "content": "ping"}],
+                 "stream": False, "max_tokens": 1}
+        if (body.get("model") or "").strip() or _upstream["model"]:
+            probe["model"] = (body.get("model") or "").strip() or _upstream["model"]
+        headers = {"Content-Type": "application/json", "User-Agent": WEB_AGENT}
+        if key or _upstream["key"]:
+            headers["Authorization"] = "Bearer " + (key or _upstream["key"])
+        req = urllib.request.Request(base.rstrip("/") + "/chat/completions",
+                                     data=json.dumps(probe).encode(), headers=headers)
+        t0 = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                resp.read(4096)
+            return self.send_json(200, {"ok": True,
+                                        "latency_ms": int((time.monotonic() - t0) * 1000)})
+        except urllib.error.HTTPError as e:
+            msg = "HTTP %d" % e.code
+            try:
+                err_body = e.read(4096).decode("utf-8", "replace")
+                msg = json.loads(err_body).get("error", {})
+                msg = msg.get("message") if isinstance(msg, dict) else msg
+                msg = msg or err_body
+            except Exception:
+                msg = err_body
+            return self.send_json(200, {"ok": False, "error": str(msg)})
+        except Exception as e:
+            return self.send_json(200, {"ok": False, "error": str(e)})
 
     def route_agent(self):
         body = self.parse_body_json()
@@ -1587,16 +1743,19 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 obj = None
         for attempt in range(2):
-            conn = http.client.HTTPConnection(BACKEND.hostname, BACKEND.port or 80, timeout=900)
+            sp = active_backend()
+            conn = backend_conn(900)
             try:
                 headers = {}
                 for key, val in self.headers.items():
                     if key.lower() not in HOP_BY_HOP and key.lower() != "host":
                         headers[key] = val
-                headers["Host"] = "%s:%s" % (BACKEND.hostname, BACKEND.port or 80)
+                headers["Host"] = "%s:%s" % (sp.hostname, sp.port or (443 if sp.scheme == "https" else 80))
+                if _upstream["key"] and "authorization" not in {k.lower() for k in headers}:
+                    headers["Authorization"] = "Bearer " + _upstream["key"]
                 if fixed_len:
                     headers["Content-Length"] = str(len(body))
-                conn.request(method, path, body=body or None, headers=headers)
+                conn.request(method, upstream_path(path), body=body or None, headers=headers)
                 resp = conn.getresponse()
                 if attempt == 0 and chat and obj is not None and resp.status != 200:
                     head = resp.read(2048)
@@ -1697,6 +1856,9 @@ def _port_holders(port):
 
 
 def main():
+    load_upstream_cfg()
+    if _upstream["base"]:
+        log("active upstream from config: %s (model=%s)" % (_upstream["base"], _upstream["model"] or "-"))
     backend_ctx()  # learn the engine's real context window up front
     if not (UI_DIR / "index.html").is_file():
         log("WARNING: %s/index.html missing — serving nothing at /" % UI_DIR)
