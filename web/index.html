@@ -555,6 +555,7 @@ body.drive-on #rightnav,body.host-on #rightnav{display:none}
         <div id="dr-det-foot" style="display:flex;flex-direction:column;gap:6px;border:1px solid var(--edge);border-radius:8px;padding:6px">
           <div id="dr-det-ctrl" class="flex" style="gap:4px;display:none"></div>
           <div id="dr-det-meta" class="num faint" style="font-size:10.5px;white-space:pre-wrap"></div>
+          <div id="dr-det-ws" style="display:none"></div>
         </div>
       </div>
       <div id="dr-pane-websites" style="display:none;flex-direction:column;gap:2px"></div>
@@ -1561,7 +1562,7 @@ async function answerInstall(approve) {
   } catch { /* offline */ }
 }
 /* ---- live terminal (websocket -> pty) ---- */
-const TERM = { ws: null, term: null, pendingRun: false };
+const TERM = { ws: null, term: null, pendingRun: false, pending: null };
 const SOPHIA_TERM_CMD = (() => {
   try { return localStorage.getItem('sophia.termcmd') || 'sophia'; } catch { return 'sophia'; }
 })();
@@ -1582,6 +1583,7 @@ function termConnect(ssh) {
       TERM.pendingRun = false;
       termSend({ type: 'in', data: SOPHIA_TERM_CMD + '\n' });
     }
+    if (TERM.pending) { const p = TERM.pending; TERM.pending = null; p(); }
   };
   ws.onmessage = (ev) => {
     let m; try { m = JSON.parse(ev.data); } catch { return; }
@@ -2642,6 +2644,7 @@ const DR_TABS = [
   { id: 'production', name: 'Cloud' },
 ];
 let drTab = 'mycomputer';
+const drRoots = {}; // drive id -> root reported by the fs api (abs path or incus:<container>)
 let drSel = { drv: 'mycomputer', path: '' };
 function setDrive(open, noSave) {
   $('drive-panel').classList.toggle('shown', open);
@@ -2774,6 +2777,7 @@ async function drLoadTree(p) {
     const res = await fetch(drBase() + '/v1/fs/list?drive=' + drTab + '&path=' + encodeURIComponent(p || ''));
     const data = await res.json();
     if (data.error) throw new Error(data.error);
+    if (data.root) drRoots[drTab] = data.root;
     for (const e of (data.entries || [])) {
       if (drTab === 'mycomputer' && e.name.startsWith('.')) continue;
       el.append(drRow(e.name, drTab, e.name, e.dir, e.size, 0));
@@ -2852,6 +2856,45 @@ function drSelect(drv, path, name, isDir, size) {
   drRenderDetails();
   drShowBottom();
 }
+/* ---- enter workspace: terminal + chat session follow the clicked file ---- */
+const DR_CTBASE = { www: '/var/www', local: '', production: '' };
+function shq(s) { return "'" + String(s).replace(/'/g, `'\\''`) + "'"; }
+function drWorkspaceOf(it) {
+  const full = it.path || it.name;
+  const rel = it.isDir ? full0(it) : full.split('/').slice(0, -1).join('/');
+  const root = drRoots[it.drv];
+  if (!root) return null;
+  if (root.startsWith('incus:')) {
+    const base = DR_CTBASE[it.drv] || '';
+    return { kind: 'ct', ct: root.slice('incus:'.length), path: base0(base, rel) };
+  }
+  if (!root.startsWith('/')) return null;
+  return { kind: 'host', path: base0(root.replace(/\/+$/, ''), rel) };
+}
+function full0(it) { return it.path || it.name; }
+function base0(base, rel) { return (base + (rel ? '/' + rel : '')) || '/'; }
+function termRun(cmd) {
+  const fire = () => termSend({ type: 'in', data: cmd + '\n' });
+  if ($('termwrap').classList.contains('hide')) termOpen();
+  if (TERM.ws && TERM.ws.readyState === 1) fire();
+  else TERM.pending = fire;
+}
+function drEnterWorkspace() {
+  const s = drSelItem;
+  const st = $('dr-status');
+  if (!drSelItem) return;
+  const ws = drWorkspaceOf(s);
+  if (!ws) { if (st) st.textContent = 'no root known for this drive yet — open a folder on it first'; return; }
+  if (ws.kind === 'host') {
+    const sess = activeSession();
+    if (sess) { sess.workspace = ws.path; persist(); }
+    termRun('cd ' + shq(ws.path) + ' && clear');
+    if (st) st.textContent = 'workspace: ' + ws.path;
+  } else {
+    termRun('incus exec -t ' + ws.ct + ' -- sh -c ' + shq('cd ' + shq(ws.path) + ' && exec bash -l'));
+    if (st) st.textContent = 'workspace inside ' + ws.ct + ': ' + ws.path;
+  }
+}
 const DR_TEXTY = ['txt', 'md', 'log', 'json', 'env', 'yaml', 'yml', 'sh', 'py', 'js', 'html', 'css', 'csv', 'conf', 'ini', 'toml', ''];
 const DR_IMAGE = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp'];
 let drPrevToken = 0;
@@ -2862,6 +2905,9 @@ function drRenderDetails() {
   const token = ++drPrevToken;
   prev0(prev);
   ctrl0(ctrl);
+  const wsBox = $('dr-det-ws');
+  wsBox.textContent = '';
+  wsBox.style.display = 'none';
   if (!drSelItem) {
     meta0(meta, 'click a file or folder in the tree above');
     return;
@@ -2874,6 +2920,14 @@ function drRenderDetails() {
     'type:  ' + (s.isDir ? 'directory' : 'file'),
     'size:  ' + (s.isDir ? '—' : fmtSize(s.size)),
   ].join('\n'));
+  const wsBtn = document.createElement('button');
+  wsBtn.className = 'btn';
+  wsBtn.style.cssText = 'font-size:10.5px;height:auto;padding:3px 10px;align-self:flex-start';
+  wsBtn.textContent = 'Enter Workspace';
+  wsBtn.title = 'open the sophia terminal in this folder and point the chat session at it';
+  wsBtn.addEventListener('click', drEnterWorkspace);
+  wsBox.append(wsBtn);
+  wsBox.style.display = 'block';
   if (s.isDir) return;
   const url = drBase() + '/v1/fs/file?drive=' + s.drv + '&path=' +
     encodeURIComponent(s.path || s.name) + '&inline=1&_=' + Date.now();
@@ -3058,6 +3112,7 @@ async function drLoadWeb() {
     const res = await fetch(drBase() + '/v1/fs/list?drive=www&path=' + encodeURIComponent(drWebPath));
     const data = await res.json();
     if (data.error) throw new Error(data.error);
+    if (data.root) drRoots.www = data.root;
     for (const el of els) {
       for (const e of (data.entries || [])) {
         el.append(drMiniRow(e,
