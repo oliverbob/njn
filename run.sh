@@ -486,5 +486,37 @@ case "$DRAFTER" in
     exit 1 ;;
 esac
 
+# ─── drive provisioning ──────────────────────────────────────────────────────
+# Idempotent and non-destructive: creates missing drive skeletons, never
+# removes or overwrites anything the user has configured. Works wherever this
+# bash script runs (Linux, macOS, git-bash/WSL on Windows); steps that need a
+# tool (incus) are skipped with a note when it is absent.
+provision_drives() {
+  local prof d
+  for prof in default local production; do
+    d="$ROOT/drive/docker/$prof"
+    if [ ! -d "$d" ]; then
+      mkdir -p "$d" && echo "[run] created drive skeleton $d"
+    fi
+    if [ ! -f "$d/config.env" ]; then
+      echo "DATA_ROOT=$ROOT/state/$prof/docker" > "$d/config.env"
+      echo "[run] wrote $d/config.env"
+    fi
+  done
+  if command -v incus >/dev/null 2>&1; then
+    local ct="${SOPHIA_WWW_CONTAINER:-sophia-test2}"
+    if incus info "$ct" >/dev/null 2>&1; then
+      incus file push "$ROOT/tools/ensure_www_server.sh" \
+        "$ct/usr/local/bin/ensure_www_server.sh" >/dev/null 2>&1 || true
+      incus exec "$ct" -- sh /usr/local/bin/ensure_www_server.sh >/dev/null 2>&1 || true
+    else
+      echo "[run] incus container '$ct' not found; skipping www web server"
+    fi
+  else
+    echo "[run] incus not found; skipping www web server"
+  fi
+}
+provision_drives
+
 echo "[run] starting qwen4-engine serve (mode=$ENGINE_MODE, port=$PORT)..."
 exec "$SERVE" "$ENGINE_MODE"

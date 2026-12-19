@@ -33,6 +33,7 @@ import socket
 import subprocess
 import threading
 import time
+import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -438,6 +439,138 @@ def _tree(path, depth, cap=400):
     return rec(path, 0)
 
 
+LIVE_PORT = int(os.environ.get("SOPHIA_LIVE_PORT", "8092"))
+
+# ---- live view: proxy to a web server running inside the www container ----
+_live_cache = {"t": 0.0, "port": 0}
+_ct_ip_cache = {}
+
+
+def _www_container():
+    return os.environ.get("SOPHIA_WWW_CONTAINER", LOCAL_CT)
+
+
+def _ct_ip(ct):
+    hit = _ct_ip_cache.get(ct)
+    if hit and (time.time() - hit[0]) < 300:
+        return hit[1]
+    ip = ""
+    try:
+        r = subprocess.run(["incus", "exec", ct, "--", "hostname", "-I"],
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and r.stdout.split():
+            ip = r.stdout.split()[0]
+    except subprocess.TimeoutExpired:
+        pass
+    _ct_ip_cache[ct] = (time.time(), ip)
+    return ip
+
+
+def _live_port(ct=None):
+    """Port inside the www container serving /var/www; 0 if nothing is."""
+    ct = ct or _www_container()
+    if (time.time() - _live_cache["t"]) < 15:
+        return _live_cache["port"]
+    port = 0
+    for p in (80, 8080):
+        try:
+            r = subprocess.run(
+                ["incus", "exec", ct, "--", "curl", "-s", "-m", "2",
+                 "http://127.0.0.1:%d/.sophia-www-probe" % p],
+                capture_output=True, text=True, timeout=10)
+        except subprocess.TimeoutExpired:
+            continue
+        if r.returncode == 0 and "sophia-probe-ok" in r.stdout:
+            port = p
+            break
+    _live_cache["t"] = time.time()
+    _live_cache["port"] = port
+    return port
+
+
+def _live_ensure(ct):
+    script = REPO / "tools" / "ensure_www_server.sh"
+    r = subprocess.run(["incus", "file", "push", str(script),
+                            ct + "/usr/local/bin/ensure_www_server.sh"],
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return {"ok": False, "error": (r.stderr or r.stdout).strip()[:300]}
+    try:
+        r = subprocess.run(["incus", "exec", ct, "--", "sh",
+                                "/usr/local/bin/ensure_www_server.sh"],
+                           capture_output=True, text=True, timeout=180)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "ensure timed out"}
+    _live_cache["t"] = 0.0
+    _live_cache["port"] = 0
+    return {"ok": r.returncode == 0,
+            "out": (r.stdout or r.stderr).strip()[-300:],
+            "port": _live_port(ct)}
+
+
+class ProxyH(BaseHTTPRequestHandler):
+    def _proxy(self, method):
+        ct = _www_container()
+        port = _live_port()
+        if not port:
+            return self._fail(503, "no www server running in the container")
+        ip = _ct_ip(ct)
+        if not ip:
+            return self._fail(502, "cannot resolve container address")
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else None
+        try:
+            conn = http.client.HTTPConnection(ip, port, timeout=20)
+            conn.request(method, self.path, body=body,
+                         headers={"Host": "%s:%d" % (ip, port),
+                                  "User-Agent": "sophia-live/1"})
+            resp = conn.getresponse()
+        except OSError as e:
+            return self._fail(502, "proxy error: %s" % e)
+        self.send_response(resp.status)
+        for k, v in resp.getheaders():
+            if k.lower() in ("transfer-encoding", "connection", "keep-alive",
+                             "upgrade", "server"):
+                continue
+            self.send_header(k, v)
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        try:
+            while True:
+                chunk = resp.read(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+        except OSError:
+            pass
+        conn.close()
+
+    def _fail(self, code, msg):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.end_headers()
+        self.wfile.write(json.dumps({"error": msg}).encode())
+
+    def do_GET(self):
+        self._proxy("GET")
+
+    def do_HEAD(self):
+        self._proxy("HEAD")
+
+    def do_POST(self):
+        self._proxy("POST")
+
+    def do_PUT(self):
+        self._proxy("PUT")
+
+    def do_DELETE(self):
+        self._proxy("DELETE")
+
+    def log_message(self, fmt, *args):
+        pass
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "sandboxd/1.0"
 
@@ -469,6 +602,11 @@ class H(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlparse(self.path).path
+        if path == "/v1/live/status":
+            port = _live_port()
+            return self._json({"up": bool(port), "port": port,
+                               "ct": _www_container(),
+                               "proxy": "http://%s:%d" % (HOST, LIVE_PORT)})
         if path == "/v1/pool":
             used = len(_state["used"])
             self._json({"cidr": str(_net), "size": max(_net.num_addresses - 2, 0),
@@ -676,6 +814,8 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/v1/live/ensure":
+            return self._json(_live_ensure(_www_container()))
         if path == "/v1/fs/upload":
             return self._fs_upload()
         if path in ("/v1/fs/move", "/v1/fs/copy"):
@@ -722,6 +862,9 @@ def main():
     _load()
     srv = ThreadingHTTPServer((HOST, PORT), H)
     print(f"[sandboxd] {HOST}:{PORT} pool={POOL} net={NET} cli={DOCKER_CLI}")
+    live = ThreadingHTTPServer((HOST, LIVE_PORT), ProxyH)
+    threading.Thread(target=live.serve_forever, daemon=True).start()
+    print(f"[sandboxd] live view proxy on {HOST}:{LIVE_PORT}")
     srv.serve_forever()
 
 
