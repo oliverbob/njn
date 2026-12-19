@@ -2606,6 +2606,7 @@ $('sb-create').addEventListener('click', async () => {
 const DR_LABEL = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker' };
 function setDrive(open) {
   $('drive-panel').classList.toggle('shown', open);
+  document.body.classList.toggle('drive-on', open);
   if (open) {
     setHosting(false);
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
