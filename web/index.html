@@ -519,6 +519,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
       <div class="flex" style="gap:6px">
         <select id="md-list" class="field grow" style="font-size:12px"></select>
         <button class="btn" id="md-fetch">Fetch</button>
+        <button class="btn" id="md-detect" title="Probe local OpenAI-compatible endpoints (origin, ollama, sophia, llama.cpp)">Detect</button>
         <button class="btn" id="md-test">Test</button>
       </div>
       <div class="flex" style="gap:8px">
@@ -2033,6 +2034,30 @@ const effectiveBase = () => {
   const b = $('md-base').value.trim();
   return b || ($('md-provider').value === 'sophia' ? 'http://127.0.0.1:8003/v1' : '');
 };
+// ── local API auto-detection ──────────────────────────────────────────────
+// Probe well-known OpenAI-compatible endpoints on this machine (page origin
+// first, then ollama / sophia / llama.cpp defaults) and keep the ones that
+// answer /models. Browser CORS applies: a server that sends no
+// Access-Control-Allow-Origin is invisible to the probe; same-origin and
+// CORS-enabled servers (ollama, agentd) are always visible.
+const probeBase = async (base, ms = 1500) => {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    const res = await fetch(base.replace(/\/+$/, '') + '/models', { headers: authHeaders({}), signal: ctl.signal });
+    if (!res.ok) return { base, ok: false, models: [] };
+    const list = (await res.json()).data || [];
+    return { base, ok: true, models: list.map((m) => m.id || m.name).filter(Boolean) };
+  } catch { return { base, ok: false, models: [] }; }
+  finally { clearTimeout(timer); }
+};
+async function detectLocalApis() {
+  const seen = new Set();
+  const cands = [location.origin + '/v1', 'http://127.0.0.1:11434/v1', 'http://127.0.0.1:8003/v1', 'http://127.0.0.1:8080/v1']
+    .filter((b) => !seen.has(b) && seen.add(b));
+  const results = await Promise.all(cands.map((b) => probeBase(b)));
+  return results.filter((r) => r.ok);
+}
 async function fetchModels(quiet, preselect) {
   const base = effectiveBase().replace(/\/+$/, '');
   const sel = $('md-list');
@@ -2054,7 +2079,32 @@ async function loadModelsSheet() {
   $('md-active').textContent = (S.base || location.origin + '/v1') + (S.model ? ' · ' + S.model : '');
   $('md-base').value = S.base || location.origin + '/v1';
   $('md-provider').value = S.base ? (S.base.includes(':11434') ? 'ollama' : 'custom') : 'sophia';
+  if (!S.base) {
+    // Nothing configured yet: probe local endpoints so the dialog opens
+    // pointed at whatever is actually running on this machine.
+    const hits = await detectLocalApis();
+    if (hits.length) {
+      $('md-base').value = hits[0].base;
+      $('md-provider').value = hits[0].base.includes(':11434') ? 'ollama' : 'custom';
+      $('md-status').textContent = `detected ${hits[0].base.replace(/^https?:\/\//, '')} · ${hits[0].models.length} models`;
+    }
+  }
   await fetchModels(true, S.model);
+}
+// First run with no saved base: adopt the first local endpoint that answers
+// so chat works without any manual configuration.
+async function autoConnect() {
+  if (S.base) return;
+  const hits = await detectLocalApis();
+  if (!hits.length) return;
+  S.base = hits[0].base;
+  store.put(LS.base, S.base);
+  if (hits[0].models.length && (!S.model || !hits[0].models.includes(S.model))) {
+    S.model = hits[0].models[0];
+    store.put(LS.model, S.model);
+    const bar = $('bar-model');
+    if (bar) bar.textContent = S.model;
+  }
 }
 async function applyModel() {
   const base = effectiveBase(), model = $('md-list').value;
@@ -2204,6 +2254,15 @@ $('btn-models').addEventListener('click', () => setModels(true));
 $('md-close').addEventListener('click', () => setModels(false));
 $('sheet-models').addEventListener('click', (e) => { if (e.target === $('sheet-models')) setModels(false); });
 $('md-fetch').addEventListener('click', () => fetchModels(false));
+$('md-detect').addEventListener('click', async () => {
+  $('md-status').textContent = 'detecting…';
+  const hits = await detectLocalApis();
+  if (!hits.length) { $('md-status').textContent = 'no local OpenAI API detected'; return; }
+  $('md-base').value = hits[0].base;
+  $('md-provider').value = hits[0].base.includes(':11434') ? 'ollama' : 'custom';
+  await fetchModels(false, S.model);
+  $('md-status').textContent = 'detected: ' + hits.map((h) => h.base.replace(/^https?:\/\//, '')).join(', ');
+});
 $('md-apply').addEventListener('click', applyModel);
 $('md-save').addEventListener('click', saveProvider);
 $('md-test').addEventListener('click', testUpstream);
@@ -2359,6 +2418,7 @@ syncThemeIcon();
 paintSessions();
 paintThread();
 refreshStats();
+autoConnect();
 setInterval(() => { if (!document.hidden) refreshStats(); }, 1000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshStats(); });
 })();
