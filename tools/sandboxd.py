@@ -26,6 +26,7 @@ Tenants are isolated by the X-Sophia-Tenant header (or ?tenant=), default
 """
 import ipaddress
 import json
+import mimetypes
 import os
 import shutil
 import socket
@@ -188,6 +189,30 @@ def _pool_info():
     return {"mount": str(p), "total": du.total, "used": du.used, "free": du.free}
 
 
+def _fs_roots():
+    """drive name -> root path; only "my" is writable."""
+    roots = {"my": Path("/srv/pool")}
+    for info in _drive_profiles():
+        root = info.get("data_root")
+        if root:
+            roots[info["profile"]] = Path(root)
+    return roots
+
+
+def _fs_resolve(drive, rel):
+    roots = _fs_roots()
+    root = roots.get(drive)
+    if root is None:
+        return None, None
+    root = root.resolve()
+    full = (root / rel.lstrip("/")).resolve() if rel else root
+    try:
+        full.relative_to(root)
+    except ValueError:
+        return root, None  # escape attempt
+    return root, full
+
+
 def _profile_root(prof):
     for info in _drive_profiles():
         if info["profile"] == prof:
@@ -281,6 +306,46 @@ class H(BaseHTTPRequestHandler):
                 self._json({"error": "no such profile root: " + prof}, 404)
             else:
                 self._json({"profile": prof, "root": root, "tree": _tree(root, depth)})
+        elif path == "/v1/fs/list":
+            qs = parse_qs(urlparse(self.path).query)
+            drive = qs.get("drive", ["my"])[0]
+            rel = qs.get("path", [""])[0]
+            root, full = _fs_resolve(drive, rel)
+            if full is not None and full.is_dir():
+                entries = []
+                try:
+                    kids = sorted(full.iterdir(), key=lambda e: (not e.is_dir(), e.name.lower()))
+                except OSError as ex:
+                    self._json({"error": str(ex)}, 500)
+                    return
+                for e in kids[:500]:
+                    try:
+                        st = e.stat()
+                        entries.append({"name": e.name, "dir": e.is_dir(),
+                                        "size": st.st_size, "mtime": int(st.st_mtime)})
+                    except OSError:
+                        pass
+                self._json({"drive": drive, "path": rel, "root": str(root), "entries": entries})
+            else:
+                self._json({"error": "no such directory: " + rel}, 404)
+        elif path == "/v1/fs/file":
+            qs = parse_qs(urlparse(self.path).query)
+            root, full = _fs_resolve(qs.get("drive", ["my"])[0], qs.get("path", [""])[0])
+            if full is not None and full.is_file():
+                ctype = mimetypes.guess_type(full.name)[0] or "application/octet-stream"
+                inline = qs.get("inline", ["0"])[0] == "1"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(full.stat().st_size))
+                self.send_header("Content-Disposition",
+                                 ("inline" if qs.get("inline", ["0"])[0] == "1" else "attachment")
+                                 + '; filename="' + full.name.replace('"', "") + '"')
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                with open(full, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile, 1024 * 256)
+            else:
+                self._json({"error": "no such file"}, 404)
         elif path.endswith("/logs"):
             name = path.split("/")[-2]
             tail = parse_qs(urlparse(self.path).query).get("tail", ["50"])[0]
@@ -289,8 +354,31 @@ class H(BaseHTTPRequestHandler):
         else:
             self._json({"error": "not found"}, 404)
 
+    def _fs_upload(self):
+        qs = parse_qs(urlparse(self.path).query)
+        drive = qs.get("drive", ["my"])[0]
+        if drive != "my":
+            return self._json({"error": "uploads only to My Drive"}, 403)
+        root, d = _fs_resolve(drive, qs.get("path", [""])[0])
+        if d is None or not d.is_dir():
+            return self._json({"error": "no such directory"}, 404)
+        name = Path(qs.get("name", ["upload"])[0]).name
+        length = int(self.headers.get("Content-Length") or 0)
+        dest = d / name
+        remaining = length
+        with open(dest, "wb") as f:
+            while remaining > 0:
+                chunk = self.rfile.read(min(remaining, 1024 * 256))
+                if not chunk:
+                    break
+                f.write(chunk)
+                remaining -= len(chunk)
+        return self._json({"ok": True, "path": str(dest), "size": length})
+
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/v1/fs/upload":
+            return self._fs_upload()
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
         parts = [p for p in path.split("/") if p]
