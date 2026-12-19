@@ -2696,6 +2696,53 @@ function drRenderTabs() {
     el.append(b);
   }
 }
+/* ---- drag & drop: move items between drives, panes, and the tree ---- */
+let drDrag = null;
+function drSetDrag(e, item) {
+  drDrag = item;
+  try {
+    e.dataTransfer.setData('text/plain', JSON.stringify(item));
+    e.dataTransfer.effectAllowed = 'move';
+  } catch (err) { /* dataTransfer unavailable */ }
+}
+function drDropData(e) {
+  if (drDrag) return drDrag;
+  try { return JSON.parse(e.dataTransfer.getData('text/plain')); } catch (err) { return null; }
+}
+function drZone(el, onDrop) {
+  el.addEventListener('dragover', (e) => {
+    if (!drDrag) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    el.style.outline = '1px solid var(--link)';
+  });
+  el.addEventListener('dragleave', () => { el.style.outline = ''; });
+  el.addEventListener('drop', (e) => {
+    e.preventDefault();
+    el.style.outline = '';
+    const item = drDropData(e);
+    drDrag = null;
+    if (item) onDrop(item);
+  });
+}
+async function drMoveTo(item, drv, dirPath) {
+  const st = $('dr-status');
+  const dstPath = dirPath ? dirPath + '/' + item.name : item.name;
+  try {
+    const res = await fetch(drBase() + '/v1/fs/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: { drive: item.drv, path: item.path }, to: { drive: drv, path: dstPath } }),
+    });
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    if (st) st.textContent = 'moved ' + item.name + ' → ' + drv + ':' + dstPath;
+    drLoadTree();
+    if (drv === 'www' || item.drv === 'www') drLoadWeb();
+  } catch (e) {
+    if (st) st.textContent = 'move failed: ' + ((e && e.message) || e);
+  }
+}
 function drRow(name, drv, path, isDir, size, depth) {
   const wrap = document.createElement('div');
   const row = document.createElement('div');
@@ -2756,6 +2803,10 @@ function drRow(name, drv, path, isDir, size, depth) {
     drSelect(drv, path, name, isDir, size);
     if (isDir) open();
   });
+  row.draggable = true;
+  row.addEventListener('dragstart', (e) => drSetDrag(e, { drv, path, name, isDir, size }));
+  row.addEventListener('dragend', () => { drDrag = null; });
+  if (isDir) drZone(row, (item) => drMoveTo(item, drv, path));
   row.append(tri, ico, nm, sz);
   wrap.append(row, kids);
   wrap._expand = open;
@@ -3134,7 +3185,7 @@ function drFavs() {
         f.path = f.path.slice(0, -(f.name.length + 1));
       }
     }
-    store.put('sophia.projects', list);
+    store.set('sophia.projects', list);
     store.put('sophia.projects.fixed', true);
   }
   return list;
@@ -3151,7 +3202,7 @@ async function drLoadProjects() {
       const p = drSelItem.path || drSelItem.name;
       const list = drFavs().filter((f) => f.path !== p);
       list.push({ name: drSelItem.name, path: p, drv: drSelItem.drv });
-      store.put('sophia.projects', list);
+      store.set('sophia.projects', list);
       drLoadProjects();
     });
   } else {
@@ -3213,6 +3264,17 @@ function drSplitInit() {
 }
 function sp0(el) { return el && el.closest('aside'); }
 drSplitInit();
+/* pane drop zones: websites = move into current www dir, projects = favorite, details = select */
+drZone($('dr-pane-websites'), (item) => drMoveTo(item, 'www', drWebPath));
+drZone($('dr-pane-projects'), (item) => {
+  const list = drFavs().filter((f) => !(f.drv === item.drv && f.path === item.path));
+  list.push({ name: item.name, path: item.path, drv: item.drv });
+  store.set('sophia.projects', list);
+  drLoadProjects();
+  const st = $('dr-status');
+  if (st) st.textContent = 'saved ' + item.name + ' to projects';
+});
+drZone($('dr-pane-details'), (item) => drSelect(item.drv, item.path, item.name, item.isDir, item.size));
 function saveUi(patch) {
   let st = {};
   try { st = JSON.parse(localStorage.getItem('sophia.ui') || '{}'); } catch { st = {}; }

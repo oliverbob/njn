@@ -275,6 +275,134 @@ def _fs_resolve(drive, rel):
     return root, full
 
 
+CT_DRIVES = ("local", "production", "www")
+
+
+def _safe_rel(rel):
+    return all(seg not in ("", "..") for seg in rel.split("/")) if rel else True
+
+
+def _fs_list(drive, rel):
+    """[(name, is_dir, size)] or None when unreadable."""
+    if drive in CT_DRIVES:
+        if not _safe_rel(rel):
+            return None
+        ct, cpath = _ct_drive(drive, rel)
+        entries, err = _incus_list(ct, cpath)
+        return None if err else [(e["name"], e["dir"], e["size"]) for e in entries]
+    root, full = _fs_resolve(drive, rel or "")
+    if full is None or not full.is_dir():
+        return None
+    out = []
+    for p in sorted(full.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+        out.append((p.name, p.is_dir(), p.stat().st_size if p.is_file() else 0))
+    return out
+
+
+def _fs_isdir(drive, rel):
+    if drive in CT_DRIVES:
+        if not _safe_rel(rel):
+            return False
+        ct, cpath = _ct_drive(drive, rel)
+        r = _incus(["exec", ct, "--", "sh", "-c", 'test -d "$1"', "_", cpath])
+        return r.returncode == 0
+    root, full = _fs_resolve(drive, rel)
+    return full is not None and full.is_dir()
+
+
+def _fs_exists(drive, rel):
+    if drive in CT_DRIVES:
+        if not _safe_rel(rel):
+            return False
+        ct, cpath = _ct_drive(drive, rel)
+        r = _incus(["exec", ct, "--", "sh", "-c", 'test -e "$1"', "_", cpath])
+        return r.returncode == 0
+    root, full = _fs_resolve(drive, rel)
+    return full is not None and full.exists()
+
+
+def _fs_read_bytes(drive, rel):
+    if drive in CT_DRIVES:
+        if not _safe_rel(rel):
+            return None
+        ct, cpath = _ct_drive(drive, rel)
+        return _incus_read(ct, cpath)
+    root, full = _fs_resolve(drive, rel)
+    if full is None or not full.is_file():
+        return None
+    return full.read_bytes()
+
+
+def _fs_write_bytes(drive, rel, data):
+    if drive in CT_DRIVES:
+        if not _safe_rel(rel):
+            return False
+        ct, cpath = _ct_drive(drive, rel)
+        return _incus_write(ct, cpath, data)
+    root, full = _fs_resolve(drive, rel)
+    if full is None:
+        return False
+    full.parent.mkdir(parents=True, exist_ok=True)
+    full.write_bytes(data)
+    return True
+
+
+def _fs_mkdir(drive, rel):
+    if not rel:
+        return True
+    if drive in CT_DRIVES:
+        if not _safe_rel(rel):
+            return False
+        ct, cpath = _ct_drive(drive, rel)
+        r = _incus(["exec", ct, "--", "mkdir", "-p", cpath])
+        return r.returncode == 0
+    root, full = _fs_resolve(drive, rel)
+    if full is None:
+        return False
+    full.mkdir(parents=True, exist_ok=True)
+    return True
+
+
+def _fs_delete(drive, rel, is_dir):
+    if drive in CT_DRIVES:
+        if not _safe_rel(rel):
+            return False
+        ct, cpath = _ct_drive(drive, rel)
+        r = _incus(["exec", ct, "--", "sh", "-c", 'rm -rf -- "$1"', "_", cpath])
+        return r.returncode == 0
+    root, full = _fs_resolve(drive, rel)
+    if full is None:
+        return False
+    if is_dir:
+        shutil.rmtree(full, ignore_errors=True)
+    elif full.exists():
+        full.unlink()
+    return True
+
+
+def _fs_copy_tree(sd, sp, dd, dp):
+    """Recursively copy sp into dd/dp. Returns an error string or None."""
+    entries = _fs_list(sd, sp)
+    if entries is None:
+        return "source unreadable: " + sd + ":" + (sp or "/")
+    for name, is_dir, _size in entries:
+        srel = sp + "/" + name if sp else name
+        drel = dp + "/" + name if dp else name
+        if is_dir:
+            if not _fs_mkdir(dd, drel):
+                return "cannot create directory: " + drel
+            err = _fs_copy_tree(sd, srel, dd, drel)
+            if err:
+                return err
+        else:
+            data = _fs_read_bytes(sd, srel)
+            if data is None:
+                return "cannot read: " + srel
+            if not _fs_write_bytes(dd, drel, data):
+                return "cannot write: " + drel
+    return None
+
+
 def _profile_root(prof):
     for info in _drive_profiles():
         if info["profile"] == prof:
@@ -504,10 +632,54 @@ class H(BaseHTTPRequestHandler):
                 remaining -= len(chunk)
         return self._json({"ok": True, "path": str(dest), "size": length})
 
+    def _fs_transfer(self, move):
+        """POST /v1/fs/move|copy — {from:{drive,path}, to:{drive,path}}."""
+        n = int(self.headers.get("Content-Length") or 0)
+        try:
+            body = json.loads(self.rfile.read(n) or b"{}")
+        except ValueError:
+            return self._json({"error": "bad json"}, 400)
+        src = body.get("from") or {}
+        dst = body.get("to") or {}
+        sd = src.get("drive") or ""
+        dd = dst.get("drive") or ""
+        sp = (src.get("path") or "").strip("/")
+        dp = (dst.get("path") or "").strip("/")
+        drives = {"my", "mycomputer", "sites", "local", "production", "www"}
+        if sd not in drives or dd not in drives:
+            return self._json({"error": "unknown drive"}, 400)
+        if not _safe_rel(sp) or not _safe_rel(dp):
+            return self._json({"error": "bad path"}, 400)
+        if not sp:
+            return self._json({"error": "cannot move a drive root"}, 400)
+        if not _fs_exists(sd, sp):
+            return self._json({"error": "source not found"}, 404)
+        src_is_dir = _fs_isdir(sd, sp)
+        if sd == dd and src_is_dir and (dp == sp or dp.startswith(sp + "/")):
+            return self._json({"error": "cannot move a folder into itself"}, 400)
+        if _fs_exists(dd, dp):
+            return self._json({"error": "destination exists"}, 409)
+        if src_is_dir:
+            if not _fs_mkdir(dd, dp):
+                return self._json({"error": "cannot create destination"}, 500)
+            err = _fs_copy_tree(sd, sp, dd, dp)
+        else:
+            data = _fs_read_bytes(sd, sp)
+            if data is None:
+                return self._json({"error": "cannot read source"}, 500)
+            err = None if _fs_write_bytes(dd, dp, data) else "write failed"
+        if err:
+            return self._json({"error": err}, 500)
+        if move and not _fs_delete(sd, sp, src_is_dir):
+            return self._json({"error": "copied but failed to remove source"}, 500)
+        return self._json({"ok": True, "moved": move, "from": sd + ":" + sp, "to": dd + ":" + dp})
+
     def do_POST(self):
         path = urlparse(self.path).path
         if path == "/v1/fs/upload":
             return self._fs_upload()
+        if path in ("/v1/fs/move", "/v1/fs/copy"):
+            return self._fs_transfer(path.endswith("move"))
         n = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(n) or b"{}")
         parts = [p for p in path.split("/") if p]
