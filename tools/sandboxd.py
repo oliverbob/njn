@@ -201,8 +201,8 @@ def _fs_roots():
     """drive name -> root path; only "my" is writable."""
     roots = {"my": Path("/srv/pool"),
              "mycomputer": Path(os.environ.get("SOPHIA_MYCOMPUTER_ROOT", str(Path.home()))),
-             "sites": Path(os.environ.get("SOPHIA_SITES_ROOT", str(Path.home() / "sites"))),
-             "www": Path(os.environ.get("SOPHIA_WWW_ROOT", "/var/www"))}
+             "sites": Path(os.environ.get("SOPHIA_SITES_ROOT", str(Path.home() / "sites")))
+    }
     for info in _drive_profiles():
         root = info.get("data_root")
         if root:
@@ -217,6 +217,14 @@ PROD_CT = os.environ.get("SOPHIA_PROD_CONTAINER", "sophia-test3")
 
 def _ct_for(drive):
     return LOCAL_CT if drive == "local" else PROD_CT
+
+
+def _ct_drive(drive, rel):
+    """(container, container-path) for the incus-backed drives."""
+    ct = {"local": LOCAL_CT, "production": PROD_CT,
+          "www": os.environ.get("SOPHIA_WWW_CONTAINER", LOCAL_CT)}[drive]
+    base = "/var/www" if drive == "www" else ""
+    return ct, (base + rel if rel else base)
 
 
 def _incus(args, data=None, timeout=60):
@@ -363,12 +371,13 @@ class H(BaseHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             drive = qs.get("drive", ["my"])[0]
             rel = qs.get("path", [""])[0]
-            if drive in ("local", "production"):
-                entries, err = _incus_list(_ct_for(drive), rel or "/")
+            if drive in ("local", "production", "www"):
+                ct, cpath = _ct_drive(drive, rel or "")
+                entries, err = _incus_list(ct, cpath)
                 if entries is None:
                     self._json({"error": err}, 404)
                 else:
-                    self._json({"drive": drive, "path": rel, "root": "incus:" + _ct_for(drive),
+                    self._json({"drive": drive, "path": rel, "root": "incus:" + ct,
                                 "entries": entries})
                 return
             root, full = _fs_resolve(drive, rel)
@@ -398,8 +407,9 @@ class H(BaseHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             drive = qs.get("drive", ["my"])[0]
             rel = qs.get("path", [""])[0]
-            if drive in ("local", "production"):
-                data = _incus_read(_ct_for(drive), rel)
+            if drive in ("local", "production", "www"):
+                ct, cpath = _ct_drive(drive, rel)
+                data = _incus_read(ct, cpath)
                 if data is None:
                     self._json({"error": "no such file"}, 404)
                     return
@@ -442,12 +452,13 @@ class H(BaseHTTPRequestHandler):
     def _fs_upload(self):
         qs = parse_qs(urlparse(self.path).query)
         drive = qs.get("drive", ["my"])[0]
-        if drive in ("local", "production"):
+        if drive in ("local", "production", "www"):
             name = Path(qs.get("name", ["upload"])[0]).name
             rel = (qs.get("path", [""])[0] or "").rstrip("/") + "/" + name
             length = int(self.headers.get("Content-Length") or 0)
             data = self.rfile.read(length)
-            ok = _incus_write(_ct_for(drive), rel, data)
+            ct, cpath = _ct_drive(drive, rel)
+            ok = _incus_write(ct, cpath, data)
             return self._json({"ok": ok, "path": rel} if ok else {"error": "write failed"},
                               200 if ok else 500)
         if drive not in ("my", "mycomputer", "sites", "www"):
