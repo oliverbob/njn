@@ -267,10 +267,8 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 .qsend.is-stop .stopico{display:block}
 
 .sheetwrap{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0 / .55)}
-#host-panel{position:fixed;top:0;right:0;height:100%;width:340px;max-width:85vw;background:var(--card);border-left:1px solid var(--edge);z-index:60;display:flex;flex-direction:column;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
-#host-panel.hide{display:none}
-#drive-panel{position:fixed;top:0;right:0;bottom:0;width:340px;max-width:88vw;z-index:55;display:flex;flex-direction:column;background:var(--paper);border-left:1px solid var(--edge);transform:translateX(105%);transition:transform .18s ease;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
-#drive-panel.shown{transform:none}
+#host-panel,#drive-panel{position:fixed;top:0;right:0;height:100%;width:340px;max-width:88vw;z-index:60;display:flex;flex-direction:column;background:var(--paper);border-left:1px solid var(--edge);transform:translateX(105%);transition:transform .18s ease;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
+#host-panel.shown,#drive-panel.shown{transform:none}
 #rightnav{position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:45;display:flex;flex-direction:column;gap:2px;padding:6px 4px;background:var(--card);border:1px solid var(--edge);border-right:0;border-radius:10px 0 0 10px}
 #rightnav button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 7px;font-size:9.5px;letter-spacing:.02em;color:var(--ink2);background:none;border:0;border-radius:7px;cursor:pointer}
 #rightnav button:hover{color:var(--ink);background:var(--card2)}
@@ -292,6 +290,13 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
   body.rail-off .shell{grid-template-columns:1fr}
   body.rail-off .rail{display:none}
   .rail{position:static;transform:none;width:auto;border-right:1px solid var(--edge)}
+  #host-panel,#drive-panel{position:static;height:auto;width:auto;max-width:none;transform:none;transition:none;box-shadow:none;display:none;z-index:auto}
+  body.host-on #host-panel{display:flex}
+  body.drive-on #drive-panel{display:flex}
+  body.host-on .shell{grid-template-columns:272px 1fr 360px}
+  body.drive-on .shell{grid-template-columns:272px 1fr 340px}
+  body.rail-off.host-on .shell{grid-template-columns:1fr 360px}
+  body.rail-off.drive-on .shell{grid-template-columns:1fr 340px}
   .scrim{display:none!important}
   .bar{padding-inline:24px}
   .pop{right:24px}
@@ -488,6 +493,38 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
       </div>
     </footer>
   </div>
+<aside id="host-panel" aria-label="Hosting details">
+  <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
+    <span class="lbl">Hosting</span>
+    <button class="btn plain" id="host-close" aria-label="Close hosting panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+  </div>
+  <div style="padding:12px;display:flex;flex-direction:column;gap:14px;overflow:auto">
+    <section><div class="lbl" style="margin-bottom:6px">My drive</div>
+      <div id="host-mine" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
+    </section>
+    <section><div class="lbl" style="margin-bottom:6px">Drive</div>
+      <div id="host-drive" style="display:flex;flex-direction:column;gap:6px"></div>
+    </section>
+    <section><div class="lbl" style="margin-bottom:6px">Pool</div>
+      <div id="host-pool" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
+    </section>
+    <button class="btn" id="host-refresh">Refresh</button>
+  </div>
+</aside>
+<aside id="drive-panel" aria-label="Drive">
+  <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
+    <span class="lbl">Drive</span>
+    <button class="btn plain" id="dr-close" aria-label="Close drive panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+  </div>
+  <div style="padding:12px;display:flex;flex-direction:column;gap:12px;overflow:auto">
+    <div id="dr-list" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="flex" style="gap:6px;align-items:center">
+      <button class="btn" id="dr-howto">how-to</button>
+      <span class="num faint" id="dr-status" style="font-size:11px"></span>
+    </div>
+    <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:40vh;overflow:auto;margin:0;white-space:pre-wrap"></pre>
+  </div>
+</aside>
 </div>
 <div class="scrim hide" id="scrim"></div>
 
@@ -515,24 +552,6 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
   <button id="rn-drive" title="Drive"><svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="7" cy="7" r="1.4" fill="currentColor"/></svg><span>Drive</span></button>
   <button id="rn-hosting" title="Hosting details"><svg width="14" height="14" viewBox="0 0 14 14"><rect x="2" y="2.5" width="10" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="8" width="10" height="4" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg><span>Hosting</span></button>
 </nav>
-<aside id="host-panel" class="hide" aria-label="Hosting details">
-  <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
-    <span class="lbl">Hosting</span>
-    <button class="btn plain" id="host-close" aria-label="Close hosting panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-  </div>
-  <div style="padding:12px;display:flex;flex-direction:column;gap:14px;overflow:auto">
-    <section><div class="lbl" style="margin-bottom:6px">My drive</div>
-      <div id="host-mine" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
-    </section>
-    <section><div class="lbl" style="margin-bottom:6px">Drive</div>
-      <div id="host-drive" style="display:flex;flex-direction:column;gap:6px"></div>
-    </section>
-    <section><div class="lbl" style="margin-bottom:6px">Pool</div>
-      <div id="host-pool" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
-    </section>
-    <button class="btn" id="host-refresh">Refresh</button>
-  </div>
-</aside>
 <div class="sheetwrap hide" id="sheet-sandboxes" role="dialog" aria-modal="true">
   <div class="sheet">
     <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
@@ -559,20 +578,6 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
     </div>
   </div>
 </div>
-<aside id="drive-panel" aria-label="Drive">
-  <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
-    <span class="lbl">Drive</span>
-    <button class="btn plain" id="dr-close" aria-label="Close drive panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-  </div>
-  <div style="padding:12px;display:flex;flex-direction:column;gap:12px;overflow:auto">
-    <div id="dr-list" style="display:flex;flex-direction:column;gap:8px"></div>
-    <div class="flex" style="gap:6px;align-items:center">
-      <button class="btn" id="dr-howto">how-to</button>
-      <span class="num faint" id="dr-status" style="font-size:11px"></span>
-    </div>
-    <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:40vh;overflow:auto;margin:0;white-space:pre-wrap"></pre>
-  </div>
-</aside>
 <div class="sheetwrap hide" id="sheet-models" role="dialog" aria-modal="true">
   <div class="sheet">
     <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
@@ -2480,8 +2485,8 @@ document.addEventListener('keydown', (e) => {
     else if (!$('sheet-connect').classList.contains('hide')) setConnect(false);
     else if (!$('sheet-models').classList.contains('hide')) setModels(false);
     else if (!$('sheet-sandboxes').classList.contains('hide')) setSandboxes(false);
-    else if (!$('host-panel').classList.contains('hide')) setHosting(false);
-    else if ($('drive-panel').classList.contains('shown')) setDrive(false);
+    else if (document.body.classList.contains('host-on')) setHosting(false);
+    else if (document.body.classList.contains('drive-on')) setDrive(false);
     else if (!$('logs-pop').classList.contains('hide')) setLogs(false);
     else if (!$('params-pop').classList.contains('hide')) openParams(false);
     else closeRail();
@@ -2588,9 +2593,9 @@ $('sb-create').addEventListener('click', async () => {
 /* ---- drive profiles (agentd /v1/drive) ---- */
 function setDrive(open) {
   $('drive-panel').classList.toggle('shown', open);
+  document.body.classList.toggle('drive-on', open);
   if (open) {
-    $('host-panel').classList.add('hide');
-    store.put('sophia.hostpanel', '');
+    setHosting(false);
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
     drRefresh();
   }
@@ -2636,10 +2641,10 @@ $('dr-howto').addEventListener('click', async () => {
 });
 /* ---- hosting panel (right drawer) ---- */
 function setHosting(open) {
-  if (open) $('drive-panel').classList.remove('shown');
-  $('host-panel').classList.toggle('hide', !open);
+  $('host-panel').classList.toggle('shown', open);
+  document.body.classList.toggle('host-on', open);
   store.put('sophia.hostpanel', open ? '1' : '');
-  if (open) hostRefresh();
+  if (open) { setDrive(false); hostRefresh(); }
 }
 function hostRow(p) {
   const pct = p.total ? Math.round((p.used / p.total) * 100) : 0;
