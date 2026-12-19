@@ -13,6 +13,94 @@ fn base_start(base: &str) -> bool {
     base.starts_with("http://") || base.starts_with("https://")
 }
 
+// ── self-reference detection ────────────────────────────────────────────────
+// The harness may legitimately be configured with its own address as upstream
+// (the default). Rather than proxying requests back into itself, inference is
+// routed to the first reachable standard OpenAI-compatible endpoint.
+
+static SELF_PORT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(0);
+static RESOLVED: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+    std::sync::OnceLock::new();
+
+pub fn set_self_port(port: u16) {
+    SELF_PORT.store(port, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn origin_port(base: &str) -> Option<u16> {
+    let (rest, default) = if let Some(r) = base.strip_prefix("http://") {
+        (r, 80)
+    } else if let Some(r) = base.strip_prefix("https://") {
+        (r, 443)
+    } else {
+        return None;
+    };
+    let hostport = rest.split(['/', '?']).next().unwrap_or("");
+    if let Some((_, p)) = hostport.rsplit_once(':') {
+        return p.parse().ok();
+    }
+    Some(default)
+}
+
+/// True when `base` points back at this server's listen port.
+pub fn is_self(base: &str) -> bool {
+    let self_port = SELF_PORT.load(std::sync::atomic::Ordering::Relaxed);
+    self_port != 0 && origin_port(base) == Some(self_port)
+}
+
+/// Ordered OpenAI-compatible endpoints to try when the configured upstream is
+/// this server itself: env override first, then the usual local defaults.
+fn candidates() -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(env) = std::env::var("SOPHIA_INFER_ENDPOINTS") {
+        for part in env.split(',') {
+            let part = part.trim();
+            if !part.is_empty() {
+                out.push(part.to_string());
+            }
+        }
+    }
+    for default in [
+        "http://127.0.0.1:8003/v1",
+        "http://127.0.0.1:11434/v1",
+        "http://127.0.0.1:1234/v1",
+        "http://127.0.0.1:8080/v1",
+    ] {
+        out.push(default.to_string());
+    }
+    out.dedup();
+    out
+}
+
+async fn probe(base: &str) -> bool {
+    match client(3).get(format!("{base}/models")).send().await {
+        Ok(resp) => resp.status().is_success(),
+        Err(_) => false,
+    }
+}
+
+/// Effective inference base: a configured base that points back at this server
+/// (the default configuration) is replaced by the first reachable standard
+/// OpenAI-compatible endpoint; the winner is cached.
+pub async fn resolve(base: &str) -> Option<String> {
+    if !is_self(base) {
+        return Some(base.to_string());
+    }
+    let cache = RESOLVED.get_or_init(|| std::sync::Mutex::new(None));
+    if let Some(cached) = cache.lock().expect("resolve lock").clone() {
+        return Some(cached);
+    }
+    for candidate in candidates() {
+        if is_self(&candidate) {
+            continue;
+        }
+        if probe(&candidate).await {
+            *cache.lock().expect("resolve lock") = Some(candidate.clone());
+            return Some(candidate);
+        }
+    }
+    None
+}
+
 fn client(timeout_s: u64) -> reqwest::Client {
     let mut builder = reqwest::Client::builder();
     if timeout_s > 0 {
@@ -59,7 +147,13 @@ pub async fn stream_chat(st: std::sync::Arc<State>, body: serde_json::Value, aut
         crate::state::Cfg { base: guard.base.clone(), model: guard.model.clone(), key: guard.key.clone() }
     };
     let key = auth.filter(|a| !a.is_empty()).unwrap_or(cfg.key.clone());
-    let mut req = client(0).post(format!("{}/chat/completions", cfg.base)).json(&body);
+    let base = match resolve(&cfg.base).await {
+        Some(b) => b,
+        None => {
+            return json_res_with_status(serde_json::json!({"error": "no OpenAI-compatible backend found (upstream points at this server)"}), 502)
+        }
+    };
+    let mut req = client(0).post(format!("{}/chat/completions", base)).json(&body);
     if !key.is_empty() {
         req = req.bearer_auth(key);
     }

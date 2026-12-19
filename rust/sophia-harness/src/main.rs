@@ -274,7 +274,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if path == "/v1/upstream" {
             return json_res(json!({"upstream": cfg.base, "model": cfg.model, "key_set": !cfg.key.is_empty()}));
         }
-        let base = if path == "/v1/upstream/models" {
+        let base0 = if path == "/v1/upstream/models" {
             match query_param(&parts.uri, "base") {
                 Some(base) if upstream::usable_base(&base) => base,
                 Some(_) => return with_status(json!({"error": "bad base url"}), 400),
@@ -282,6 +282,12 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
         } else {
             cfg.base.clone()
+        };
+        let base = match upstream::resolve(&base0).await {
+            Some(b) => b,
+            None => {
+                return with_status(json!({"error": "no OpenAI-compatible backend found (upstream points at this server)"}), 502)
+            }
         };
         let key = if path == "/v1/upstream/models" {
             auth_header(&parts.headers).unwrap_or(cfg.key.clone())
@@ -308,6 +314,10 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if !upstream::usable_base(base) {
             return with_status(json!({"error": "bad base url"}), 400);
         }
+        let base = match upstream::resolve(base).await {
+            Some(b) => b,
+            None => return with_status(json!({"error": "no OpenAI-compatible backend found (upstream points at this server)"}), 502),
+        };
         let key = body.get("key").and_then(Value::as_str).unwrap_or("").to_string();
         let mut model = body.get("model").and_then(Value::as_str).unwrap_or("").to_string();
         if model.is_empty() {
@@ -318,7 +328,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             probe["model"] = json!(model);
         }
         let started = std::time::Instant::now();
-        let reply = upstream::chat_once(base, &key, &probe, &st.prompt_tokens).await;
+        let reply = upstream::chat_once(&base, &key, &probe, &st.prompt_tokens).await;
         let ms = started.elapsed().as_secs_f64() * 1000.0;
         let ok = match &reply {
             Some(r) => !r.as_object().is_some_and(|o| o.contains_key("error")),
@@ -344,12 +354,14 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         }
         let (up_port, up_host) = split_host_port(base);
         let self_reference = up_port == Some(st.port) && up_host.as_deref().is_some_and(|h| st.own_ips.iter().any(|ip| ip == h));
-        if self_reference {
-            return with_status(json!({"error": "refusing to use this server as its own upstream (infinite recursion)"}), 400);
-        }
-        let probe = reqwest_client().get(format!("{base}/models")).send().await;
-        if probe.is_err() {
-            return with_status(json!({"error": format!("upstream unreachable: {base}")}), 400);
+        // Self-as-upstream is allowed: it is the default configuration, and
+        // upstream::resolve() routes inference to a real OpenAI-compatible API.
+        // Only probe reachability when the base points somewhere else.
+        if !self_reference {
+            let probe = reqwest_client().get(format!("{base}/models")).send().await;
+            if probe.is_err() {
+                return with_status(json!({"error": format!("upstream unreachable: {base}")}), 400);
+            }
         }
         {
             let mut cfg = st.cfg.lock().expect("cfg lock");
@@ -458,8 +470,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else if !args.upstream.is_empty() {
         args.upstream
     } else {
-        "http://127.0.0.1:11434/v1".to_string()
+        // default: this server itself; upstream::resolve() detects the
+        // self-reference and routes inference to a real OpenAI-compatible API
+        format!("http://127.0.0.1:{}/v1", args.port)
     };
+    upstream::set_self_port(args.port);
     let model = if !file_model.is_empty() { file_model } else { args.model };
 
     let st = Arc::new(State {

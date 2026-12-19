@@ -252,8 +252,15 @@ pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Ch
             if !cfg.model.is_empty() {
                 up["model"] = json!(cfg.model);
             }
-            let Some(reply) = chat_once(&cfg.base, &cfg.key, &up, &st.prompt_tokens).await else {
-                emit!("error", json!({"message": format!("upstream chat failed ({})", cfg.base)}));
+            let base = match crate::upstream::resolve(&cfg.base).await {
+                Some(b) => b,
+                None => {
+                    emit!("error", json!({"message": "no OpenAI-compatible backend found (upstream points at this server)"}));
+                    break "error";
+                }
+            };
+            let Some(reply) = chat_once(&base, &cfg.key, &up, &st.prompt_tokens).await else {
+                emit!("error", json!({"message": format!("upstream chat failed ({})", base)}));
                 break "error";
             };
             if let Some(u) = reply.get("usage").and_then(Value::as_object) {
