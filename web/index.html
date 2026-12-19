@@ -2663,8 +2663,8 @@ function drRow(name, drv, path, isDir, size, depth) {
   row.addEventListener('mouseenter', () => { row.style.background = 'var(--card2)'; });
   row.addEventListener('mouseleave', () => { row.style.background = ''; });
   const tri = document.createElement('span');
-  tri.style.cssText = 'width:10px;flex:none;font-size:9px;color:var(--ink2)';
-  tri.textContent = isDir ? '▸' : '';
+  tri.style.cssText = 'width:10px;flex:none;font-size:10px;color:var(--ink2);transition:transform .12s ease';
+  tri.textContent = isDir ? '❯' : '';
   const ico = document.createElement('span');
   ico.style.cssText = 'flex:none;font-size:11px';
   ico.textContent = isDir ? '📁' : '📄';
@@ -2709,7 +2709,7 @@ function drRow(name, drv, path, isDir, size, depth) {
     }
     const isOpen = kids.style.display !== 'none';
     kids.style.display = isOpen ? 'none' : '';
-    tri.textContent = isOpen ? '▸' : '▼';
+    tri.style.transform = isOpen ? '' : 'rotate(90deg)';
     if (isDir) ico.textContent = isOpen ? '📁' : '📂';
   };
   row.addEventListener('click', () => { if (isDir) open(); else drOpenFile(drv, path, name); });
