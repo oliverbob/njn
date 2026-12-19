@@ -522,6 +522,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
         <option value="my">My Drive — shared files</option>
         <option value="local">Local Docker — this machine</option>
         <option value="production">Production Docker — server</option>
+        <option value="mycomputer">My computer — my files</option>
       </select>
       <button class="btn" id="dr-refresh" title="Reload tree">Refresh</button>
     </div>
@@ -2603,7 +2604,7 @@ $('sb-create').addEventListener('click', async () => {
 });
 
 /* ---- drive browser (sandboxd /v1/fs/*) — VS-style tree ---- */
-const DR_LABEL = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker' };
+const DR_LABEL = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker', mycomputer: 'My computer' };
 function setDrive(open) {
   $('drive-panel').classList.toggle('shown', open);
   document.body.classList.toggle('drive-on', open);
@@ -2698,7 +2699,7 @@ async function drOpenFile(path, name) {
 async function drLoadTree() {
   const el = $('dr-tree');
   el.textContent = '';
-  const label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker' }[$('dr-drive').value] || $('dr-drive').value;
+  const label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker', mycomputer: 'My computer' }[$('dr-drive').value] || $('dr-drive').value;
   const root = drRow(label, '', true, null, 0);
   el.append(root);
   root._expand();
@@ -2714,10 +2715,13 @@ async function drMeter() {
     if (drv === 'my') {
       if (!data.pool) { $('dr-meter').textContent = 'My Drive is not mounted on this machine.'; return; }
       used = data.pool.used; total = data.pool.total; label = 'My Drive';
+    } else if (drv === 'mycomputer') {
+      if (!data.home) { $('dr-meter').textContent = 'My computer drive unavailable.'; return; }
+      used = data.home.used; total = data.home.total; label = 'My computer';
     } else {
       const p = (data.profiles || []).find((x) => x.profile === drv);
       if (!p) { $('dr-meter').textContent = 'No such drive.'; return; }
-      used = p.used; total = p.total; label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker' }[drv] || drv;
+      used = p.used; total = p.total; label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker', mycomputer: 'My computer' }[drv] || drv;
     }
     const pct = total ? Math.round((used / total) * 100) : 0;
     $('dr-meter').textContent = label + ': ' + fmtGB(used) + ' of ' + fmtGB(total) + ' used (' + pct + '%)';

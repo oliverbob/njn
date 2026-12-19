@@ -181,6 +181,14 @@ def _drive_profiles():
     return out
 
 
+def _home_info():
+    p = Path(os.environ.get("SOPHIA_MYCOMPUTER_ROOT", str(Path.home())))
+    if not p.is_dir():
+        return None
+    du = shutil.disk_usage(str(p))
+    return {"root": str(p), "total": du.total, "used": du.used, "free": du.free}
+
+
 def _pool_info():
     p = Path("/srv/pool")
     if not p.is_dir():
@@ -191,7 +199,8 @@ def _pool_info():
 
 def _fs_roots():
     """drive name -> root path; only "my" is writable."""
-    roots = {"my": Path("/srv/pool")}
+    roots = {"my": Path("/srv/pool"),
+             "mycomputer": Path(os.environ.get("SOPHIA_MYCOMPUTER_ROOT", str(Path.home())))}
     for info in _drive_profiles():
         root = info.get("data_root")
         if root:
@@ -286,7 +295,8 @@ class H(BaseHTTPRequestHandler):
         elif path == "/v1/sandboxes":
             self._json({"sandboxes": _boxes_for(self._tenant())})
         elif path == "/v1/drive":
-            self._json({"profiles": _drive_profiles(), "pool": _pool_info()})
+            self._json({"profiles": _drive_profiles(), "pool": _pool_info(),
+                        "home": _home_info()})
         elif path == "/v1/drive/instructions":
             prof = Path(parse_qs(urlparse(self.path).query).get("profile", ["local"])[0]).name
             f = DOCKER_DIR / prof / "README.md"
@@ -357,7 +367,7 @@ class H(BaseHTTPRequestHandler):
     def _fs_upload(self):
         qs = parse_qs(urlparse(self.path).query)
         drive = qs.get("drive", ["my"])[0]
-        if drive != "my":
+        if drive not in ("my", "mycomputer"):
             return self._json({"error": "uploads only to My Drive"}, 403)
         root, d = _fs_resolve(drive, qs.get("path", [""])[0])
         if d is None or not d.is_dir():
