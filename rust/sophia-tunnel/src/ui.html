@@ -212,12 +212,33 @@ td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)
 #twofaQr img,#twofaQr canvas{display:block}
 #twofaUri{font:10.5px var(--mono);color:var(--ink3);word-break:break-all;margin-bottom:12px}
 
-/* console modal */
-#consoleModal .sheet{max-width:920px;height:72vh;display:flex;flex-direction:column;padding:0;overflow:hidden}
-.termhead{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--edge);flex:none}
-.termhead .lbl{letter-spacing:.12em}
-#term{flex:1;min-height:0;background:var(--code);overflow:hidden}
-#term .xterm-viewport{overflow-y:auto}
+/* console — multi-session, gntl-style chrome */
+#consoleModal .console-modal{background:var(--card);border:1px solid var(--edge2);border-radius:14px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 16px 48px rgb(0 0 0/.45);width:min(1100px,100%);height:min(84vh,860px)}
+#consoleModal .console-modal.maximized{width:100%;height:100%;border-radius:10px}
+#consoleModal .console-modal:fullscreen{width:100vw;height:100vh;border-radius:0}
+.console-header{height:50px;border-bottom:1px solid var(--edge);background:var(--card2);display:flex;align-items:center;justify-content:space-between;padding:0 8px 0 14px;flex:none}
+.console-title{font:700 15px var(--mono);color:var(--ink);letter-spacing:-.01em}
+.console-controls{display:flex;align-items:center;gap:4px}
+.cbtn{width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:var(--ink2);border-radius:7px;cursor:pointer}
+.cbtn:hover{background:var(--card);color:var(--ink)}
+.console-tabs{display:flex;align-items:center;gap:6px;overflow-x:auto;border-bottom:1px solid var(--edge);background:var(--card);padding:8px 10px;flex:none}
+.console-tab{min-width:0;display:inline-flex;align-items:center;border:1px solid var(--edge);border-radius:8px;overflow:hidden;background:var(--card2);flex:none}
+.console-tab.is-active{border-color:var(--link)}
+.console-tab.is-minimized{opacity:.72}
+.console-tab-main{border:0;background:transparent;color:var(--ink);font:12.5px var(--mono);padding:7px 10px;cursor:pointer;max-width:180px;text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+.console-tab-main:hover{background:var(--card)}
+.console-tab-close{border:0;border-left:1px solid var(--edge);background:transparent;color:var(--ink3);width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px;line-height:1}
+.console-tab-close:hover{color:var(--ink);background:var(--card)}
+.console-body{flex:1;min-height:0;position:relative;background:#0b0c0e}
+.console-term{position:absolute;inset:0;padding:6px 4px 2px 10px}
+.console-term .xterm{height:100%}
+.console-term .xterm-viewport{overflow-y:auto}
+.console-stack{position:fixed;right:12px;bottom:12px;z-index:120;display:flex;flex-direction:column-reverse;align-items:flex-end;gap:8px;max-width:calc(100vw - 24px)}
+.console-chip{display:inline-flex;align-items:center;border:1px solid var(--edge2);background:var(--card);border-radius:10px;box-shadow:0 8px 20px rgb(0 0 0/.35);overflow:hidden}
+.console-chip-main{border:0;background:transparent;color:var(--ink);padding:8px 10px;font:600 12.5px var(--mono);cursor:pointer;max-width:210px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.console-chip-main:hover{background:var(--card2)}
+.console-chip-close{border:0;border-left:1px solid var(--edge);background:transparent;color:var(--ink3);width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px}
+.console-chip-close:hover{color:var(--ink);background:var(--card2)}
 
 @media (max-width:720px){
   .bar{flex-wrap:wrap;height:auto;padding:8px 12px;row-gap:8px}
@@ -461,16 +482,23 @@ td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)
 
 <!-- ============ console ============ -->
 <div class="sheetwrap" id="consoleModal" role="dialog" aria-modal="true" aria-label="Console">
-  <div class="sheet">
-    <div class="termhead">
-      <span class="lbl">console — shell on this machine</span>
-      <button class="btn icon" id="consoleClose" aria-label="Close">
-        <svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-      </button>
-    </div>
-    <div id="term"></div>
+  <div class="console-modal" id="consoleModalEl">
+    <header class="console-header">
+      <div class="console-title" id="consoleTitle">_&lt; Console</div>
+      <div class="console-controls">
+        <button class="cbtn" id="consoleNew" title="New session" aria-label="New session"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <button class="cbtn" id="consoleMin" title="Minimize" aria-label="Minimize console"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+        <button class="cbtn" id="consoleMax" title="Maximize" aria-label="Maximize console"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="1.8" stroke="currentColor" stroke-width="1.8"/></svg></button>
+        <button class="cbtn" id="consoleWin" title="Window mode" aria-label="Window mode"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="5" y="7" width="14" height="10" rx="1.8" stroke="currentColor" stroke-width="1.8"/><path d="M5 10h14" stroke="currentColor" stroke-width="1.8"/></svg></button>
+        <button class="cbtn" id="consoleFull" title="Full screen" aria-label="Full screen"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5H5v4M15 5h4v4M9 19H5v-4M15 19h4v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <button class="cbtn" id="consoleClose" title="Close" aria-label="Close console"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></button>
+      </div>
+    </header>
+    <div class="console-tabs" id="consoleTabs" role="tablist" aria-label="Console sessions"></div>
+    <div class="console-body" id="consoleBody"></div>
   </div>
 </div>
+<div class="console-stack" id="consoleStack" style="display:none"></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -763,30 +791,162 @@ $("tunnels").addEventListener("click", async (e) => {
   } catch (e2) { alert("cannot reach the dashboard"); }
 });
 
-/* ---------- console (web terminal) ---------- */
-let term = null, termWs = null;
-$("consoleBtn").onclick = async () => {
-  $("consoleModal").classList.add("show");
-  if (term) return;
-  await loadScript("https://cdn.jsdelivr.net/npm/@xterm/xterm@5/lib/xterm.min.js");
-  await loadScript("https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10/lib/addon-fit.min.js");
-  await loadCss("https://cdn.jsdelivr.net/npm/@xterm/xterm@5/lib/xterm.min.css");
-  if (!window.Terminal) { $("term").innerHTML = '<p class="empty">xterm.js could not load (offline?).</p>'; return; }
-  term = new window.Terminal({ convertEol: true });
-  const fit = window.FitAddon ? new window.FitAddon() : null;
-  if (fit) term.loadAddon(fit);
-  term.open($("term"));
-  if (fit) setTimeout(fit.fit, 50);
+/* ---------- console (multi-session web terminal) ----------
+   Modeled on the gntl console: a title bar with window controls, a tab
+   strip, and one live terminal per session. Inactive sessions stay in the
+   DOM (hidden, not removed) so their shell/pty keeps running — same idea as
+   gntl hiding rather than swapping its iframes. Each session owns its own
+   WebSocket, and the backend spawns one pty per connection. */
+let consoleSessions = [];   // {id, title, el, term, fit, ws, minimized}
+let activeSessionId = null;
+let consoleCounter = 0;
+
+function loadXterm() {
+  if (!window.__xtermLoading) {
+    window.__xtermLoading = (async () => {
+      await loadScript("https://cdn.jsdelivr.net/npm/@xterm/xterm@5/lib/xterm.min.js");
+      await loadScript("https://cdn.jsdelivr.net/npm/@xterm/addon-fit@0.10/lib/addon-fit.min.js");
+      await loadCss("https://cdn.jsdelivr.net/npm/@xterm/xterm@5/lib/xterm.min.css");
+      return !!window.Terminal;
+    })().catch(() => false);
+  }
+  return window.__xtermLoading;
+}
+
+function termWsUrl() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  termWs = new WebSocket(proto + "://" + location.hostname + ":" + (parseInt(location.port || 4041, 10) + 1));
-  termWs.binaryType = "arraybuffer";
-  termWs.onmessage = (ev) => term.write(new Uint8Array(ev.data));
-  term.onData = (d) => { if (termWs.readyState === 1) termWs.send(new TextEncoder().encode(d)); };
-  const sendSize = () => { if (termWs.readyState === 1 && fit) { termWs.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows })); } };
-  term.onResize = sendSize;
-  termWs.onopen = () => setTimeout(sendSize, 100);
+  return proto + "://" + location.hostname + ":" + (parseInt(location.port || 4041, 10) + 1);
+}
+
+function renderConsole() {
+  const active = consoleSessions.find((s) => s.id === activeSessionId) || null;
+  $("consoleTitle").innerHTML = "_&lt; " + (active ? active.title : "Console");
+  $("consoleModal").classList.toggle("show", consoleSessions.some((s) => !s.minimized));
+  $("consoleTabs").innerHTML = consoleSessions.map((s) => {
+    const on = s.id === activeSessionId && !s.minimized;
+    return `<div class="console-tab${on ? " is-active" : ""}${s.minimized ? " is-minimized" : ""}">` +
+      `<button class="console-tab-main" data-act="activate" data-id="${s.id}" title="${s.minimized ? "Restore" : "Switch to"} ${s.title}">${s.title}</button>` +
+      `<button class="console-tab-close" data-act="close" data-id="${s.id}" title="Close ${s.title}" aria-label="Close ${s.title}">×</button></div>`;
+  }).join("");
+  consoleSessions.forEach((s) => { s.el.style.display = (s.id === activeSessionId && !s.minimized) ? "" : "none"; });
+  const mins = consoleSessions.filter((s) => s.minimized);
+  $("consoleStack").innerHTML = mins.map((s) =>
+    `<div class="console-chip">` +
+    `<button class="console-chip-main" data-act="restore" data-id="${s.id}" title="Restore ${s.title}">_&lt; ${s.title}</button>` +
+    `<button class="console-chip-close" data-act="close" data-id="${s.id}" title="Close ${s.title}" aria-label="Close ${s.title}">×</button></div>`).join("");
+  $("consoleStack").style.display = mins.length ? "" : "none";
+}
+
+function fitSession(s) { if (s.fit && s.term && !s.minimized) { try { s.fit.fit(); } catch (e) {} } }
+
+async function createSession() {
+  const n = ++consoleCounter;
+  const s = { id: n, title: "Console " + n, el: null, term: null, fit: null, ws: null, minimized: false };
+  const el = document.createElement("div");
+  el.className = "console-term";
+  $("consoleBody").appendChild(el);
+  s.el = el;
+  consoleSessions.push(s);
+  activeSessionId = n;
+  renderConsole();
+  if (!(await loadXterm())) {
+    el.innerHTML = '<p class="empty" style="padding:14px">xterm.js could not load (offline?).</p>';
+    return;
+  }
+  s.term = new window.Terminal({ convertEol: true });
+  s.fit = window.FitAddon ? new window.FitAddon() : null;
+  if (s.fit) s.term.loadAddon(s.fit);
+  s.term.open(el);
+  const ws = new WebSocket(termWsUrl());
+  ws.binaryType = "arraybuffer";
+  s.ws = ws;
+  ws.onmessage = (ev) => { if (s.term) s.term.write(new Uint8Array(ev.data)); };
+  s.term.onData = (d) => { if (ws.readyState === 1) ws.send(new TextEncoder().encode(d)); };
+  const sendSize = () => {
+    if (ws.readyState === 1 && s.fit) {
+      try { s.fit.fit(); s.ws.send(JSON.stringify({ type: "resize", cols: s.term.cols, rows: s.term.rows })); } catch (e) {}
+    }
+  };
+  s.term.onResize = sendSize;
+  ws.onopen = () => setTimeout(sendSize, 100);
+  ws.onclose = () => { if (s.term) { try { s.term.write("\r\n\x1b[38;5;244m[session closed]\x1b[0m\r\n"); } catch (e) {} } };
+  ws.onerror = () => {};
+  setTimeout(() => fitSession(s), 60);
+}
+
+function activateSession(id) {
+  const s = consoleSessions.find((x) => x.id === id);
+  if (!s) return;
+  if (s.minimized) { restoreSession(id); return; }
+  activeSessionId = id;
+  renderConsole();
+  setTimeout(() => fitSession(s), 30);
+}
+
+function minimizeSession(id) {
+  const s = consoleSessions.find((x) => x.id === id);
+  if (!s) return;
+  s.minimized = true;
+  const next = consoleSessions.find((x) => !x.minimized && x.id !== id);
+  activeSessionId = next ? next.id : null;
+  renderConsole();
+}
+
+function restoreSession(id) {
+  const s = consoleSessions.find((x) => x.id === id);
+  if (!s) return;
+  s.minimized = false;
+  activeSessionId = id;
+  renderConsole();
+  setTimeout(() => fitSession(s), 30);
+}
+
+function closeSession(id) {
+  const idx = consoleSessions.findIndex((x) => x.id === id);
+  if (idx < 0) return;
+  const s = consoleSessions[idx];
+  if (s.ws) { s.ws.onclose = null; try { s.ws.close(); } catch (e) {} }
+  if (s.term) { try { s.term.dispose(); } catch (e) {} }
+  consoleSessions.splice(idx, 1);
+  if (activeSessionId === id) {
+    const next = consoleSessions.find((x) => !x.minimized);
+    activeSessionId = next ? next.id : (consoleSessions[0] ? consoleSessions[0].id : null);
+  }
+  renderConsole();
+}
+
+$("consoleBtn").onclick = () => {
+  if (consoleSessions.length === 0) { createSession(); return; }
+  if (!consoleSessions.some((s) => !s.minimized)) { restoreSession(consoleSessions[0].id); return; }
+  renderConsole();
 };
-$("consoleClose").onclick = () => { if (termWs) termWs.close(); termWs = null; term.dispose(); term = null; $("consoleModal").classList.remove("show"); };
+$("consoleNew").onclick = () => createSession();
+$("consoleMin").onclick = () => { if (activeSessionId != null) minimizeSession(activeSessionId); };
+$("consoleMax").onclick = () => $("consoleModalEl").classList.add("maximized");
+$("consoleWin").onclick = () => $("consoleModalEl").classList.remove("maximized");
+$("consoleFull").onclick = async () => {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen();
+    else await $("consoleModalEl").requestFullscreen();
+  } catch (e) {}
+};
+$("consoleClose").onclick = () => { if (activeSessionId != null) closeSession(activeSessionId); };
+function consoleDelegate(e) {
+  const btn = e.target.closest("[data-act]");
+  if (!btn) return;
+  const id = parseInt(btn.dataset.id, 10);
+  const act = btn.dataset.act;
+  if (act === "activate") activateSession(id);
+  else if (act === "close") closeSession(id);
+  else if (act === "restore") restoreSession(id);
+}
+$("consoleTabs").addEventListener("click", consoleDelegate);
+$("consoleStack").addEventListener("click", consoleDelegate);
+window.addEventListener("resize", () => {
+  const s = consoleSessions.find((x) => x.id === activeSessionId);
+  if (s) fitSession(s);
+});
+
 function loadScript(src) { return new Promise((res) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = res; document.head.appendChild(s); }); }
 function loadCss(href) { return new Promise((res) => { const l = document.createElement("link"); l.rel = "stylesheet"; l.href = href; l.onload = res; l.onerror = res; document.head.appendChild(l); }); }
 
