@@ -2265,6 +2265,16 @@ async function applyModel() {
   const base = effectiveBase(), model = $('md-list').value;
   if (!base || !model) { $('md-status').textContent = 'base url and model required'; return; }
   const key = $('md-key').value.trim();
+  // Self-proxy guard: pointing the server-side upstream at this very origin
+  // makes the serving server forward every request to itself in a loop.
+  try {
+    const u = new URL(base, location.href);
+    if (u.origin === location.origin) {
+      $('md-status').textContent =
+        'base url points at this server itself — enter the engine address (e.g. http://127.0.0.1:8003/v1)';
+      return;
+    }
+  } catch { /* unparseable base falls through to the fetch error path */ }
   // Prefer configuring the serving server (harness/agentd): it probes the
   // upstream server-side (no CORS) and its agent loop + chat forwarding then
   // use it too, from any machine. Fall back to browser-direct when the page
