@@ -1,9 +1,11 @@
 #!/bin/sh
 # Stop the portable rootless Docker daemon started by start.sh.
+# Profile: first arg, or SOPHIA_DOCKER_PROFILE (default production).
 set -u
 
 DIR=$(cd "$(dirname "$0")" && pwd)
-XDG_RUNTIME_DIR="$DIR/runtime"
+PROFILE="${1:-${SOPHIA_DOCKER_PROFILE:-production}}"
+XDG_RUNTIME_DIR="$DIR/runtime/$PROFILE"
 
 PIDFILE="$XDG_RUNTIME_DIR/dockerd.pid"
 if [ -f "$PIDFILE" ]; then
@@ -12,7 +14,7 @@ if [ -f "$PIDFILE" ]; then
     rm -f "$PIDFILE"
 fi
 
-# Give it a moment, then clean up any leftover processes tied to this runtime dir
+# Clean up leftovers tied to this profile's runtime dir
 # (rootlesskit/dockerd/containerd/slirp4netns children).
 sleep 1
 for p in $(pgrep -u "$(id -u)" -x dockerd containerd rootlesskit slirp4netns 2>/dev/null); do
@@ -21,11 +23,15 @@ for p in $(pgrep -u "$(id -u)" -x dockerd containerd rootlesskit slirp4netns 2>/
     fi
 done
 
-# Final cleanup of the socket file if the daemon is gone
 sleep 1
-if ! pgrep -u "$(id -u)" -x dockerd >/dev/null 2>&1 || \
-   ! tr '\0' '\n' < "/proc/$(pgrep -u "$(id -u)" -x dockerd | head -1)/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; then
-    rm -f "$XDG_RUNTIME_DIR/docker.sock"
-fi
+# Drop the socket only if no daemon still owns this profile's runtime dir
+alive=0
+for p in $(pgrep -u "$(id -u)" -x dockerd 2>/dev/null); do
+    if tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null | grep -qx "XDG_RUNTIME_DIR=$XDG_RUNTIME_DIR"; then
+        alive=1
+        break
+    fi
+done
+[ "$alive" = 0 ] && rm -f "$XDG_RUNTIME_DIR/docker.sock"
 
-echo "stopped"
+echo "stopped ($PROFILE)"

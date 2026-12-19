@@ -70,6 +70,25 @@ Growing it later, in order of preference:
    can back container *volumes*; the graph driver itself must stay on a real
    filesystem (overlay2/fuse-overlayfs do not work on fuse unions).
 
+## Profiles: production vs local
+
+`start.sh`/`stop.sh`/`env.sh`/`setup.sh` take a profile (first arg or
+`SOPHIA_DOCKER_PROFILE`, default `production`):
+
+| profile | config | data root | socket |
+|---|---|---|---|
+| `production` | `production/config.env` (gitignored) | `/srv/data/sophiadock` (nvme1n1) | `runtime/production/docker.sock` |
+| `local` | `local/config.env` | `state/local/docker` (repo tree, gitignored) | `runtime/local/docker.sock` |
+
+Each profile owns `runtime/<profile>/` (socket, pid, log) and
+`state/<profile>/` (dockerd's XDG data home; `docker` inside it symlinks to
+the profile's `DATA_ROOT`). Switch with:
+
+```sh
+./start.sh production        # or: SOPHIA_DOCKER_PROFILE=local ./start.sh local
+. ./env.sh                   # honors SOPHIA_DOCKER_PROFILE too
+```
+
 ## Notes
 
 - Runs via `rootlesskit` + `slirp4netns` (system packages; user namespaces, subuid/subgid

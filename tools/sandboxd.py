@@ -36,7 +36,7 @@ from urllib.parse import urlparse, parse_qs
 
 REPO = Path(__file__).resolve().parent.parent
 DOCKER_CLI = os.environ.get("DOCKER_CLI", str(REPO / "drive/docker/bin/docker"))
-DOCKER_HOST = os.environ.get("DOCKER_HOST", f"unix://{REPO}/drive/docker/runtime/docker.sock")
+DOCKER_HOST = os.environ.get("DOCKER_HOST", f"unix://{REPO}/drive/docker/runtime/production/docker.sock")
 POOL = os.environ.get("SANDBOX_POOL", "100.64.0.0/10")
 NET = os.environ.get("SANDBOX_NET", "sophia-sandbox")
 STATE_DIR = Path(os.environ.get("SANDBOX_STATE_DIR", str(REPO / "drive/sandboxd")))

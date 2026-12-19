@@ -22,9 +22,10 @@ BASE_IMAGE="${BASE_IMAGE:-ubuntu:24.04}"
 BASE_TAR="${BASE_TAR:-images/$(printf '%s' "$BASE_IMAGE" | tr ':/' '-').tar}"
 DOCKER_VERSION="${DOCKER_VERSION:-29.10.2}"
 
-export DOCKER_HOST="unix://$DIR/runtime/docker.sock"
-export XDG_RUNTIME_DIR="$DIR/runtime"
-export XDG_DATA_HOME="$DIR/state"
+PROFILE="${SOPHIA_DOCKER_PROFILE:-production}"
+export DOCKER_HOST="unix://$DIR/runtime/$PROFILE/docker.sock"
+export XDG_RUNTIME_DIR="$DIR/runtime/$PROFILE"
+export XDG_DATA_HOME="$DIR/state/$PROFILE"
 export PATH="$DIR/bin:$PATH"
 export DOCKERD_ROOTLESS_ROOTLESSKIT_STATE_DIR="$XDG_RUNTIME_DIR/rootlesskit"
 
