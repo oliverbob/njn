@@ -552,8 +552,10 @@ body.drive-on #rightnav,body.host-on #rightnav{display:none}
       <div id="dr-btabs" class="flex" style="gap:4px"></div>
       <div id="dr-pane-details" class="hide" style="display:flex;flex-direction:column;gap:6px">
         <div id="dr-det-prev" style="max-height:300px;overflow:auto;border:1px solid var(--edge);border-radius:8px;display:none"></div>
-        <div id="dr-det-ctrl" class="flex" style="gap:4px;display:none"></div>
-        <div id="dr-det-meta" class="num faint" style="font-size:10.5px;white-space:pre-wrap"></div>
+        <div id="dr-det-foot" style="display:flex;flex-direction:column;gap:6px;border:1px solid var(--edge);border-radius:8px;padding:6px">
+          <div id="dr-det-ctrl" class="flex" style="gap:4px;display:none"></div>
+          <div id="dr-det-meta" class="num faint" style="font-size:10.5px;white-space:pre-wrap"></div>
+        </div>
       </div>
       <div id="dr-pane-websites" style="display:none;flex-direction:column;gap:2px"></div>
       <div id="dr-pane-projects" style="display:none;flex-direction:column;gap:2px"></div>
@@ -2912,6 +2914,13 @@ function drRenderDetails() {
       };
       bSrc = mkBtn('Source', () => { srcMode = true; apply(); });
       bRen = mkBtn('Rendered', () => { srcMode = false; apply(); });
+      const bFull = document.createElement('button');
+      bFull.className = 'btn';
+      bFull.style.cssText = 'font-size:10px;height:auto;padding:2px 8px;margin-left:auto';
+      bFull.title = 'full screen';
+      bFull.innerHTML = '<svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M1 4V1h3M8 1h3v3M11 8v3H8M4 11H1V8" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+      bFull.addEventListener('click', () => drFullScreen(rawUrl, s.name));
+      ctrl.append(bFull);
     }
     apply();
     (async () => {
@@ -2919,7 +2928,7 @@ function drRenderDetails() {
         const res = await fetch(rawUrl);
         const text = await res.text();
         if (token !== drPrevToken) return;
-        srcBox.append(drCodeView(text.length > 64000 ? text.slice(0, 64000) + '\n… truncated …' : text));
+        srcBox.append(drCodeView(text.length > 64000 ? text.slice(0, 64000) + '\n… truncated …' : text, e0));
       } catch (e) {
         if (token !== drPrevToken) return;
         prev0(prev);
@@ -2963,34 +2972,57 @@ function renBox0(el, url) {
   el.src = url;
   el.style.cssText = 'width:100%;height:280px;border:0;border-radius:6px;background:#fff';
 }
+function drFullScreen(url, title) {
+  const ov = document.createElement('div');
+  ov.style.cssText = 'position:fixed;inset:0;z-index:300;background:var(--paper);display:flex;flex-direction:column';
+  const bar = document.createElement('div');
+  bar0(bar);
+  const nm = document.createElement('span');
+  nm.className = 'num faint';
+  nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  nm.textContent = title;
+  const close = document.createElement('button');
+  close0(close);
+  const fr = document.createElement('iframe');
+  fr.src = url;
+  fr.style.cssText = 'flex:1;width:100%;border:0;background:#fff';
+  bar.append(nm, close);
+  ov.append(bar, fr);
+  const shut = () => { document.removeEventListener('keydown', onKey); ov.remove(); };
+  const onKey = (e) => { if (e.key === 'Escape') shut(); };
+  close.addEventListener('click', shut);
+  document.addEventListener('keydown', onKey);
+  document.body.append(ov);
+}
+function bar0(el) {
+  el.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 10px;border-bottom:1px solid var(--edge);background:var(--card)';
+}
+function close0(el) {
+  el.className = 'btn icon';
+  el.title = 'close (esc)';
+  el.innerHTML = '<svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+}
 function img0(el, url) {
   el.src = url;
   el.style.cssText = 'max-width:100%;display:block';
   el.addEventListener('error', () => { if (el.parentNode) el.parentNode.style.display = 'none'; });
 }
-function drCodeView(text) {
+function drCodeView(text, lang) {
   const wrap = document.createElement('div');
-  wrap.style.cssText = 'background:var(--code);border-radius:6px;padding:6px 0;max-height:260px;overflow:auto;font:10.5px/1.5 var(--mono)';
-  text.split('\n').forEach((ln, i) => {
-    const row = document.createElement('div');
-    row0(row);
-    const num = document.createElement('span');
-    num0(num, i + 1);
-    const code = document.createElement('span');
-    code0(code, ln);
-    row.append(num, code);
-    wrap.append(row);
-  });
+  wrap.style.cssText = 'display:flex;background:var(--code);border-radius:6px;max-height:260px;overflow:auto;font:10.5px/1.5 var(--mono)';
+  const gut = document.createElement('div');
+  gut.style.cssText = 'position:sticky;left:0;flex:none;padding:6px 8px;text-align:right;white-space:pre;color:var(--ink3);background:var(--code);user-select:none';
+  const pre = document.createElement('pre');
+  pre.style.cssText = 'margin:0;flex:1;padding:6px 10px;white-space:pre';
+  const code = document.createElement('code');
+  code.innerHTML = tint(text, lang || '');
+  pre.append(code);
+  const nums = [];
+  const lines = text.split('\n').length;
+  for (let i = 1; i <= lines; i++) nums.push(i);
+  gut.textContent = nums.join('\n');
+  wrap.append(gut, pre);
   return wrap;
-}
-function row0(row) { row.style.cssText = 'display:flex;gap:8px;padding:0 8px'; }
-function num0(num, n) {
-  num.style.cssText = 'flex:none;width:2.5em;text-align:right;color:var(--ink3);user-select:none';
-  num.textContent = String(n);
-}
-function code0(code, ln) {
-  code.style.cssText = 'white-space:pre-wrap;word-break:break-word;color:var(--ink);min-width:0';
-  code.textContent = ln;
 }
 function drHint(text) {
   const d = document.createElement('div');
