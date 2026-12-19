@@ -545,7 +545,7 @@ body.drive-on #rightnav,body.host-on #rightnav{display:none}
         <span class="num faint" id="dr-status" style="font-size:10.5px"></span>
       </div>
       <button class="btn" id="dr-howto" style="font-size:10.5px;height:auto;padding:3px 10px;align-self:flex-start">How to use</button>
-      <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:30vh;overflow:auto;margin:0;white-space:pre-wrap"></pre>
+      <div id="dr-docs" class="prose hide" style="font-size:12px;max-height:30vh;overflow:auto;margin:0"></div>
     </div>
     <div id="dr-split" title="Drag to resize"></div>
     <div id="dr-bottom" style="flex:1;min-height:90px;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:10px">
@@ -2807,7 +2807,7 @@ $('dr-howto').addEventListener('click', async () => {
   const el = $('dr-docs');
   try {
     const data = await (await fetch(drBase() + '/v1/drive/instructions?profile=local')).json();
-    el.textContent = data.text || '(no instructions)';
+    el.innerHTML = markdown(data.text || '(no instructions)');
     el.classList.remove('hide');
   } catch (e) { $('dr-status').textContent = 'instructions: ' + ((e && e.message) || e); }
 });
