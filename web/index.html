@@ -2867,10 +2867,11 @@ function drRenderDetails() {
   if (s.isDir) return;
   const ext = s.name.includes('.') ? s.name.split('.').pop().toLowerCase() : '';
   const url = drBase() + '/v1/fs/file?drive=' + s.drv + '&path=' +
-    encodeURIComponent((s.path ? s.path + '/' : '') + s.name) + '&inline=1';
+    encodeURIComponent((s.path ? s.path + '/' : '') + s.name) + '&inline=1&_=' + Date.now();
   const e0 = ext0(s.name);
   const rawUrl = drBase() + '/v1/fs/raw/' + s.drv + '/' +
-    ((s.path ? s.path.split('/') : []).concat([s.name])).map(encodeURIComponent).join('/');
+    ((s.path ? s.path.split('/') : []).concat([s.name])).map(encodeURIComponent).join('/') +
+    '?_=' + Date.now();
   if (e0 === 'html' || e0 === 'htm' || DR_TEXTY.includes(e0)) {
     const bar = document.createElement('div');
     bar.className = 'flex';
@@ -2907,7 +2908,14 @@ function drRenderDetails() {
         const text = await res.text();
         if (token !== drPrevToken) return;
         srcBox.append(drCodeView(text.length > 64000 ? text.slice(0, 64000) + '\n… truncated …' : text));
-      } catch (e) { /* leave empty */ }
+      } catch (e) {
+        if (token !== drPrevToken) return;
+        prev0(prev);
+        const d = document.createElement('div');
+        d0(d, 'preview failed: ' + ((e && e.message) || e) + '\n' + rawUrl);
+        prev.append(d);
+        prev.style.display = 'block';
+      }
     })();
     return;
   }
