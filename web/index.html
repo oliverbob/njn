@@ -267,7 +267,11 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 .qsend.is-stop .stopico{display:block}
 
 .sheetwrap{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0 / .55)}
-#host-panel,#drive-panel{position:fixed;top:0;right:0;height:100%;width:340px;max-width:88vw;z-index:60;display:flex;flex-direction:column;background:var(--paper);border-left:1px solid var(--edge);transform:translateX(105%);transition:transform .18s ease;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
+#host-panel,#drive-panel{position:fixed;top:0;right:0;height:100%;max-width:88vw;z-index:60;display:flex;flex-direction:column;background:var(--paper);border-left:1px solid var(--edge);transform:translateX(105%);transition:transform .18s ease;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
+#host-panel{width:var(--hrw,360px)}
+#drive-panel{width:var(--drw,340px)}
+#dr-resizer,#hr-resizer{position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize;z-index:5}
+#dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
 #host-panel.shown,#drive-panel.shown{transform:none}
 #rightnav{position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:45;display:flex;flex-direction:column;gap:2px;padding:6px 4px;background:var(--card);border:1px solid var(--edge);border-right:0;border-radius:10px 0 0 10px}
 #rightnav button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 7px;font-size:9.5px;letter-spacing:.02em;color:var(--ink2);background:none;border:0;border-radius:7px;cursor:pointer}
@@ -290,13 +294,13 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
   body.rail-off .shell{grid-template-columns:1fr}
   body.rail-off .rail{display:none}
   .rail{position:static;transform:none;width:auto;border-right:1px solid var(--edge)}
-  #host-panel,#drive-panel{position:static;height:auto;width:auto;max-width:none;transform:none;transition:none;box-shadow:none;display:none;z-index:auto}
+  #host-panel,#drive-panel{position:relative;height:auto;width:auto;max-width:none;transform:none;transition:none;box-shadow:none;display:none;z-index:auto}
   body.host-on #host-panel{display:flex}
   body.drive-on #drive-panel{display:flex}
-  body.host-on .shell{grid-template-columns:272px 1fr 360px}
-  body.drive-on .shell{grid-template-columns:272px 1fr 340px}
-  body.rail-off.host-on .shell{grid-template-columns:1fr 360px}
-  body.rail-off.drive-on .shell{grid-template-columns:1fr 340px}
+  body.host-on .shell{grid-template-columns:272px 1fr var(--hrw,360px)}
+  body.drive-on .shell{grid-template-columns:272px 1fr var(--drw,340px)}
+  body.rail-off.host-on .shell{grid-template-columns:1fr var(--hrw,360px)}
+  body.rail-off.drive-on .shell{grid-template-columns:1fr var(--drw,340px)}
   .scrim{display:none!important}
   .bar{padding-inline:24px}
   .pop{right:24px}
@@ -494,6 +498,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
     </footer>
   </div>
 <aside id="host-panel" aria-label="Hosting details">
+  <div id="hr-resizer" title="Drag to resize"></div>
   <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
     <span class="lbl">Hosting</span>
     <button class="btn plain" id="host-close" aria-label="Close hosting panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
@@ -512,6 +517,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
   </div>
 </aside>
 <aside id="drive-panel" aria-label="Drive">
+  <div id="dr-resizer" title="Drag to resize"></div>
   <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
     <span class="lbl">Drive</span>
     <button class="btn plain" id="dr-close" aria-label="Close drive panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
@@ -2742,6 +2748,37 @@ $('dr-howto').addEventListener('click', async () => {
     el.classList.remove('hide');
   } catch (e) { $('dr-status').textContent = 'instructions: ' + ((e && e.message) || e); }
 });
+/* ---- resizable right panels ---- */
+function drResizer(handleId, varName, storeKey, min, max) {
+  const el = $(handleId);
+  if (!el) return;
+  el.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    el.setPointerCapture(ev.pointerId);
+    const move = (e) => {
+      const w = Math.min(max, Math.min(Math.max(min, window.innerWidth - e.clientX), max));
+      document.documentElement.style.setProperty(varName, w + 'px');
+      store.put(storeKey, w);
+    };
+    const up = () => {
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  });
+}
+drResizer('dr-resizer', '--drw', 'sophia.drw', 260, 720);
+drResizer('hr-resizer', '--hrw', 'sophia.hrw', 280, 720);
+(function () {
+  const dw = store.get('sophia.drw', 0);
+  const hw = store.get('sophia.hrw', 0);
+  if (dw) document.documentElement.style.setProperty('--drw', dw + 'px');
+  if (hw) document.documentElement.style.setProperty('--hrw', hw + 'px');
+})();
+
 /* ---- hosting panel (right drawer) ---- */
 function setHosting(open) {
   $('host-panel').classList.toggle('shown', open);
