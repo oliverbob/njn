@@ -280,7 +280,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #dr-web-split,#host-web-split,#dr-web-csplit,#host-web-csplit{height:8px;margin:6px 0 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
 .pane-full{position:absolute;top:4px;right:4px;z-index:5;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border:1px solid var(--edge);border-radius:6px;background:var(--card);color:var(--ink2);cursor:pointer;padding:0}
 .pane-full:hover{color:var(--ink);border-color:var(--edge2)}
-.rowact{border:0;background:none;color:var(--ink3);cursor:pointer;padding:2px;border-radius:4px;display:flex;align-items:center}
+.rowact{border:0;background:none;color:var(--ink2);cursor:pointer;padding:2px;border-radius:4px;display:flex;align-items:center}
 .rowact:hover{color:var(--ink);background:var(--card2)}
 #dr-split:hover{background:var(--card2)}
 #dr-tabs button.on,#dr-btabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
@@ -2776,6 +2776,18 @@ async function drMoveTo(item, drv, dirPath) {
     if (st) st.textContent = 'move failed: ' + ((e && e.message) || e);
   }
 }
+/* tree expansion memory: {driveId: [expanded paths]} */
+let drExp = {};
+function drExpHas(drv, p) { return Array.isArray(drExp[drv]) && drExp[drv].includes(p); }
+function drExpAdd(drv, p) {
+  if (!Array.isArray(drExp[drv])) drExp[drv] = [];
+  if (!drExp[drv].includes(p)) { drExp[drv].push(p); saveUi({ exp: drExp }); }
+}
+function drExpDel(drv, p) {
+  if (!Array.isArray(drExp[drv])) return;
+  const i = drExp[drv].indexOf(p);
+  if (i >= 0) { drExp[drv].splice(i, 1); saveUi({ exp: drExp }); }
+}
 function drRow(name, drv, path, isDir, size, depth) {
   const wrap = document.createElement('div');
   const row = document.createElement('div');
@@ -2811,7 +2823,10 @@ function drRow(name, drv, path, isDir, size, depth) {
         if (data.root) drRoots[drv] = data.root;
         for (const e of (data.entries || [])) {
           if (drv === 'mycomputer' && e.name.startsWith('.')) continue;
-          kids.append(drRow(e.name, drv, path ? path + '/' + e.name : e.name, e.dir, e.size, depth + 1));
+          const cpath = path ? path + '/' + e.name : e.name;
+          const w = drRow(e.name, drv, cpath, e.dir, e.size, depth + 1);
+          kids.append(w);
+          if (e.dir && drExpHas(drv, cpath)) w._expand();
         }
         if (!kids.childNodes.length) {
           const d = document.createElement('div');
@@ -2832,6 +2847,7 @@ function drRow(name, drv, path, isDir, size, depth) {
     kids.style.display = isOpen ? 'none' : '';
     tri.style.transform = isOpen ? '' : 'rotate(90deg)';
     if (isDir) ico.textContent = isOpen ? '📁' : '📂';
+    if (isDir) { if (isOpen) drExpDel(drv, path); else drExpAdd(drv, path); }
   };
   row.addEventListener('click', () => {
     if (drv === 'www') {
@@ -2887,7 +2903,9 @@ async function drLoadTree(p) {
     if (data.root) drRoots[drTab] = data.root;
     for (const e of (data.entries || [])) {
       if (drTab === 'mycomputer' && e.name.startsWith('.')) continue;
-      el.append(drRow(e.name, drTab, e.name, e.dir, e.size, 0));
+      const w = drRow(e.name, drTab, e.name, e.dir, e.size, 0);
+      el.append(w);
+      if (e.dir && drExpHas(drTab, e.name)) w._expand();
     }
     const u = await drUsage(drTab);
     const name = (DR_TABS.find((t) => t.id === drTab) || {}).name || drTab;
@@ -3233,12 +3251,16 @@ function drLoadWeb() {
   const tree = $('dr-web-tree');
   if (tree) {
     tree.textContent = '';
-    tree.append(drRow('www', 'www', '', true, null, 0));
+    const w = drRow('www', 'www', '', true, null, 0);
+    tree.append(w);
+    if ((drExp.www || []).length) w._expand();
   }
   const host = $('host-sites');
   if (host) {
     host.textContent = '';
-    host.append(drRow('www', 'www', '', true, null, 0));
+    const w2 = drRow('www', 'www', '', true, null, 0);
+    host.append(w2);
+    if ((drExp.www || []).length) w2._expand();
   }
   const det = $('dr-web-detail');
   if (det) det.style.display = 'none';
@@ -3440,6 +3462,7 @@ function saveUi(patch) {
   try { st = JSON.parse(localStorage.getItem('sophia.ui') || '{}'); } catch { st = {}; }
   if (st.tab && DR_TABS.some((t) => t.id === st.tab)) drTab = st.tab;
   if (st.bottom && DR_BTABS.some((t) => t.id === st.bottom)) drBottom = st.bottom;
+  if (st.exp) drExp = st.exp;
   if (st.panel === 'drive') setDrive(true);
   else if (st.panel === 'host') setHosting(true);
   if (st.webopen) {
