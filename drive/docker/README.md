@@ -61,3 +61,13 @@ Idempotent provisioning, safe to re-run:
 Override with `BASE_IMAGE=... DOCKER_VERSION=... ./setup.sh`. Afterwards use it as
 documented above (`. ./env.sh`), or point any client at
 `DOCKER_HOST=unix://$PWD/runtime/docker.sock`.
+
+## Images
+
+- `alpine:3.20` — the default `BASE_IMAGE`; bundled as `images/base.tar`, so a
+  fresh clone has it without network.
+- `ubuntu:24.04` (Noble, the real Ubuntu base server) — pulled fresh from Docker
+  Hub and cached as `images/ubuntu-24.04.tar` (31 MB, gitignored). On another
+  machine: `docker load -i images/ubuntu-24.04.tar`, or just `docker pull
+  ubuntu:24.04`. Smoke test: `docker run --rm ubuntu:24.04 grep PRETTY
+  /etc/os-release`.

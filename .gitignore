@@ -12,6 +12,7 @@
 /drive/docker/bin/
 /drive/docker/state/
 /drive/docker/runtime/
+/drive/docker/images/ubuntu-*.tar
 
 # python
 __pycache__/
