@@ -519,7 +519,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 <aside id="drive-panel" aria-label="Drive">
   <div id="dr-resizer" title="Drag to resize"></div>
   <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
-    <span class="lbl">Drive</span>
+    <span class="lbl">My Drive</span>
     <button class="btn plain" id="dr-close" aria-label="Close drive panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
   <div style="padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto">
@@ -2600,14 +2600,14 @@ $('sb-create').addEventListener('click', async () => {
   } catch (e) { $('sb-status').textContent = 'create failed: ' + ((e && e.message) || e); }
 });
 
-/* ---- drive browser (sandboxd /v1/fs/*) — all drives as folders ---- */
-const DRIVES = [
-  { id: 'my', name: 'My Drive' },
+/* ---- drive browser (sandboxd /v1/fs/*) — tabs under the My Drive heading ---- */
+const DR_TABS = [
   { id: 'mycomputer', name: 'My Computer' },
   { id: 'local', name: 'Local' },
   { id: 'production', name: 'Production' },
 ];
-let drSel = { drv: 'my', path: '' };
+let drTab = 'mycomputer';
+let drSel = { drv: 'mycomputer', path: '' };
 function setDrive(open) {
   $('drive-panel').classList.toggle('shown', open);
   document.body.classList.toggle('drive-on', open);
@@ -2626,18 +2626,33 @@ function fmtSize(n) {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return (i === 0 ? String(n) : n.toFixed(n < 10 ? 1 : 0)) + ' ' + u[i];
 }
-async function drUsage() {
+async function drUsage(drv) {
   try {
     const data = await (await fetch(drBase() + '/v1/drive')).json();
-    const out = {};
-    const m = {};
-    if (data.pool) m.my = data.pool;
-    if (data.home) m.mycomputer = data.home;
-    for (const p of (data.profiles || [])) m[p.profile] = p;
-    return m;
-  } catch (e) { return {}; }
+    if (drv === 'mycomputer') return data.home;
+    if (drv === 'my') return data.pool;
+    return (data.profiles || []).find((x) => x.profile === drv);
+  } catch (e) { return null; }
 }
-function drRow(name, drv, path, isDir, size, meta, depth) {
+function drRenderTabs() {
+  const el = $('dr-tabs');
+  el.textContent = '';
+  for (const t of DR_TABS) {
+    const b = document.createElement('button');
+    b.className = 'btn' + (t.id === drTab ? '' : ' plain');
+    b.style.cssText = 'font-size:10.5px;padding:3px 8px';
+    b.textContent = t.name;
+    b.addEventListener('click', () => {
+      drTab = t.id;
+      drSel = { drv: t.id, path: '' };
+      $('dr-preview').classList.add('hide');
+      drRenderTabs();
+      drLoadTree();
+    });
+    el.append(b);
+  }
+}
+function drRow(name, drv, path, isDir, size, depth) {
   const wrap = document.createElement('div');
   const row = document.createElement('div');
   row.style.cssText = 'display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer;padding-left:' + (4 + depth * 12) + 'px;white-space:nowrap';
@@ -2656,7 +2671,7 @@ function drRow(name, drv, path, isDir, size, meta, depth) {
   const sz = document.createElement('span');
   sz.className = 'num faint';
   sz.style.cssText = 'font-size:10px;flex:none';
-  sz.textContent = isDir ? (meta || '') : fmtSize(size);
+  sz.textContent = isDir ? '' : fmtSize(size);
   const kids = document.createElement('div');
   kids.style.display = 'none';
   let loaded = false;
@@ -2670,9 +2685,10 @@ function drRow(name, drv, path, isDir, size, meta, depth) {
         const data = await res.json();
         if (data.error) throw new Error(data.error);
         for (const e of (data.entries || [])) {
-          kids.append(drRow(e.name, drv, path ? path + '/' + e.name : e.name, e.dir, e.size, '', depth + 1));
+          if (drv === 'mycomputer' && e.name.startsWith('.')) continue;
+          kids.append(drRow(e.name, drv, path ? path + '/' + e.name : e.name, e.dir, e.size, depth + 1));
         }
-        if (!(data.entries || []).length) {
+        if (!kids.childNodes.length) {
           const d = document.createElement('div');
           d.className = 'num faint';
           d.style.cssText = 'padding-left:' + ((depth + 1) * 12 + 22) + 'px;font-size:10px';
@@ -2715,14 +2731,19 @@ async function drOpenFile(drv, path, name) {
 async function drLoadTree() {
   const el = $('dr-tree');
   el.textContent = '';
-  const usage = await drUsage();
-  for (const d of DRIVES) {
-    const u = usage[d.id];
-    const meta = u ? fmtGB(u.used) + ' / ' + fmtGB(u.total) : '';
-    el.append(drRow(d.name, d.id, '', true, null, meta, 0));
-  }
-  $('dr-preview').classList.add('hide');
-  $('dr-status').textContent = '';
+  drRenderTabs();
+  try {
+    const res = await fetch(drBase() + '/v1/fs/list?drive=' + drTab + '&path=');
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    for (const e of (data.entries || [])) {
+      if (drTab === 'mycomputer' && e.name.startsWith('.')) continue;
+      el.append(drRow(e.name, drTab, e.name, e.dir, e.size, 0));
+    }
+    const u = await drUsage(drTab);
+    const name = (DR_TABS.find((t) => t.id === drTab) || {}).name || drTab;
+    $('dr-status').textContent = u ? (name + ': ' + fmtGB(u.used) + ' / ' + fmtGB(u.total) + ' used') : '';
+  } catch (e) { $('dr-status').textContent = 'drive: ' + ((e && e.message) || e); }
 }
 $('rn-drive').addEventListener('click', () => setDrive(true));
 $('dr-close').addEventListener('click', () => setDrive(false));
