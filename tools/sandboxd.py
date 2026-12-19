@@ -188,6 +188,41 @@ def _pool_info():
     return {"mount": str(p), "total": du.total, "used": du.used, "free": du.free}
 
 
+def _profile_root(prof):
+    for info in _drive_profiles():
+        if info["profile"] == prof:
+            return info.get("data_root")
+    return None
+
+
+def _tree(path, depth, cap=400):
+    """Directory listing nested to `depth`, capped at `cap` nodes (no sizes)."""
+    used = [0]
+
+    def rec(p, d):
+        node = {"children": []}
+        try:
+            entries = sorted(os.scandir(p), key=lambda e: (not e.is_dir(), e.name.lower()))
+        except OSError as ex:
+            node["error"] = str(ex)
+            return node
+        for e in entries:
+            if used[0] >= cap:
+                node["truncated"] = True
+                break
+            used[0] += 1
+            if e.is_dir():
+                if d < depth:
+                    node["children"].append({"name": e.name, "dir": True, **rec(e.path, d + 1)})
+                else:
+                    node["children"].append({"name": e.name, "dir": True})
+            else:
+                node["children"].append({"name": e.name, "dir": False})
+        return node
+
+    return rec(path, 0)
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "sandboxd/1.0"
 
@@ -234,6 +269,18 @@ class H(BaseHTTPRequestHandler):
                 self._json({"profile": prof, "text": f.read_text()})
             else:
                 self._json({"error": "no instructions for profile " + prof}, 404)
+        elif path == "/v1/drive/tree":
+            qs = parse_qs(urlparse(self.path).query)
+            prof = Path(qs.get("profile", ["local"])[0]).name
+            try:
+                depth = max(0, min(int(qs.get("depth", ["2"])[0]), 3))
+            except ValueError:
+                depth = 2
+            root = next((p.get("data_root") for p in _drive_profiles() if p["profile"] == prof), None)
+            if not root or not os.path.isdir(root):
+                self._json({"error": "no such profile root: " + prof}, 404)
+            else:
+                self._json({"profile": prof, "root": root, "tree": _tree(root, depth)})
         elif path.endswith("/logs"):
             name = path.split("/")[-2]
             tail = parse_qs(urlparse(self.path).query).get("tail", ["50"])[0]

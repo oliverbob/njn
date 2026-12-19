@@ -2605,12 +2605,25 @@ function dot0(el, running) {
   el.style.cssText = 'margin-top:4px;width:8px;height:8px;border-radius:50%;flex:none;background:' +
     (running ? '#7ed185' : 'var(--bad, #e94e2a)');
 }
+function renderTree(node, depth, host) {
+  for (const c of (node && node.children) || []) {
+    const ln = document.createElement('div');
+    ln0(ln, depth, c);
+    host.append(ln);
+    if (c.dir && c.children) renderTree(c, depth + 1, host);
+  }
+}
+function ln0(ln, depth, c) {
+  ln.style.cssText = 'padding-left:' + (depth * 10) + 'px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+  ln.textContent = (c.dir ? '▸ ' : '· ') + c.name + (c.dir ? '/' : '');
+}
 async function drRefresh() {
   const el = $('dr-list');
   el.textContent = '';
   $('dr-status').textContent = '';
+  const base = ($('sb-url').value.trim() || SB_DEFAULT);
   try {
-    const res = await fetch(($('sb-url').value.trim() || SB_DEFAULT) + '/v1/drive');
+    const res = await fetch(base + '/v1/drive');
     const data = await res.json();
     for (const p of (data.profiles || [])) {
       const row = document.createElement('div');
@@ -2632,6 +2645,25 @@ async function drRefresh() {
         mkline(p.data_root),
         mkline(`${fmtGB(p.used)} / ${fmtGB(p.total)} used (${pct}%)`),
         mkline(p.socket));
+      // zero-config: the directory tree loads with the card, no click needed
+      const treeBox = document.createElement('div');
+      treeBox.style.cssText = 'font:10px/1.6 var(--mono);color:var(--ink2);margin-top:4px;max-height:200px;overflow:auto';
+      treeBox.textContent = 'reading directory…';
+      col.append(treeBox);
+      (async () => {
+        try {
+          const tr = await fetch(base + '/v1/drive/tree?profile=' + encodeURIComponent(p.profile));
+          const d = await tr.json();
+          if (d.error) throw new Error(d.error);
+          treeBox.textContent = '';
+          renderTree(d.tree, 0, treeBox);
+          if (d.tree && d.tree.truncated) {
+            const t = document.createElement('div');
+            t.textContent = '… truncated';
+            treeBox.append(t);
+          }
+        } catch (err) { treeBox.textContent = 'tree: ' + ((err && err.message) || err); }
+      })();
       row.append(dot, col);
       el.append(row);
     }
