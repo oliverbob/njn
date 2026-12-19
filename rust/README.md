@@ -98,6 +98,12 @@ member: the HTTPS edge proxy. `cargo run -p auto-https-proxy -- <config.toml>`.
 - `src/bin/tunnel_agent.rs` ships with it (upstream tunnel agent).
 - Tests: `cargo test -p auto-https-proxy`.
 
-Not wired into `run.sh`: it is a public-exposure edge, while the local server
-keeps serving plain HTTP on :8003. Point a route's upstream at the server when
-you want it in front.
+Not wired into `run.sh`: it is an optional public-exposure edge. The sophia
+server's actual public exposure is the **gntl/frp tunnel system** —
+`sophia.silverqueen.pro` → the harness's listen port (currently `127.0.0.1:2020`;
+`run.sh` defaults to `8003`, so keep the gntl entry and `run.sh` in sync). The
+tunnel is configured and managed in the gntl webadmin
+(`~/Documents/gntl/configs`) — that is the single source of truth for the
+exposure. This edge's own WebSocket tunnel (`tunnel_agent`) is therefore *not*
+the sophia exposure path; keep it for other edge use cases, and do not run both
+paths for the same service.
