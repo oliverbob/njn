@@ -267,6 +267,8 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 .qsend.is-stop .stopico{display:block}
 
 .sheetwrap{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0 / .55)}
+#host-panel{position:fixed;top:0;right:0;height:100%;width:340px;max-width:85vw;background:var(--card);border-left:1px solid var(--edge);z-index:60;display:flex;flex-direction:column;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
+#host-panel.hide{display:none}
 .sheet{width:100%;max-width:560px;max-height:90dvh;overflow-y:auto;border:1px solid var(--edge2);border-radius:10px;background:var(--card);padding:16px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
 .kv{display:flex;align-items:center;gap:8px;border:1px solid var(--edge);border-radius:6px;background:var(--paper);padding:6px 8px 6px 10px}
 .kv .k{width:78px;flex:none;white-space:nowrap}
@@ -370,6 +372,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
       <button class="btn" id="btn-models"><span>Models</span></button>
       <button class="btn" id="btn-sandboxes"><span>Sandboxes</span></button>
       <button class="btn" id="btn-drive"><span>Drive</span></button>
+      <button class="btn" id="btn-hosting" title="Hosting details"><span>Hosting</span></button>
       <button class="btn" id="btn-connect"><span>Connect</span></button>
       <button class="btn" id="btn-logs"><span>Logs</span></button>
       <button class="btn" id="btn-params"><span>Params</span><span class="pip hide" id="params-pip"></span></button>
@@ -505,6 +508,24 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
   </div>
 </div>
 
+<aside id="host-panel" class="hide" aria-label="Hosting details">
+  <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
+    <span class="lbl">Hosting</span>
+    <button class="btn plain" id="host-close" aria-label="Close hosting panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+  </div>
+  <div style="padding:12px;display:flex;flex-direction:column;gap:14px;overflow:auto">
+    <section><div class="lbl" style="margin-bottom:6px">My drive</div>
+      <div id="host-mine" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
+    </section>
+    <section><div class="lbl" style="margin-bottom:6px">Drive</div>
+      <div id="host-drive" style="display:flex;flex-direction:column;gap:6px"></div>
+    </section>
+    <section><div class="lbl" style="margin-bottom:6px">Pool</div>
+      <div id="host-pool" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
+    </section>
+    <button class="btn" id="host-refresh">Refresh</button>
+  </div>
+</aside>
 <div class="sheetwrap hide" id="sheet-sandboxes" role="dialog" aria-modal="true">
   <div class="sheet">
     <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
@@ -2454,6 +2475,7 @@ document.addEventListener('keydown', (e) => {
     else if (!$('sheet-connect').classList.contains('hide')) setConnect(false);
     else if (!$('sheet-models').classList.contains('hide')) setModels(false);
     else if (!$('sheet-sandboxes').classList.contains('hide')) setSandboxes(false);
+    else if (!$('host-panel').classList.contains('hide')) setHosting(false);
     else if (!$('sheet-drive').classList.contains('hide')) setDrive(false);
     else if (!$('logs-pop').classList.contains('hide')) setLogs(false);
     else if (!$('params-pop').classList.contains('hide')) openParams(false);
@@ -2599,6 +2621,46 @@ $('dr-howto').addEventListener('click', async () => {
     el.classList.remove('hide');
   } catch (e) { $('dr-status').textContent = 'instructions: ' + ((e && e.message) || e); }
 });
+/* ---- hosting panel (right drawer) ---- */
+function setHosting(open) {
+  $('host-panel').classList.toggle('hide', !open);
+  store.put('sophia.hostpanel', open ? '1' : '');
+  if (open) hostRefresh();
+}
+function hostRow(p) {
+  const pct = p.total ? Math.round((p.used / p.total) * 100) : 0;
+  const s = document.createElement('span');
+  s.className = 'num'; s.style.fontSize = '11px';
+  s.textContent = `${p.profile} · ${p.running ? 'running' : 'stopped'} · ${fmtGB(p.used)}/${fmtGB(p.total)} (${pct}%) · ${p.data_root}`;
+  return s;
+}
+async function hostRefresh() {
+  const mineEl = $('host-mine'), driveEl = $('host-drive'), poolEl = $('host-pool');
+  mineEl.textContent = '…'; driveEl.textContent = ''; poolEl.textContent = '…';
+  try {
+    const base = ($('sb-url').value.trim() || SB_DEFAULT);
+    const data = await (await fetch(base + '/v1/drive')).json();
+    const tenant = store.raw('sophia.sbtenant') || 'default';
+    const profiles = data.profiles || [];
+    const mine = profiles.find((p) => p.profile === tenant);
+    if (mine) {
+      mineEl.textContent = '';
+      mineEl.append(hostRow(mine));
+    } else {
+      mineEl.textContent = `no personal drive for tenant "${tenant}" yet — create one:\n` +
+        `  mkdir drive/docker/${tenant}\n` +
+        `  echo 'DATA_ROOT=$DIR/state/${tenant}/docker' > drive/docker/${tenant}/config.env\n` +
+        `  SOPHIA_DOCKER_PROFILE=${tenant} ./start.sh`;
+    }
+    for (const p of profiles.filter((p) => p.profile !== tenant)) driveEl.append(hostRow(p));
+    if (!driveEl.childNodes.length) driveEl.textContent = 'no shared profiles';
+    poolEl.textContent = data.pool ? `${fmtGB(data.pool.used)}/${fmtGB(data.pool.total)} at ${data.pool.mount}` : 'pool not mounted';
+  } catch (e) { mineEl.textContent = 'hosting: ' + ((e && e.message) || e); }
+}
+$('btn-hosting').addEventListener('click', () => setHosting(true));
+$('host-close').addEventListener('click', () => setHosting(false));
+$('host-refresh').addEventListener('click', hostRefresh);
+if (store.raw('sophia.hostpanel') === '1') setHosting(true);
 CFG.autoCompact = true;
 Object.assign(CFG, store.get(LS.cfg, {}));
 const loadedSessions = store.get(LS.sess, []);

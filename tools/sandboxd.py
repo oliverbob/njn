@@ -180,6 +180,14 @@ def _drive_profiles():
     return out
 
 
+def _pool_info():
+    p = Path("/srv/pool")
+    if not p.is_dir():
+        return None
+    du = shutil.disk_usage(str(p))
+    return {"mount": str(p), "total": du.total, "used": du.used, "free": du.free}
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "sandboxd/1.0"
 
@@ -218,7 +226,7 @@ class H(BaseHTTPRequestHandler):
         elif path == "/v1/sandboxes":
             self._json({"sandboxes": _boxes_for(self._tenant())})
         elif path == "/v1/drive":
-            self._json({"profiles": _drive_profiles()})
+            self._json({"profiles": _drive_profiles(), "pool": _pool_info()})
         elif path == "/v1/drive/instructions":
             prof = Path(parse_qs(urlparse(self.path).query).get("profile", ["local"])[0]).name
             f = DOCKER_DIR / prof / "README.md"
