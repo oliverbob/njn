@@ -208,6 +208,47 @@ def _fs_roots():
     return roots
 
 
+# ── "local"/"production" drives = filesystems inside running incus containers
+LOCAL_CT = os.environ.get("SOPHIA_LOCAL_CONTAINER", "sophia-test2")
+PROD_CT = os.environ.get("SOPHIA_PROD_CONTAINER", "sophia-test3")
+
+
+def _ct_for(drive):
+    return LOCAL_CT if drive == "local" else PROD_CT
+
+
+def _incus(args, data=None, timeout=60):
+    return subprocess.run(["incus"] + args, capture_output=True, input=data, timeout=timeout)
+
+
+def _incus_list(ct, path):
+    r = _incus(["exec", ct, "--", "sh", "-c",
+                'cd "$1" || exit 3\nfind . -maxdepth 1 -mindepth 1 -printf "%y\t%f\t%s\t%T@\n"',
+                "_", path])
+    if r.returncode != 0:
+        return None, (r.stderr.decode(errors="replace")[:200] or "cannot list")
+    entries = []
+    for line in r.stdout.decode(errors="replace").splitlines():
+        p = line.split("\t")
+        if len(p) != 4:
+            continue
+        entries.append({"name": p[1], "dir": p[0] == "d",
+                        "size": int(p[2] or 0), "mtime": int(float(p[3]))})
+    entries.sort(key=lambda e: (not e["dir"], e["name"].lower()))
+    return entries, None
+
+
+def _incus_read(ct, path):
+    r = _incus(["exec", ct, "--", "cat", path])
+    return r.stdout if r.returncode == 0 else None
+
+
+def _incus_write(ct, path, data):
+    r = _incus(["exec", ct, "--", "sh", "-c",
+                'mkdir -p "$(dirname "$1")" && cat > "$1"', "_", path], data=data, timeout=300)
+    return r.returncode == 0
+
+
 def _fs_resolve(drive, rel):
     roots = _fs_roots()
     root = roots.get(drive)
@@ -320,6 +361,14 @@ class H(BaseHTTPRequestHandler):
             qs = parse_qs(urlparse(self.path).query)
             drive = qs.get("drive", ["my"])[0]
             rel = qs.get("path", [""])[0]
+            if drive in ("local", "production"):
+                entries, err = _incus_list(_ct_for(drive), rel or "/")
+                if entries is None:
+                    self._json({"error": err}, 404)
+                else:
+                    self._json({"drive": drive, "path": rel, "root": "incus:" + _ct_for(drive),
+                                "entries": entries})
+                return
             root, full = _fs_resolve(drive, rel)
             if full is not None and full.is_dir():
                 entries = []
@@ -340,7 +389,26 @@ class H(BaseHTTPRequestHandler):
                 self._json({"error": "no such directory: " + rel}, 404)
         elif path == "/v1/fs/file":
             qs = parse_qs(urlparse(self.path).query)
-            root, full = _fs_resolve(qs.get("drive", ["my"])[0], qs.get("path", [""])[0])
+            drive = qs.get("drive", ["my"])[0]
+            rel = qs.get("path", [""])[0]
+            if drive in ("local", "production"):
+                data = _incus_read(_ct_for(drive), rel)
+                if data is None:
+                    self._json({"error": "no such file"}, 404)
+                    return
+                ctype = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+                inline = qs.get("inline", ["0"])[0] == "1"
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Content-Disposition",
+                                 ("inline" if inline else "attachment")
+                                 + '; filename="' + Path(rel).name.replace('"', "") + '"')
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            root, full = _fs_resolve(drive, rel)
             if full is not None and full.is_file():
                 ctype = mimetypes.guess_type(full.name)[0] or "application/octet-stream"
                 inline = qs.get("inline", ["0"])[0] == "1"
@@ -367,6 +435,14 @@ class H(BaseHTTPRequestHandler):
     def _fs_upload(self):
         qs = parse_qs(urlparse(self.path).query)
         drive = qs.get("drive", ["my"])[0]
+        if drive in ("local", "production"):
+            name = Path(qs.get("name", ["upload"])[0]).name
+            rel = (qs.get("path", [""])[0] or "").rstrip("/") + "/" + name
+            length = int(self.headers.get("Content-Length") or 0)
+            data = self.rfile.read(length)
+            ok = _incus_write(_ct_for(drive), rel, data)
+            return self._json({"ok": ok, "path": rel} if ok else {"error": "write failed"},
+                              200 if ok else 500)
         if drive not in ("my", "mycomputer"):
             return self._json({"error": "uploads only to My Drive"}, 403)
         root, d = _fs_resolve(drive, qs.get("path", [""])[0])
