@@ -195,15 +195,6 @@ td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)
 .field::placeholder{color:var(--ink3)}
 
 /* ---------- overlays ---------- */
-.veil{position:fixed;inset:0;z-index:100;background:rgb(0 0 0 / .5);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:16px}
-.veil.show{display:flex}
-.veil-card{width:min(360px,94vw);border:1px solid var(--edge2);border-radius:12px;background:var(--card);padding:22px;box-shadow:0 16px 48px rgb(0 0 0 / .4)}
-.veil-card .mark{justify-content:center;margin-bottom:14px}
-.veil-card h3{font:600 15px var(--sans);color:var(--ink);text-align:center;margin-bottom:4px}
-.veil-card .sub{font:11.5px var(--mono);color:var(--ink3);text-align:center;margin-bottom:16px}
-.veil-card .field{height:38px;background:var(--card2);margin-bottom:10px;font-size:13px}
-.veil-card .btn.solid{width:100%;height:38px;font-size:13px}
-.veil-err{min-height:16px;font:11px var(--mono);color:var(--bad2);text-align:center;margin-top:8px}
 .warnbox{font:11.5px/1.5 var(--mono);color:var(--warn);background:color-mix(in srgb,var(--warn) 8%,transparent);border:1px solid color-mix(in srgb,var(--warn) 25%,transparent);border-radius:7px;padding:8px 10px;margin-bottom:12px}
 
 .sheetwrap{position:fixed;inset:0;z-index:110;display:none;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0 / .55)}
@@ -433,37 +424,6 @@ td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)
   </section>
 </main>
 
-<!-- ============ login veil ============ -->
-<div class="veil" id="loginOverlay" role="dialog" aria-modal="true" aria-label="Sign in">
-  <div class="veil-card">
-    <div class="mark"><img src="/favicon.ico" alt="">gold-<span style="margin-left:-6px">tunnel</span></div>
-    <h3 id="loginTitle">Sign in</h3>
-    <div class="sub" id="loginSub">your tunnel console</div>
-
-    <div id="stagePass">
-      <input class="field" id="user" placeholder="username" autocomplete="username">
-      <input class="field" id="pass" type="password" placeholder="password" autocomplete="current-password">
-      <button class="btn solid" id="loginBtn" style="width:100%;height:38px;font-size:13px">Next</button>
-    </div>
-
-    <div id="stageSetup" style="display:none">
-      <div class="warnbox">First run — create the dashboard username and password.</div>
-      <input class="field" id="suUser" placeholder="username" autocomplete="username">
-      <input class="field" id="suPass" type="password" placeholder="new password (min 8 chars)" autocomplete="new-password">
-      <input class="field" id="suPass2" type="password" placeholder="repeat password" autocomplete="new-password">
-      <button class="btn solid" id="setupBtn" style="width:100%;height:38px;font-size:13px">Create account</button>
-    </div>
-
-    <div id="stageTotp" style="display:none">
-      <div class="warnbox">Enter the 6-digit code from your authenticator.</div>
-      <input class="field num" id="code" inputmode="numeric" maxlength="6" placeholder="000000" style="text-align:center;letter-spacing:.4em">
-      <button class="btn solid" id="codeBtn" style="width:100%;height:38px;font-size:13px">Unlock</button>
-    </div>
-
-    <div class="veil-err" id="loginErr"></div>
-  </div>
-</div>
-
 <!-- ============ 2FA enrollment ============ -->
 <div class="sheetwrap" id="twofaModal" role="dialog" aria-modal="true" aria-label="Set up two-factor">
   <div class="sheet">
@@ -544,70 +504,17 @@ document.addEventListener("click", (e) => {
   if (!$("profileMenu").contains(e.target) && e.target !== $("profileBtn")) $("profileMenu").classList.remove("show");
 });
 
-/* ---------- login ---------- */
-let loginFlow = "totp";
+/* ---------- auth state ---------- */
+// Login itself lives on the server-routed sign-in page (login.html); the
+// console is only ever served with a valid session, so a 401 anywhere means
+// "go back to the sign-in page".
 let twofaOn = false;
-async function initLogin() {
-  try { const r = await fetch("/api/flow"); loginFlow = (await r.json()).flow || "totp"; } catch (e) {}
-  showLoginStage();
-  if (loginFlow === "setup") $("loginOverlay").classList.add("show");
-}
-function showLoginStage() {
-  $("stageSetup").style.display = loginFlow === "setup" ? "" : "none";
-  $("stagePass").style.display = loginFlow === "password+totp" || loginFlow === "password" ? "" : "none";
-  $("stageTotp").style.display = loginFlow === "totp" ? "" : "none";
-  $("loginTitle").textContent = loginFlow === "setup" ? "Setup username and password" : "Sign in";
-  $("loginSub").textContent = loginFlow === "setup" ? "first run — secure your console" : "your tunnel console";
-  $("loginErr").textContent = "";
-}
-function loginErr(msg) { $("loginErr").textContent = msg || ""; }
-$("setupBtn").onclick = async () => {
-  loginErr("");
-  const r = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: $("suUser").value, password: $("suPass").value, confirm: $("suPass2").value }) });
-  const j = await r.json().catch(() => ({}));
-  if (r.ok) { $("loginOverlay").classList.remove("show"); loadProfile(); poll(); }
-  else loginErr(j.error || "setup failed");
-};
-$("loginBtn").onclick = async () => {
-  loginErr("");
-  const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: $("user").value, password: $("pass").value }) });
-  const j = await r.json().catch(() => ({}));
-  if (r.ok) {
-    if (j.stage === "done") { $("loginOverlay").classList.remove("show"); loadProfile(); poll(); return; }
-    $("stagePass").style.display = "none"; $("stageTotp").style.display = ""; $("code").focus();
-  } else loginErr("invalid username or password");
-};
-$("codeBtn").onclick = async () => {
-  loginErr("");
-  const r = await fetch("/api/2fa", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: $("code").value }) });
-  const j = await r.json().catch(() => ({}));
-  if (r.ok) { $("loginOverlay").classList.remove("show"); loadProfile(); poll(); }
-  else if (r.status === 401 && String(j.error || "").includes("password")) {
-    // stage-1 credential expired with the session: restart from password
-    $("stageTotp").style.display = "none";
-    $("stagePass").style.display = "";
-    $("loginTitle").textContent = "Sign in";
-    loginErr("session expired — sign in again");
-    $("pass").focus();
-  } else { $("code").value = ""; $("code").focus(); loginErr("wrong code — try the current one"); }
-};
-$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("codeBtn").click(); });
-for (const id of ["user", "pass"]) {
-  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });
-}
-for (const id of ["suUser", "suPass", "suPass2"]) {
-  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("setupBtn").click(); });
-}
 
 /* ---------- profile / mode ---------- */
 async function loadProfile() {
   try {
     const r = await fetch("/api/profile");
-    if (r.status === 401) {
-      if (!$("loginOverlay").classList.contains("show")) showLoginStage();
-      $("loginOverlay").classList.add("show");
-      return null;
-    }
+    if (r.status === 401) { location.replace("/"); return null; }
     const p = await r.json();
     twofaOn = !!p.twofa;
     $("who").textContent = p.user + (p.twofa ? " · 2FA" : "");
@@ -630,9 +537,8 @@ document.querySelectorAll("#modeSeg button").forEach(b => { b.onclick = () => se
 /* ---------- sign out ---------- */
 async function signOut() {
   try { await fetch("/api/logout", { method: "POST" }); } catch (e) {}
-  $("profileMenu").classList.remove("show");
-  initLogin();
-  $("loginOverlay").classList.add("show");
+  // The server now routes unauthenticated visitors to the sign-in page.
+  location.replace("/");
 }
 $("signout").onclick = signOut;
 $("signout2").onclick = signOut;
@@ -654,7 +560,6 @@ async function startExpose() {
   } catch (e) {}
   if (!twofaOn) {
     showTab("settings");
-    loginErr("");
     $("twofaState").textContent = "Self-expose needs 2FA — set it up first.";
     $("twofaBtn").click();
     return;
@@ -938,18 +843,10 @@ function renderLogs(s) {
 async function poll() {
   try {
     const r = await fetch("/api/state");
-    if (r.status === 401) {
-      // Only reset the stage when the overlay was hidden (a live session
-      // just expired). While it is already showing the user is mid-login —
-      // resetting there would kick them off the TOTP field every poll.
-      if (!$("loginOverlay").classList.contains("show")) showLoginStage();
-      $("loginOverlay").classList.add("show");
-      return;
-    }
+    if (r.status === 401) { location.replace("/"); return; }
     render(await r.json());
   } catch (e) { /* server restarting */ }
 }
-initLogin();
 loadProfile();
 showTab(curTab);
 poll();

@@ -29,6 +29,11 @@ use crate::config::SecurityConfig;
 use crate::state::{ControlCommand, SharedState};
 
 const UI_HTML: &str = include_str!("ui.html");
+/// Standalone sign-in card served in place of the console to visitors
+/// without a valid session. Contains zero dashboard markup: no tabs, no
+/// tunnel info, no capabilities — the console HTML must never reach an
+/// unauthenticated client.
+const LOGIN_HTML: &str = include_str!("login.html");
 const FAVICON: &[u8] = include_bytes!("favicon.png");
 
 /// Auth state shared by the dashboard server.
@@ -135,6 +140,15 @@ fn hex_eq(a: &str, b: &str) -> bool {
     a.eq_ignore_ascii_case(b)
 }
 
+/// True when the request carries a valid session cookie for this server run.
+fn has_session(req: &Request<Incoming>, token: &str) -> bool {
+    req.headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .map(|c| c.split(';').any(|p| p.trim() == format!("gbl_auth={token}")))
+        .unwrap_or(false)
+}
+
 pub fn whoami() -> String {
     std::env::var("USER")
         .or_else(|_| std::env::var("LOGNAME"))
@@ -214,10 +228,25 @@ async fn handle(
     let path = req.uri().path().to_string();
     let method = req.method().clone();
 
+    // The dashboard page itself is gated server-side: an unauthenticated
+    // visitor gets the standalone sign-in card, never the console markup.
+    // (The API gate below only covers /api/*; without this, anyone could
+    // read the whole UI shell — tabs, capabilities, tunnel skeleton.)
+    if method == Method::GET && path == "/" {
+        let eff = ctx.effective();
+        let configured = !eff.username.is_empty() || !eff.totp_secret.is_empty();
+        let authed = has_session(&req, &token);
+        let body = if !configured || (ctx.twofa_on() && !authed) {
+            LOGIN_HTML
+        } else {
+            UI_HTML
+        };
+        return respond(StatusCode::OK, "text/html; charset=utf-8", body.as_bytes().to_vec());
+    }
+
     let ungated = matches!(
         (method.clone(), path.as_str()),
-        (Method::GET, "/")
-            | (Method::GET, "/favicon.ico")
+        (Method::GET, "/favicon.ico")
             | (Method::GET, "/api/flow")
             | (Method::POST, "/api/login")
             | (Method::POST, "/api/2fa")
