@@ -1702,7 +1702,13 @@ function termOpen() {
       theme: { background: '#161718', foreground: '#f3f4f5', cursor: '#8bbff5' },
     });
     TERM.term.open(document.getElementById('term'));
-    TERM.term.onData((d) => termSend({ type: 'in', data: d }));
+    TERM.term.onData((d) => {
+      // xterm.js forwards mouse-tracking sequences when the running app enables
+      // mouse mode; sessions like sophia don't consume them and echo them back,
+      // flooding the screen. Drop mouse events before they reach the pty.
+      const clean = d.replace(/\x1b\[(<\d+;\d+;\d+[Mm]|[M][\x20-\x7f]{3})/g, '');
+      if (clean) termSend({ type: 'in', data: clean });
+    });
     // Wheel over the terminal must never reach the pty: apps with mouse
     // tracking (TUIs) would see every scroll as mouse input. Capture it first
     // and scroll the terminal's own scrollback instead.
