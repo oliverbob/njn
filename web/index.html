@@ -276,7 +276,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #dr-tabs button svg{flex:none;opacity:.85}
 #dr-tabs button:hover,#dr-btabs button:hover{color:var(--ink)}
 #dr-split{height:8px;margin:8px -12px 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
-#dr-web-split{height:8px;margin:6px 0 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
+#dr-web-split,#host-web-split{height:8px;margin:6px 0 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
 #dr-split:hover{background:var(--card2)}
 #dr-tabs button.on,#dr-btabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
 #dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
@@ -514,7 +514,12 @@ body.drive-on #rightnav,body.host-on #rightnav{display:none}
   </div>
   <div style="padding:12px;display:flex;flex-direction:column;gap:14px;overflow:auto">
     <section><div class="lbl" style="margin-bottom:6px">My websites, projects, etc.</div>
-      <div id="host-sites" style="display:flex;flex-direction:column;gap:2px"></div>
+      <div id="host-sites" style="height:200px;overflow:auto;display:flex;flex-direction:column;gap:2px"></div>
+      <div id="host-web-split" title="Drag to resize"></div>
+      <div id="host-web-detail" style="display:none;flex-direction:column;gap:6px;padding-top:6px">
+        <div id="host-web-code"></div>
+        <div id="host-web-view"></div>
+      </div>
     </section>
     <section><div class="lbl" style="margin-bottom:6px">My drive</div>
       <div id="host-mine" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
@@ -2811,7 +2816,7 @@ function drRow(name, drv, path, isDir, size, depth) {
   row.addEventListener('click', () => {
     if (drv === 'www') {
       if (isDir) { open(); return; }
-      drWebOpen(path, name);
+      drWebOpen(path, name, row.closest('#host-sites') ? 'host' : 'drive');
       return;
     }
     drSelect(drv, path, name, isDir, size);
@@ -3168,11 +3173,14 @@ function drLoadWeb() {
   }
   const det = $('dr-web-detail');
   if (det) det.style.display = 'none';
+  const hdet = $('host-web-detail');
+  if (hdet) hdet.style.display = 'none';
 }
-async function drWebOpen(path, name) {
-  const code = $('dr-web-code');
-  const view = $('dr-web-view');
-  const det = $('dr-web-detail');
+async function drWebOpen(path, name, target) {
+  const pfx = target === 'host' ? 'host-web-' : 'dr-web-';
+  const code = $(pfx + 'code');
+  const view = $(pfx + 'view');
+  const det = $(pfx + 'detail');
   if (!code || !view || !det) return;
   code.textContent = '';
   view.textContent = '';
@@ -3295,19 +3303,20 @@ function drSplitInit() {
 }
 function sp0(el) { return el && el.closest('aside'); }
 drSplitInit();
-/* websites pane: draggable divider between the www tree and the code/view area */
-(function webSplitInit() {
-  const sp = $('dr-web-split');
-  const tree = $('dr-web-tree');
-  const pane = $('dr-pane-websites');
-  if (!sp || !tree || !pane) return;
+/* draggable dividers between the www trees and their code/view areas */
+function webSplit(spId, treeId, useFlex) {
+  const sp = $(spId);
+  const tree = $(treeId);
+  if (!sp || !tree) return;
   sp.addEventListener('pointerdown', (ev) => {
     ev.preventDefault();
     sp.setPointerCapture(ev.pointerId);
+    const pane = tree.parentElement;
     const move = (e) => {
       const rect = pane.getBoundingClientRect();
-      const h = Math.min(Math.max(60, e.clientY - rect.top), pane.clientHeight - 80);
-      tree.style.flex = '0 0 ' + h + 'px';
+      const h = Math.min(Math.max(60, e.clientY - rect.top), Math.max(140, pane.clientHeight - 80));
+      if (useFlex) tree.style.flex = '0 0 ' + h + 'px';
+      else tree.style.height = h + 'px';
     };
     const up = () => {
       sp.removeEventListener('pointermove', move);
@@ -3318,7 +3327,9 @@ drSplitInit();
     sp.addEventListener('pointerup', up);
     sp.addEventListener('pointercancel', up);
   });
-})();
+}
+webSplit('dr-web-split', 'dr-web-tree', true);
+webSplit('host-web-split', 'host-sites', false);
 /* pane drop zones: websites = move into current www dir, projects = favorite, details = select */
 drZone($('dr-pane-websites'), (item) => drMoveTo(item, 'www', ''));
 drZone($('dr-pane-projects'), (item) => {
