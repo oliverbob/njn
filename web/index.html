@@ -513,23 +513,14 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 </aside>
 <aside id="drive-panel" aria-label="Drive">
   <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
-    <span class="lbl">Your drives</span>
+    <span class="lbl">Drive</span>
     <button class="btn plain" id="dr-close" aria-label="Close drive panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
   <div style="padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto">
-    <div class="flex" style="gap:6px;align-items:center">
-      <select id="dr-drive" class="field grow" style="font-size:12px">
-        <option value="my">My Drive — shared files</option>
-        <option value="local">Local Docker — this machine</option>
-        <option value="production">Production Docker — server</option>
-        <option value="mycomputer">My computer — my files</option>
-      </select>
-      <button class="btn" id="dr-refresh" title="Reload tree">Refresh</button>
-    </div>
-    <div id="dr-meter" class="num faint" style="font-size:11px">…</div>
-    <div id="dr-tree" style="max-height:46vh;overflow:auto"></div>
+    <div id="dr-tree" style="max-height:52vh;overflow:auto;font-family:var(--mono)"></div>
     <pre id="dr-preview" class="num faint hide" style="border:1px solid var(--edge);border-radius:8px;padding:8px;font-size:10.5px;white-space:pre-wrap;max-height:30vh;overflow:auto;margin:0"></pre>
     <div class="flex" style="gap:6px;align-items:center">
+      <button class="btn" id="dr-refresh" title="Reload trees">Refresh</button>
       <button class="btn" id="dr-upload-btn">Upload files</button>
       <input type="file" id="dr-upload-file" multiple class="hide">
       <span class="num faint" id="dr-status" style="font-size:10.5px"></span>
@@ -2603,8 +2594,14 @@ $('sb-create').addEventListener('click', async () => {
   } catch (e) { $('sb-status').textContent = 'create failed: ' + ((e && e.message) || e); }
 });
 
-/* ---- drive browser (sandboxd /v1/fs/*) — VS-style tree ---- */
-const DR_LABEL = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker', mycomputer: 'My computer' };
+/* ---- drive browser (sandboxd /v1/fs/*) — all drives as folders ---- */
+const DRIVES = [
+  { id: 'my', name: 'My Drive' },
+  { id: 'mycomputer', name: 'My Computer' },
+  { id: 'local', name: 'Local - Docker' },
+  { id: 'production', name: 'Production - Docker' },
+];
+let drSel = { drv: 'my', path: '' };
 function setDrive(open) {
   $('drive-panel').classList.toggle('shown', open);
   document.body.classList.toggle('drive-on', open);
@@ -2623,9 +2620,18 @@ function fmtSize(n) {
   while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return (i === 0 ? String(n) : n.toFixed(n < 10 ? 1 : 0)) + ' ' + u[i];
 }
-let drSel = '';
-function drRow(name, path, isDir, size, depth) {
-  const drv = $('dr-drive').value;
+async function drUsage() {
+  try {
+    const data = await (await fetch(drBase() + '/v1/drive')).json();
+    const out = {};
+    const m = {};
+    if (data.pool) m.my = data.pool;
+    if (data.home) m.mycomputer = data.home;
+    for (const p of (data.profiles || [])) m[p.profile] = p;
+    return m;
+  } catch (e) { return {}; }
+}
+function drRow(name, drv, path, isDir, size, meta, depth) {
   const wrap = document.createElement('div');
   const row = document.createElement('div');
   row.style.cssText = 'display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer;padding-left:' + (4 + depth * 12) + 'px;white-space:nowrap';
@@ -2637,17 +2643,17 @@ function drRow(name, path, isDir, size, depth) {
   const nm = document.createElement('span');
   nm.className = 'num';
   nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis';
-  nm.textContent = name + (isDir ? '/' : '');
+  nm.textContent = name;
   const sz = document.createElement('span');
   sz.className = 'num faint';
   sz.style.cssText = 'font-size:10px;flex:none';
-  sz.textContent = isDir ? '' : fmtSize(size);
+  sz.textContent = isDir ? (meta || '') : fmtSize(size);
   const kids = document.createElement('div');
   kids.style.display = 'none';
   let loaded = false;
   const open = async () => {
     if (!isDir) return;
-    drSel = path;
+    drSel = { drv, path };
     if (!loaded) {
       loaded = true;
       try {
@@ -2655,7 +2661,7 @@ function drRow(name, path, isDir, size, depth) {
         const data = await res.json();
         if (data.error) throw new Error(data.error);
         for (const e of (data.entries || [])) {
-          kids.append(drRow(e.name, path ? path + '/' + e.name : e.name, e.dir, e.size, depth + 1));
+          kids.append(drRow(e.name, drv, path ? path + '/' + e.name : e.name, e.dir, e.size, '', depth + 1));
         }
         if (!(data.entries || []).length) {
           const d = document.createElement('div');
@@ -2676,14 +2682,14 @@ function drRow(name, path, isDir, size, depth) {
     kids.style.display = isOpen ? 'none' : '';
     tri.textContent = isOpen ? '▸' : '▼';
   };
-  row.addEventListener('click', () => { if (isDir) open(); else drOpenFile(path, name); });
+  row.addEventListener('click', () => { if (isDir) open(); else drOpenFile(drv, path, name); });
   row.append(tri, nm, sz);
   wrap.append(row, kids);
   wrap._expand = open;
   return wrap;
 }
-async function drOpenFile(path, name) {
-  const url = drBase() + '/v1/fs/file?drive=' + $('dr-drive').value + '&path=' +
+async function drOpenFile(drv, path, name) {
+  const url = drBase() + '/v1/fs/file?drive=' + drv + '&path=' +
     encodeURIComponent(path ? path + '/' + name : name);
   const pv = $('dr-preview');
   const ext = name.includes('.') ? name.split('.').pop().toLowerCase() : '';
@@ -2699,45 +2705,25 @@ async function drOpenFile(path, name) {
 async function drLoadTree() {
   const el = $('dr-tree');
   el.textContent = '';
-  const label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker', mycomputer: 'My computer' }[$('dr-drive').value] || $('dr-drive').value;
-  const root = drRow(label, '', true, null, 0);
-  el.append(root);
-  root._expand();
+  const usage = await drUsage();
+  for (const d of DRIVES) {
+    const u = usage[d.id];
+    const meta = u ? fmtGB(u.used) + ' / ' + fmtGB(u.total) : '';
+    el.append(drRow(d.name, d.id, '', true, null, meta, 0));
+  }
   $('dr-preview').classList.add('hide');
-  await drMeter();
   $('dr-status').textContent = '';
-}
-async function drMeter() {
-  try {
-    const data = await (await fetch(drBase() + '/v1/drive')).json();
-    const drv = $('dr-drive').value;
-    let used, total, label;
-    if (drv === 'my') {
-      if (!data.pool) { $('dr-meter').textContent = 'My Drive is not mounted on this machine.'; return; }
-      used = data.pool.used; total = data.pool.total; label = 'My Drive';
-    } else if (drv === 'mycomputer') {
-      if (!data.home) { $('dr-meter').textContent = 'My computer drive unavailable.'; return; }
-      used = data.home.used; total = data.home.total; label = 'My computer';
-    } else {
-      const p = (data.profiles || []).find((x) => x.profile === drv);
-      if (!p) { $('dr-meter').textContent = 'No such drive.'; return; }
-      used = p.used; total = p.total; label = { my: 'My Drive', local: 'Local Docker', production: 'Production Docker', mycomputer: 'My computer' }[drv] || drv;
-    }
-    const pct = total ? Math.round((used / total) * 100) : 0;
-    $('dr-meter').textContent = label + ': ' + fmtGB(used) + ' of ' + fmtGB(total) + ' used (' + pct + '%)';
-  } catch (e) { $('dr-meter').textContent = ''; }
 }
 $('rn-drive').addEventListener('click', () => setDrive(true));
 $('dr-close').addEventListener('click', () => setDrive(false));
-$('dr-drive').addEventListener('change', drLoadTree);
 $('dr-refresh').addEventListener('click', drLoadTree);
 $('dr-upload-btn').addEventListener('click', () => $('dr-upload-file').click());
 $('dr-upload-file').addEventListener('change', async () => {
   const files = $('dr-upload-file').files;
   if (!files.length) return;
   for (const f of files) {
-    const res = await fetch(drBase() + '/v1/fs/upload?drive=' + $('dr-drive').value + '&path=' +
-      encodeURIComponent(drSel) + '&name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
+    const res = await fetch(drBase() + '/v1/fs/upload?drive=' + drSel.drv + '&path=' +
+      encodeURIComponent(drSel.path) + '&name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
     const j = await res.json().catch(() => null);
     $('dr-status').textContent = res.ok ? ('uploaded ' + f.name) : ('upload failed: ' + ((j && j.error) || res.status));
   }
