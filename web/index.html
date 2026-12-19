@@ -3167,6 +3167,9 @@ async function drLoadWeb() {
     if (data.error) throw new Error(data.error);
     if (data.root) drRoots.www = data.root;
     for (const el of els) {
+      el.append(drMiniRow({ name: 'www', dir: true, size: 0 },
+        () => { drWebPath = ''; drLoadWeb(); },
+        () => { /* root folder — nothing to open */ }));
       for (const e of (data.entries || [])) {
         el.append(drMiniRow(e,
           () => { drWebPath = drWebPath ? drWebPath + '/' + e.name : e.name; drLoadWeb(); },
