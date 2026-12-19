@@ -253,7 +253,7 @@ pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Ch
                 up["model"] = json!(cfg.model);
             }
             let Some(reply) = chat_once(&cfg.base, &cfg.key, &up, &st.prompt_tokens).await else {
-                emit!("error", json!({"message": "upstream chat failed"}));
+                emit!("error", json!({"message": format!("upstream chat failed ({})", cfg.base)}));
                 break "error";
             };
             if let Some(u) = reply.get("usage").and_then(Value::as_object) {

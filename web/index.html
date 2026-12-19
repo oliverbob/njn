@@ -2053,7 +2053,7 @@ const probeBase = async (base, ms = 1500) => {
 };
 async function detectLocalApis() {
   const seen = new Set();
-  const cands = [location.origin + '/v1', 'http://127.0.0.1:11434/v1', 'http://127.0.0.1:8003/v1', 'http://127.0.0.1:8080/v1']
+  const cands = [location.origin + '/v1', 'http://127.0.0.1:2020/v1', 'http://127.0.0.1:11434/v1', 'http://127.0.0.1:8003/v1', 'http://127.0.0.1:8080/v1']
     .filter((b) => !seen.has(b) && seen.add(b));
   const results = await Promise.all(cands.map((b) => probeBase(b)));
   return results.filter((r) => r.ok);
@@ -2109,16 +2109,30 @@ async function autoConnect() {
 async function applyModel() {
   const base = effectiveBase(), model = $('md-list').value;
   if (!base || !model) { $('md-status').textContent = 'base url and model required'; return; }
-  // Pure client-side switch: the UI becomes an OpenAI client of `base`.
-  S.base = base;
-  S.model = model;
   const key = $('md-key').value.trim();
+  // Prefer configuring the serving server (harness/agentd): it probes the
+  // upstream server-side (no CORS) and its agent loop + chat forwarding then
+  // use it too, from any machine. Fall back to browser-direct when the page
+  // is served by something without the endpoint (e.g. seppia itself).
+  let serverOk = false;
+  try {
+    const res = await fetch('/v1/upstream', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+      body: JSON.stringify({ upstream: base, model, api_key: key }),
+    });
+    serverOk = res.ok;
+  } catch { /* no server-side endpoint */ }
+  // Server-side upstream configured: keep chat same-origin so the server
+  // forwards it (no CORS anywhere). Otherwise become a direct OpenAI client.
+  S.base = serverOk ? '' : base;
+  S.model = model;
   if (key) store.put(LS.key, key);
   store.put(LS.base, S.base);
   store.put(LS.model, S.model);
   const bar = $('bar-model');
   if (bar) bar.textContent = S.model;
-  $('md-status').textContent = 'applied';
+  $('md-status').textContent = serverOk ? 'applied (server-side)' : 'applied (browser)';
   loadModelsSheet();
   refreshStats();
 }
