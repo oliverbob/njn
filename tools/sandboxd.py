@@ -27,6 +27,8 @@ Tenants are isolated by the X-Sophia-Tenant header (or ?tenant=), default
 import ipaddress
 import json
 import os
+import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -37,6 +39,7 @@ from urllib.parse import urlparse, parse_qs
 REPO = Path(__file__).resolve().parent.parent
 DOCKER_CLI = os.environ.get("DOCKER_CLI", str(REPO / "drive/docker/bin/docker"))
 DOCKER_HOST = os.environ.get("DOCKER_HOST", f"unix://{REPO}/drive/docker/runtime/production/docker.sock")
+DOCKER_DIR = REPO / "drive" / "docker"
 POOL = os.environ.get("SANDBOX_POOL", "100.64.0.0/10")
 NET = os.environ.get("SANDBOX_NET", "sophia-sandbox")
 STATE_DIR = Path(os.environ.get("SANDBOX_STATE_DIR", str(REPO / "drive/sandboxd")))
@@ -140,6 +143,43 @@ def _create(tenant, name, image):
     return {"name": name, "ip": ip, "image": image, "status": "running"}
 
 
+def _drive_profiles():
+    """One entry per drive/docker/<profile>/config.env: data root, liveness, disk stats."""
+    out = []
+    try:
+        names = sorted(p.name for p in DOCKER_DIR.iterdir() if (p / "config.env").is_file())
+    except OSError:
+        names = []
+    for prof in names:
+        info = {"profile": prof}
+        for line in (DOCKER_DIR / prof / "config.env").read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            info[k.strip().lower()] = v.strip().strip('"').replace("$DIR", str(DOCKER_DIR))
+        sock = DOCKER_DIR / "runtime" / prof / "docker.sock"
+        info["socket"] = str(sock)
+        info["running"] = False
+        if sock.exists():
+            try:
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                s.settimeout(0.3)
+                s.connect(str(sock))
+                s.close()
+                info["running"] = True
+            except OSError:
+                pass
+        probe = Path(info.get("data_root") or DOCKER_DIR)
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        if probe.exists():
+            du = shutil.disk_usage(str(probe))
+            info["total"], info["used"], info["free"] = du.total, du.used, du.free
+        out.append(info)
+    return out
+
+
 class H(BaseHTTPRequestHandler):
     server_version = "sandboxd/1.0"
 
@@ -177,6 +217,15 @@ class H(BaseHTTPRequestHandler):
                         "used": used, "free": max(_net.num_addresses - 2, 0) - used})
         elif path == "/v1/sandboxes":
             self._json({"sandboxes": _boxes_for(self._tenant())})
+        elif path == "/v1/drive":
+            self._json({"profiles": _drive_profiles()})
+        elif path == "/v1/drive/instructions":
+            prof = Path(parse_qs(urlparse(self.path).query).get("profile", ["local"])[0]).name
+            f = DOCKER_DIR / prof / "README.md"
+            if f.is_file():
+                self._json({"profile": prof, "text": f.read_text()})
+            else:
+                self._json({"error": "no instructions for profile " + prof}, 404)
         elif path.endswith("/logs"):
             name = path.split("/")[-2]
             tail = parse_qs(urlparse(self.path).query).get("tail", ["50"])[0]

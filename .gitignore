@@ -68,3 +68,4 @@ __pycache__/
 /qwen4-engine/kernels/dense_gemm/KERNEL.md
 # machine-local reference-server config (template: ref_env.sh.example)
 /qwen4-engine/scripts/ref_env.sh
+/drive/sandboxd/

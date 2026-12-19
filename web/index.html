@@ -369,6 +369,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
       <button class="btn icon" id="btn-term" aria-pressed="false" title="Live terminal" aria-label="Live terminal"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 4l4.5 4L3 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
       <button class="btn" id="btn-models"><span>Models</span></button>
       <button class="btn" id="btn-sandboxes"><span>Sandboxes</span></button>
+      <button class="btn" id="btn-drive"><span>Drive</span></button>
       <button class="btn" id="btn-connect"><span>Connect</span></button>
       <button class="btn" id="btn-logs"><span>Logs</span></button>
       <button class="btn" id="btn-params"><span>Params</span><span class="pip hide" id="params-pip"></span></button>
@@ -527,6 +528,22 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
       <div id="sb-list" style="display:flex;flex-direction:column;gap:6px"></div>
       <span class="num faint" id="sb-status" style="font-size:11px"></span>
       <pre id="sb-log" class="num faint hide" style="font-size:11px;max-height:160px;overflow:auto;margin:0"></pre>
+    </div>
+  </div>
+</div>
+<div class="sheetwrap hide" id="sheet-drive" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
+      <span class="lbl">Drive</span>
+      <button class="btn plain" id="dr-close" aria-label="Close drive dialog"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+      <div id="dr-list" style="display:flex;flex-direction:column;gap:8px"></div>
+      <div class="flex" style="gap:6px;align-items:center">
+        <button class="btn" id="dr-howto">how-to</button>
+        <span class="num faint" id="dr-status" style="font-size:11px"></span>
+      </div>
+      <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:240px;overflow:auto;margin:0;white-space:pre-wrap"></pre>
     </div>
   </div>
 </div>
@@ -2437,6 +2454,7 @@ document.addEventListener('keydown', (e) => {
     else if (!$('sheet-connect').classList.contains('hide')) setConnect(false);
     else if (!$('sheet-models').classList.contains('hide')) setModels(false);
     else if (!$('sheet-sandboxes').classList.contains('hide')) setSandboxes(false);
+    else if (!$('sheet-drive').classList.contains('hide')) setDrive(false);
     else if (!$('logs-pop').classList.contains('hide')) setLogs(false);
     else if (!$('params-pop').classList.contains('hide')) openParams(false);
     else closeRail();
@@ -2538,6 +2556,48 @@ $('sb-create').addEventListener('click', async () => {
     $('sb-name').value = '';
     sbRefresh();
   } catch (e) { $('sb-status').textContent = 'create failed: ' + ((e && e.message) || e); }
+});
+
+/* ---- drive profiles (agentd /v1/drive) ---- */
+function setDrive(open) {
+  $('sheet-drive').classList.toggle('hide', !open);
+  if (open) {
+    openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
+    drRefresh();
+  }
+}
+function fmtGB(b) { return b == null ? '?' : (b / 1073741824).toFixed(1) + 'G'; }
+async function drRefresh() {
+  const el = $('dr-list');
+  el.textContent = '';
+  $('dr-status').textContent = '';
+  try {
+    const res = await fetch(($('sb-url').value.trim() || SB_DEFAULT) + '/v1/drive');
+    const data = await res.json();
+    for (const p of (data.profiles || [])) {
+      const row = document.createElement('div');
+      const label = document.createElement('span');
+      label.className = 'num'; label.style.fontSize = '11px';
+      const pct = p.total ? Math.round((p.used / p.total) * 100) : 0;
+      label.textContent = `${p.profile} · ${p.data_root} · ${p.running ? 'running' : 'stopped'} · ${fmtGB(p.used)}/${fmtGB(p.total)} used (${p.total ? Math.round(p.used / p.total * 100) : 0}%) · ${p.socket}`;
+      row.append(label);
+      el.append(row);
+    }
+    $('dr-status').textContent = '';
+  } catch (e) { $('dr-status').textContent = 'drive: ' + ((e && e.message) || e); }
+}
+$('btn-drive').addEventListener('click', () => setDrive(true));
+$('dr-close').addEventListener('click', () => setDrive(false));
+$('sheet-drive').addEventListener('click', (e) => { if (e.target === $('sheet-drive')) setDrive(false); });
+$('dr-howto').addEventListener('click', async () => {
+  const el = $('dr-docs');
+  if (!el.classList.contains('hide')) { el.classList.add('hide'); el.textContent = ''; return; }
+  try {
+    const res = await fetch(($('sb-url').value.trim() || SB_DEFAULT) + '/v1/drive/instructions?profile=local');
+    const data = await res.json();
+    el.textContent = data.text || '(no instructions)';
+    el.classList.remove('hide');
+  } catch (e) { $('dr-status').textContent = 'instructions: ' + ((e && e.message) || e); }
 });
 CFG.autoCompact = true;
 Object.assign(CFG, store.get(LS.cfg, {}));
