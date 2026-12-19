@@ -441,6 +441,29 @@ class H(BaseHTTPRequestHandler):
                     shutil.copyfileobj(f, self.wfile, 1024 * 256)
             else:
                 self._json({"error": "no such file"}, 404)
+        elif path.startswith("/v1/fs/raw/"):
+            rest = path[len("/v1/fs/raw/"):]
+            drive, _, rel = rest.partition("/")
+            if drive in ("local", "production", "www"):
+                ct, cpath = _ct_drive(drive, rel)
+                data = _incus_read(ct, cpath)
+            else:
+                root, full = _fs_resolve(drive, rel)
+                data = None
+                if full is not None and full.is_file():
+                    with open(full, "rb") as fh:
+                        data = fh.read()
+            if data is None:
+                self._json({"error": "no such file"}, 404)
+                return
+            ctype = mimetypes.guess_type(rel)[0] or "application/octet-stream"
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
         elif path.endswith("/logs"):
             name = path.split("/")[-2]
             tail = parse_qs(urlparse(self.path).query).get("tail", ["50"])[0]

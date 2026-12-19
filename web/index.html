@@ -2869,36 +2869,53 @@ function drRenderDetails() {
   const url = drBase() + '/v1/fs/file?drive=' + s.drv + '&path=' +
     encodeURIComponent((s.path ? s.path + '/' : '') + s.name) + '&inline=1';
   const e0 = ext0(s.name);
-  if (e0 === 'html' || e0 === 'htm') {
-    const fr = document.createElement('iframe');
-    fr.src = url;
-    fr.style.cssText = 'width:100%;height:280px;border:0;border-radius:6px;background:#fff';
-    prev.append(fr);
+  const rawUrl = drBase() + '/v1/fs/raw/' + s.drv + '/' +
+    ((s.path ? s.path.split('/') : []).concat([s.name])).map(encodeURIComponent).join('/');
+  if (e0 === 'html' || e0 === 'htm' || DR_TEXTY.includes(e0)) {
+    const bar = document.createElement('div');
+    bar.className = 'flex';
+    bar.style.cssText = 'gap:4px;margin-bottom:4px';
+    const mkBtn = (label) => {
+      const b = document.createElement('button');
+      b.className = 'btn';
+      b.style.cssText = 'font-size:10px;height:auto;padding:2px 8px';
+      b.textContent = label;
+      bar.append(b);
+      return b;
+    };
+    const bSrc = mkBtn('Source');
+    const isHtml = e0 === 'html' || e0 === 'htm';
+    const bRen = (isHtml) ? mkBtn('Rendered') : null;
+    const srcBox = document.createElement('div');
+    const renBox = document.createElement('iframe');
+    renBox0(renBox, rawUrl);
+    let srcMode = true;
+    const apply = () => {
+      srcBox.style.display = srcMode ? '' : 'none';
+      renBox.style.display = srcMode ? 'none' : '';
+      bSrc.style.background = srcMode ? 'var(--card2)' : '';
+      if (bRen) bRen.style.background = srcMode ? '' : 'var(--card2)';
+    };
+    bSrc.addEventListener('click', () => { srcMode = true; apply(); });
+    if (bRen) bRen.addEventListener('click', () => { srcMode = false; apply(); });
+    prev.append(bar, srcBox, renBox);
     prev.style.display = 'block';
+    apply();
+    (async () => {
+      try {
+        const res = await fetch(rawUrl);
+        const text = await res.text();
+        if (token !== drPrevToken) return;
+        srcBox.append(drCodeView(text.length > 64000 ? text.slice(0, 64000) + '\n… truncated …' : text));
+      } catch (e) { /* leave empty */ }
+    })();
     return;
   }
   if (DR_IMAGE.includes(e0)) {
     const img = document.createElement('img');
-    img.src = url;
-    img.style.cssText = 'max-width:100%;display:block';
-    img.addEventListener('error', () => { prev.style.display = 'none'; });
+    img0(img, url);
     prev.append(img);
     prev.style.display = 'block';
-    return;
-  }
-  if (DR_TEXTY.includes(ext0(s.name))) {
-    (async () => {
-      try {
-        const res = await fetch(url);
-        const text = await res.text();
-        if (token !== drPrevToken) return;
-        const pre = document.createElement('pre');
-        pre0(pre);
-        pre.textContent = text.length > 64000 ? text.slice(0, 64000) + '\n… truncated …' : text;
-        prev.append(pre);
-        prev.style.display = 'block';
-      } catch (e) { /* leave hidden */ }
-    })();
     return;
   }
   const a = document.createElement('a');
@@ -2915,6 +2932,39 @@ function a0(el, url) {
   el.textContent = 'no inline preview — open / download';
   el.className = 'num faint';
   el.style.fontSize = '10.5px';
+}
+function renBox0(el, url) {
+  el.src = url;
+  el.style.cssText = 'width:100%;height:280px;border:0;border-radius:6px;background:#fff';
+}
+function img0(el, url) {
+  el.src = url;
+  el.style.cssText = 'max-width:100%;display:block';
+  el.addEventListener('error', () => { if (el.parentNode) el.parentNode.style.display = 'none'; });
+}
+function drCodeView(text) {
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'background:var(--code);border-radius:6px;padding:6px 0;max-height:260px;overflow:auto;font:10.5px/1.5 var(--mono)';
+  text.split('\n').forEach((ln, i) => {
+    const row = document.createElement('div');
+    row0(row);
+    const num = document.createElement('span');
+    num0(num, i + 1);
+    const code = document.createElement('span');
+    code0(code, ln);
+    row.append(num, code);
+    wrap.append(row);
+  });
+  return wrap;
+}
+function row0(row) { row.style.cssText = 'display:flex;gap:8px;padding:0 8px'; }
+function num0(num, n) {
+  num.style.cssText = 'flex:none;width:2.5em;text-align:right;color:var(--ink3);user-select:none';
+  num.textContent = String(n);
+}
+function code0(code, ln) {
+  code.style.cssText = 'white-space:pre-wrap;word-break:break-word;color:var(--ink);min-width:0';
+  code.textContent = ln;
 }
 function drHint(text) {
   const d = document.createElement('div');
