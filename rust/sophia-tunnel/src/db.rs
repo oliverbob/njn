@@ -38,7 +38,10 @@ fn connection() -> &'static Mutex<Connection> {
                  proxy_name TEXT, enabled INTEGER);",
         )
         .expect("sqlite schema");
-        Mutex::new(c)
+    // Migrations for databases created before these columns existed.
+    let _ = c.execute("ALTER TABLE tunnels ADD COLUMN key TEXT", []);
+    let _ = c.execute("ALTER TABLE tunnels ADD COLUMN label TEXT", []);
+    Mutex::new(c)
     })
 }
 
@@ -150,29 +153,37 @@ pub fn save_cred(username: &str, password_sha256: &str, totp_secret: &str) {
     }
 }
 
-pub fn load_tunnels() -> Vec<(String, String, String, bool)> {
-    let Ok(c) = connection().lock() else { return Vec::new() };
-    let mut stmt = match c.prepare("SELECT subdomain,local,proxy_name,enabled FROM tunnels ORDER BY id") {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            row.get::<_, String>(2)?,
-            row.get::<_, i64>(3)? != 0,
-        ))
-    })
-    .map(|rows| rows.filter_map(|r| r.ok()).collect())
-    .unwrap_or_default()
+/// (subdomain, local, proxy_name, enabled, key, label)
+pub fn load_tunnels() -> Vec<(String, String, String, bool, Option<String>, Option<String>)> {
+    if let Ok(c) = connection().lock() {
+        let mut stmt = match c.prepare(
+            "SELECT subdomain,local,proxy_name,enabled,key,label FROM tunnels ORDER BY id",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, i64>(3)? != 0,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        })
+        .map(|rows| rows.filter_map(|r| r.ok()).collect())
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    }
 }
 
-pub fn add_tunnel(subdomain: &str, local: &str, proxy_name: &str) {
+pub fn add_tunnel(subdomain: &str, local: &str, proxy_name: &str, key: Option<&str>, label: Option<&str>) {
     if let Ok(c) = connection().lock() {
         let _ = c.execute(
-            "INSERT OR REPLACE INTO tunnels(subdomain,local,proxy_name,enabled) VALUES (?1,?2,?3,1)",
-            params![subdomain, local, proxy_name],
+            "INSERT OR REPLACE INTO tunnels(subdomain,local,proxy_name,enabled,key,label) VALUES (?1,?2,?3,1,?4,?5)",
+            params![subdomain, local, proxy_name, key, label],
         );
     }
 }

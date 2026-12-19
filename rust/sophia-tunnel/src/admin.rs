@@ -222,6 +222,7 @@ async fn handle(
             | (Method::POST, "/api/login")
             | (Method::POST, "/api/2fa")
             | (Method::POST, "/api/setup")
+            | (Method::POST, "/api/logout")
     );
 
     if !ungated && ctx.twofa_on() {
@@ -426,6 +427,18 @@ async fn handle(
             });
             respond_json(StatusCode::OK, &serde_json::to_vec(&body).unwrap())
         }
+        (Method::POST, "/api/logout") => {
+            // Drop the session cookie; the next gated request sends us back to
+            // the login veil. The pre-auth token dies on its own short expiry.
+            let mut resp = respond_json(StatusCode::OK, br#"{"ok":true}"#);
+            resp.headers_mut().insert(
+                header::SET_COOKIE,
+                header::HeaderValue::from_static(
+                    "gbl_auth=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0",
+                ),
+            );
+            resp
+        }
         (Method::POST, "/api/mode") => {
             let body = read_body(req).await;
             let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
@@ -474,18 +487,132 @@ async fn handle(
                 return respond_json(StatusCode::BAD_REQUEST, br#"{"ok":false,"error":"bad port"}"#);
             }
             let subdomain = format!("{}-self", whoami());
-            crate::db::add_tunnel(&subdomain, &format!("127.0.0.1:{port}"), &format!("{subdomain}-http"));
+            crate::db::add_tunnel(&subdomain, &format!("127.0.0.1:{port}"), &format!("{subdomain}-http"), None, None);
             state.send_control(ControlCommand::AddTunnel {
                 subdomain: subdomain.clone(),
                 local: format!("127.0.0.1:{port}"),
+                key: None,
+                label: None,
             });
             respond_json(
                 StatusCode::OK,
                 &format!(r#"{{"ok":true,"subdomain":"{subdomain}"}}"#).into_bytes(),
             )
         }
+        // Dashboard "Create Website Tunnel": same exposure rules as
+        // self-expose, so power mode is required here too.
+        (Method::POST, "/api/tunnels") => {
+            if current_mode() != "power" {
+                return respond_json(
+                    StatusCode::FORBIDDEN,
+                    br#"{"ok":false,"error":"power mode required - enable it under Settings, Connection mode"}"#,
+                );
+            }
+            let body = read_body(req).await;
+            let v: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+            let sub = v
+                .get("subdomain")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if !valid_subdomain(&sub) {
+                return respond_json(
+                    StatusCode::BAD_REQUEST,
+                    br#"{"ok":false,"error":"bad subdomain: 1-63 chars of a-z, 0-9, dashes; no leading/trailing dash"}"#,
+                );
+            }
+            let port = v.get("port").and_then(|x| x.as_u64()).unwrap_or(0);
+            if port == 0 || port > 65535 {
+                return respond_json(StatusCode::BAD_REQUEST, br#"{"ok":false,"error":"bad port"}"#);
+            }
+            if crate::db::load_tunnels().iter().any(|(s, ..)| s == &sub) {
+                return respond_json(
+                    StatusCode::CONFLICT,
+                    br#"{"ok":false,"error":"subdomain already in use"}"#,
+                );
+            }
+            let key = v
+                .get("key")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && s.len() <= 1024);
+            let label = v
+                .get("name")
+                .and_then(|x| x.as_str())
+                .map(|s| s.trim().chars().take(64).collect::<String>())
+                .filter(|s| !s.is_empty());
+            let local = format!("127.0.0.1:{port}");
+            let proxy_name = format!("{sub}-http");
+            crate::db::add_tunnel(&sub, &local, &proxy_name, key.as_deref(), label.as_deref());
+            let ok_body = format!(r#"{{"ok":true,"subdomain":"{sub}","local":"{local}"}}"#);
+            state.send_control(ControlCommand::AddTunnel {
+                subdomain: sub,
+                local,
+                key,
+                label,
+            });
+            respond_json(StatusCode::OK, ok_body.as_bytes())
+        }
+        (Method::POST, "/api/tunnels/cleanup") => {
+            // Drop saved tunnels the server never accepted (or no longer has).
+            // Only meaningful while connected, so a temporary blip does not
+            // wipe healthy rows.
+            let snap = state.snapshot();
+            let connected = snap.get("connected").and_then(|c| c.as_bool()).unwrap_or(false);
+            if !connected {
+                return respond_json(
+                    StatusCode::CONFLICT,
+                    br#"{"ok":false,"error":"not connected to the server - reconnect first"}"#,
+                );
+            }
+            let mut registered = std::collections::HashSet::new();
+            if let Some(arr) = snap.get("tunnels").and_then(|t| t.as_array()) {
+                for t in arr {
+                    let is_reg = t.get("registered").and_then(|r| r.as_bool()).unwrap_or(false);
+                    if is_reg {
+                        if let Some(s) = t.get("subdomain").and_then(|s| s.as_str()) {
+                            registered.insert(s.to_string());
+                        }
+                    }
+                }
+            }
+            let mut removed = 0usize;
+            for (sub, ..) in crate::db::load_tunnels() {
+                // tcp-mode rows have no subdomain; they are out of scope here.
+                if sub.is_empty() || registered.contains(&sub) {
+                    continue;
+                }
+                crate::db::remove_tunnel(&sub);
+                state.send_control(ControlCommand::RemoveTunnel { subdomain: sub.clone() });
+                removed += 1;
+            }
+            respond_json(StatusCode::OK, &format!(r#"{{"ok":true,"removed":{removed}}}"#).into_bytes())
+        }
+        (Method::DELETE, p) if p.starts_with("/api/tunnels/") => {
+            let sub = &p["/api/tunnels/".len()..];
+            if !valid_subdomain(sub) {
+                return respond_json(StatusCode::BAD_REQUEST, br#"{"ok":false,"error":"bad subdomain"}"#);
+            }
+            if !crate::db::load_tunnels().iter().any(|(s, ..)| s == &sub) {
+                return respond_json(StatusCode::NOT_FOUND, br#"{"ok":false,"error":"no such tunnel"}"#);
+            }
+            crate::db::remove_tunnel(sub);
+            state.send_control(ControlCommand::RemoveTunnel { subdomain: sub.to_string() });
+            respond_json(StatusCode::OK, br#"{"ok":true}"#)
+        }
         _ => respond(StatusCode::NOT_FOUND, "text/plain", b"not found".to_vec()),
     }
+}
+
+/// DNS-label shape for a single subdomain: a-z0-9 and dashes, alphanumeric at
+/// both ends, at most 63 chars.
+fn valid_subdomain(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 63
+        && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && s.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && s.chars().last().is_some_and(|c| c.is_ascii_alphanumeric())
 }
 
 async fn read_body(req: Request<Incoming>) -> Vec<u8> {

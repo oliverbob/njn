@@ -15,8 +15,18 @@ pub const MAX_REQUESTS: usize = 500;
 #[derive(Debug, Clone)]
 pub enum ControlCommand {
     Reconnect,
-    /// Live-add a tunnel (Self-expose): register `subdomain` -> `local`.
-    AddTunnel { subdomain: String, local: String },
+    /// Live-add a tunnel (Self-expose / dashboard "Create Website Tunnel"):
+    /// register `subdomain` -> `local`, optionally carrying an account key
+    /// (published as `ginto_key` proxy metadata) and a display label.
+    AddTunnel {
+        subdomain: String,
+        local: String,
+        key: Option<String>,
+        label: Option<String>,
+    },
+    /// Live-remove a tunnel: unregister `subdomain` on the server and drop it
+    /// from the local set.
+    RemoveTunnel { subdomain: String },
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -43,6 +53,8 @@ pub struct TunnelState {
     pub name: String,
     pub subdomain: String,
     pub local: String,
+    /// Human-friendly name from "Create Website Tunnel" (empty when none).
+    pub label: String,
     pub registered: bool,
     pub requests: u64,
     pub req_bytes: u64,
@@ -80,10 +92,12 @@ impl SharedState {
             if !t.enabled {
                 continue;
             }
+            let name = t.proxy_name();
             map.insert(
-                t.proxy_name(),
+                name.clone(),
                 TunnelState {
-                    name: t.proxy_name(),
+                    label: t.label.clone().unwrap_or_default(),
+                    name,
                     subdomain: t.subdomain.clone(),
                     local: t.local.clone(),
                     registered: false,
@@ -146,6 +160,33 @@ impl SharedState {
     pub fn set_last_error(&self, err: String) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         inner.last_error = err;
+    }
+
+    /// Track a tunnel added live (Self-expose / dashboard create), so the
+    /// dashboard sees it without a restart.
+    pub fn add_tunnel_state(&self, name: &str, subdomain: &str, local: &str, label: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.tunnels.insert(
+            name.to_string(),
+            TunnelState {
+                name: name.to_string(),
+                subdomain: subdomain.to_string(),
+                local: local.to_string(),
+                label: label.to_string(),
+                registered: false,
+                requests: 0,
+                req_bytes: 0,
+                resp_bytes: 0,
+                last_error: String::new(),
+                last_request_at: 0,
+            },
+        );
+    }
+
+    /// Forget a tunnel removed live (dashboard delete / cleanup).
+    pub fn remove_tunnel_state(&self, name: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        inner.tunnels.remove(name);
     }
 
     pub fn mark_registered(&self, proxy_name: &str, error: &str) {

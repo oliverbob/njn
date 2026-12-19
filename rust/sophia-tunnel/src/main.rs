@@ -97,13 +97,14 @@ async fn run() -> anyhow::Result<()> {
     // ---- shared state + control channel
     // Tunnels live in the local SQLite store; first run migrates them from
     // the TOML config.
-    let to_rows = |rows: Vec<(String, String, String, bool)>| -> Vec<TunnelConfig> {
+    let to_rows = |rows: Vec<(String, String, String, bool, Option<String>, Option<String>)>| -> Vec<TunnelConfig> {
         rows.into_iter()
-            .map(|(sub, local, proxy, enabled)| TunnelConfig {
+            .map(|(sub, local, proxy, enabled, key, label)| TunnelConfig {
                 subdomain: sub,
                 local,
                 name: Some(proxy),
-                key: None,
+                key,
+                label,
                 host_header_rewrite: None,
                 port: None,
                 enabled,
@@ -113,7 +114,7 @@ async fn run() -> anyhow::Result<()> {
     let mut tunnels = to_rows(db::load_tunnels());
     if tunnels.is_empty() && !cfg.tunnels.is_empty() {
         for t in &cfg.tunnels {
-            db::add_tunnel(&t.subdomain, &t.local, &t.proxy_name());
+            db::add_tunnel(&t.subdomain, &t.local, &t.proxy_name(), t.key.as_deref(), t.label.as_deref());
         }
         tunnels = to_rows(db::load_tunnels());
     }

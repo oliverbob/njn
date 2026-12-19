@@ -344,6 +344,13 @@ impl Engine {
                                 }
                             }
                         }
+                        TYPE_DELETE_PROXY_RESP => {
+                            if let Ok(r) = serde_json::from_value::<DeleteProxyResp>(val) {
+                                if !r.ok {
+                                    state.log("warn", &format!("server did not remove tunnel: {}", r.error));
+                                }
+                            }
+                        }
                         other => {
                             state.log("debug", &format!("unhandled frame type {:?}", other as char));
                         }
@@ -360,13 +367,14 @@ impl Engine {
                             self.manual_reconnect = true;
                             break 'session;
                         }
-                        Some(ControlCommand::AddTunnel { subdomain, local }) => {
+                        Some(ControlCommand::AddTunnel { subdomain, local, key, label }) => {
                             let proxy_name = format!("{subdomain}-http");
                             let cfg = crate::config::TunnelConfig {
                                 subdomain: subdomain.clone(),
                                 local: local.clone(),
                                 name: Some(proxy_name.clone()),
-                                key: None,
+                                key: key.clone(),
+                                label: label.clone(),
                                 host_header_rewrite: None,
                                 port: None,
                                 enabled: true,
@@ -375,19 +383,49 @@ impl Engine {
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
                                 .insert(proxy_name.clone(), cfg);
+                            state.add_tunnel_state(&proxy_name, &subdomain, &local, label.as_deref().unwrap_or(""));
+                            let mut metas = None;
+                            if let Some(k) = key.as_deref().filter(|k| !k.is_empty()) {
+                                let mut m = std::collections::HashMap::new();
+                                m.insert("ginto_key".to_string(), k.to_string());
+                                metas = Some(m);
+                            }
                             let np = NewProxy {
                                 proxy_name: proxy_name.clone(),
                                 proxy_type: "http".into(),
-                                metas: None,
+                                metas,
                                 subdomain: Some(subdomain.clone()),
                                 host_header_rewrite: None,
                                 port: None,
                             };
                             if let Ok(frame) = wire::encode_msg(TYPE_NEW_PROXY, &np) {
                                 if frame_tx.send(frame).is_err() {
-                                    state.log("error", "self-expose: control writer gone");
+                                    state.log("error", "add-tunnel: control writer gone");
                                 } else {
-                                    state.log("info", &format!("self-exposed {subdomain} -> {local}"));
+                                    state.log("info", &format!("tunnel {subdomain} -> {local} added"));
+                                }
+                            }
+                        }
+                        Some(ControlCommand::RemoveTunnel { subdomain }) => {
+                            let name = {
+                                let t = tunnels.lock().unwrap_or_else(|p| p.into_inner());
+                                t.values()
+                                    .find(|c| c.subdomain == subdomain)
+                                    .map(|c| c.proxy_name())
+                            };
+                            tunnels
+                                .lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .retain(|_, c| c.subdomain != subdomain);
+                            if let Some(n) = &name {
+                                state.remove_tunnel_state(n);
+                            }
+                            let dp = wire::DeleteProxy { subdomain: subdomain.clone() };
+                            if let Ok(frame) = wire::encode_msg(TYPE_DELETE_PROXY, &dp) {
+                                if frame_tx.send(frame).is_err() {
+                                    state.log("error", "remove-tunnel: control writer gone");
+                                } else {
+                                    state.log("info", &format!("tunnel {subdomain} removed"));
                                 }
                             }
                         }

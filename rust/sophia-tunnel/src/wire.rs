@@ -21,6 +21,10 @@ pub const TYPE_REQ_WORK_CONN: u8 = b'r';
 pub const TYPE_START_WORK_CONN: u8 = b's';
 pub const TYPE_PING: u8 = b'h';
 pub const TYPE_PONG: u8 = b'4';
+/// Client -> server: drop a previously registered subdomain (live tunnel removal).
+pub const TYPE_DELETE_PROXY: u8 = b'x';
+/// Server -> client: result of a DeleteProxy request.
+pub const TYPE_DELETE_PROXY_RESP: u8 = b'X';
 
 /// Sanity cap on a frame payload; frp's own reader caps at 10 KiB but we are
 /// strictly more permissive and only ever parse small control messages.
@@ -76,6 +80,22 @@ pub struct NewProxy {
     /// Dedicated server-side TCP port (tcp mode). None = HTTP vhost.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+}
+
+/// Client -> server: remove one registered subdomain. Only the session that
+/// registered it may remove it (the server checks the run id).
+#[derive(Debug, Serialize)]
+pub struct DeleteProxy {
+    pub subdomain: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[allow(dead_code)] // protocol struct: fields exist for completeness
+pub struct DeleteProxyResp {
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub error: String,
 }
 
 #[derive(Debug, Deserialize)]

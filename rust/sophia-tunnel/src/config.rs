@@ -138,6 +138,9 @@ pub struct TunnelConfig {
     /// the silverqueen.pro edge/binding machinery recognizes the tunnel.
     #[serde(default)]
     pub key: Option<String>,
+    /// Human-friendly display name (dashboard only; not part of the protocol).
+    #[serde(default)]
+    pub label: Option<String>,
     /// Host header frps rewrites to before forwarding (optional).
     #[serde(default)]
     pub host_header_rewrite: Option<String>,

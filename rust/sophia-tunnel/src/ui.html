@@ -1,218 +1,595 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>gold-tunnel</title>
 <link rel="icon" type="image/png" href="/favicon.ico">
 <style>
-  :root {
-    --bg: #0d1117; --panel: #161b22; --panel2: #1c2129; --border: #2d333b;
-    --text: #e6edf3; --muted: #8b949e; --accent: #58a6ff;
-    --green: #3fb950; --red: #f85149; --amber: #d29922; --blue: #58a6ff;
-  }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  body { background: var(--bg); color: var(--text); font: 14px/1.45 ui-monospace, "Cascadia Mono", Menlo, Consolas, monospace; min-height: 100vh; }
-  header { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; }
-  .brand { font-weight: 700; font-size: 15px; }
-  .brand span { color: var(--accent); }
-  .brand img.logo { width: 22px; height: 22px; border-radius: 5px; vertical-align: -5px; margin-right: 6px; }
-  .meta { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; color: var(--muted); font-size: 12.5px; }
-  .pill { padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--border); background: #1c2129; }
-  .pill.up { color: var(--green); border-color: #1d4428; }
-  .pill.down { color: var(--red); border-color: #58201d; }
-  button { background: #1c2129; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 12px; font: inherit; font-size: 12.5px; cursor: pointer; }
-  button:hover { border-color: var(--accent); color: var(--accent); }
-  button.danger { color: var(--amber); border-color: #4d3800; }
-  button.danger:hover { border-color: var(--amber); }
-  select { background: #1c2129; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 6px; font: inherit; font-size: 12.5px; }
-  main { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(280px, 1fr); gap: 16px; padding: 16px 18px; align-items: start; }
-  @media (max-width: 980px) { main { grid-template-columns: 1fr; } }
-  section { background: #161b22; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
-  h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 1.2px; color: var(--muted); padding: 10px 14px; border-bottom: 1px solid var(--border); background: #1c2129; }
-  .hero { padding: 14px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
-  .hero p { color: var(--muted); font-size: 12.5px; max-width: 60ch; }
-  .hero strong { color: var(--text); }
-  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px; padding: 12px 14px; }
-  .card { background: #1c2129; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
-  .card .name { font-weight: 700; }
-  .card .sub { color: var(--accent); font-size: 12.5px; word-break: break-all; }
-  .card .local { color: var(--muted); font-size: 12px; margin-top: 2px; }
-  .card .stats { display: flex; gap: 10px; margin-top: 8px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
-  .badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; font-weight: 700; }
-  .badge.ok { background: #1d4428; color: var(--green); }
-  .badge.bad { background: #58201d; color: var(--red); }
-  .card .err { color: var(--red); font-size: 12px; margin-top: 6px; word-break: break-all; }
-  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-  th { text-align: left; color: var(--muted); font-weight: 600; padding: 7px 12px; border-bottom: 1px solid var(--border); }
-  td { padding: 6px 12px; border-bottom: 1px solid #21262d; white-space: nowrap; }
-  tr:hover td { background: #1c2129; }
-  td.path { white-space: normal; word-break: break-all; max-width: 420px; }
-  .st { font-weight: 700; padding: 1px 7px; border-radius: 5px; font-size: 11.5px; }
-  .st.s2 { background: #1d4428; color: var(--green); } .st.s3 { background: #1c3d5a; color: var(--blue); }
-  .st.s4 { background: #4d3800; color: var(--amber); } .st.s5 { background: #58201d; color: var(--red); }
-  .st.s0 { background: #30363d; color: var(--muted); }
-  .events { list-style: none; max-height: 420px; overflow-y: auto; }
-  .events li { padding: 5px 14px; border-bottom: 1px solid #21262d; font-size: 12.5px; display: flex; gap: 8px; }
-  .events .t { color: var(--muted); flex-shrink: 0; }
-  .events .warn { color: var(--amber); } .events .error { color: var(--red); }
-  .empty { color: var(--muted); padding: 14px; font-size: 12.5px; }
-  .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-  /* overlays */
-  .overlay { position: fixed; inset: 0; background: rgba(1,4,9,.8); display: none; align-items: center; justify-content: center; z-index: 50; }
-  .overlay.show { display: flex; }
-  .panel { background: #161b22; border: 1px solid var(--border); border-radius: 10px; padding: 18px; max-width: 560px; width: 92%; }
-  .panel h3 { font-size: 14px; margin-bottom: 10px; }
-  .panel .warn { color: var(--amber); font-size: 12.5px; margin-bottom: 12px; }
-  .panel input { background: #0d1117; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 6px 10px; font: inherit; width: 100%; margin-bottom: 10px; }
-  .row { display: flex; gap: 8px; justify-content: flex-end; }
-  /* console modal */
-  #consoleModal .panel { max-width: 900px; height: 70vh; display: flex; flex-direction: column; }
-  #term { flex: 1; min-height: 0; background: #000; border-radius: 6px; overflow: hidden; }
-  .termhead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+:root{
+  --paper:#1b1c1e; --card:#232426; --card2:#2a2b2e;
+  --edge:rgb(255 255 255 / .08); --edge2:rgb(255 255 255 / .16);
+  --ink:#f3f4f5; --ink2:#979b9f; --ink3:#686c71;
+  --hi:#f5f5f6; --hi-ink:#111214; --link:#8bbff5;
+  --bad:#e94e2a; --bad2:#f0765a;
+  --ok:#7ed185; --warn:#ebc247; --bad-ink:#f0765a;
+  --code:#161718;
+  --mono:"Martian Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --sans:"Host Grotesk",ui-sans-serif,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  color-scheme:dark;
+}
+:root[data-theme=light]{
+  --paper:#fafafa; --card:#fff; --card2:#f3f4f5;
+  --edge:#e9eaec; --edge2:#d0d3d6;
+  --ink:#232527; --ink2:#686c71; --ink3:#979b9f;
+  --hi:#232527; --hi-ink:#fff; --link:#2f66c4;
+  --ok:#1a7f37; --warn:#9a6700; --bad-ink:#c23a1c;
+  --code:#f6f8fa;
+  color-scheme:light;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--paper,#fafafa);background:var(--bg);color:var(--ink);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased;min-height:100vh;display:flex;flex-direction:column}
+:root{--bg:var(--paper)}
+:root[data-theme=dark]{--paper:#1b1c1e;--card:#232426;--card2:#2a2b2e;--edge:rgb(255 255 255 / .08);--edge2:rgb(255 255 255 / .16);--ink:#f3f4f5;--ink2:#979b9f;--ink3:#686c71}
+:root[data-theme=light]{--paper:#fafafa;--card:#fff;--card2:#f3f4f5;--edge:#e9eaec;--edge2:#d0d3d6;--ink:#232527;--ink2:#686c71;--ink3:#979b9f}
+*{box-sizing:border-box;margin:0;padding:0}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0}
+:is(button,input,select):focus-visible{outline:1.5px solid var(--link);outline-offset:1px}
+::placeholder{color:var(--ink3)}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.dim{color:var(--ink2)} .faint{color:var(--ink3)}
+.lbl{font:500 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink3)}
+a{color:var(--link);text-decoration:none} a:hover{text-decoration:underline}
+
+/* ---------- top bar ---------- */
+.bar{display:flex;align-items:center;gap:12px;height:52px;flex:none;padding:0 16px;border-bottom:1px solid var(--edge);background:var(--card);position:sticky;top:0;z-index:20}
+.mark{display:flex;align-items:center;gap:9px;font:500 13.5px var(--mono);letter-spacing:-.02em;color:var(--ink)}
+.mark img{width:22px;height:22px;border-radius:5px}
+.mark b{font-weight:600} .mark span{color:var(--ink2)}
+.dot{width:7px;height:7px;flex:none;border-radius:99px;background:var(--ink3)}
+.dot[data-s=ready]{background:var(--ok)}
+.dot[data-s=error]{background:var(--bad2)}
+.dot[data-s=busy]{background:var(--warn);animation:blink .96s steps(2,end) infinite}
+@keyframes blink{0%,49%{opacity:1}50%,100%{opacity:.22}}
+.bar-state{display:flex;align-items:center;gap:7px;font:11.5px var(--mono);color:var(--ink2)}
+.bar-meta{display:flex;align-items:center;gap:10px;font:11px var(--mono);color:var(--ink3);min-width:0}
+.bar-meta .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grow{flex:1}
+
+/* ---------- buttons ---------- */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 10px;border:1px solid var(--edge);border-radius:6px;background:var(--card);font:11.5px var(--mono);color:var(--ink2)}
+.btn:hover{border-color:var(--edge2);color:var(--ink);background:var(--card2)}
+.btn.icon{width:32px;padding:0}
+.btn.solid{border:1px solid var(--hi);background:var(--hi);color:var(--hi-ink);padding:0 12px;font-size:12px;font-weight:500}
+.btn.solid:hover{background:color-mix(in srgb,var(--hi) 88%,#fff);color:var(--hi-ink)}
+.btn.halt{border-color:color-mix(in srgb,var(--link) 55%,transparent);background:var(--card);color:var(--link);padding:0 12px;font-size:12px;font-weight:500}
+.btn.halt:hover{background:var(--card2);color:var(--link)}
+.btn.warn{border-color:color-mix(in srgb,var(--warn) 45%,transparent);color:var(--warn)}
+.btn.warn:hover{background:var(--card2);color:var(--warn)}
+.btn.danger{border-color:color-mix(in srgb,var(--bad2) 45%,transparent);color:var(--bad2)}
+.btn.danger:hover{background:var(--card2);color:var(--bad2)}
+.btn:disabled{opacity:.45;cursor:default}
+.btn svg{flex:none}
+
+/* profile menu */
+.pmenu-wrap{position:relative}
+.pmenu{position:absolute;top:40px;right:0;z-index:30;width:230px;border:1px solid var(--edge2);border-radius:10px;background:var(--card);padding:8px;box-shadow:0 10px 25px rgb(0 0 0 / .35);display:none}
+.pmenu.show{display:block}
+.pmenu .who{padding:8px 10px 10px;border-bottom:1px solid var(--edge);margin-bottom:6px}
+.pmenu .who .lbl{margin-bottom:3px}
+.pmenu .who .val{font:12.5px var(--mono);color:var(--ink);word-break:break-all}
+.pmenu .row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;font:11.5px var(--mono);color:var(--ink2)}
+.pmenu .row b{color:var(--ink);font-weight:500}
+.pmenu .btn{width:100%;margin-top:6px}
+
+/* ---------- tabs ---------- */
+.tabs{display:flex;gap:2px;padding:0 16px;border-bottom:1px solid var(--edge);background:var(--paper);position:sticky;top:52px;z-index:10}
+.tab{padding:11px 14px 9px;border:0;border-bottom:2px solid transparent;color:var(--ink2);font:12px var(--mono);letter-spacing:.02em}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected=true]{color:var(--ink);border-bottom-color:var(--hi);font-weight:500}
+:root[data-theme=light] .tab[aria-selected=true]{border-bottom-color:var(--ink)}
+
+/* ---------- layout ---------- */
+main{flex:1;padding:16px;max-width:1180px;width:100%;margin:0 auto}
+.panel[hidden]{display:none}
+.card{background:var(--card);border:1px solid var(--edge);border-radius:10px;padding:14px}
+.card + .card{margin-top:12px}
+.card h2{font:500 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink3);margin-bottom:12px}
+.grid{display:grid;gap:10px}
+
+/* hero */
+.hero{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.hero p{color:var(--ink2);font-size:13px;max-width:62ch}
+.hero strong{color:var(--ink)}
+
+/* stat tiles */
+.tiles{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.tile{border:1px solid var(--edge);border-radius:8px;background:var(--paper);padding:10px 12px;min-width:0}
+.tile .lbl{margin-bottom:6px}
+.tile .v{font:600 19px/1.1 var(--mono);letter-spacing:-.02em;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .v.ok{color:var(--ok)} .tile .v.bad{color:var(--bad2)}
+.tile .s{font:10.5px var(--mono);color:var(--ink3);margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* tunnel cards */
+.tunnels{grid-template-columns:repeat(auto-fill,minmax(280px,1fr))}
+.tun{border:1px solid var(--edge);border-radius:8px;background:var(--paper);padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.tun .top{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.tun .host{font:600 13px var(--mono);letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tun .host a{color:var(--ink)} .tun .host a:hover{color:var(--link)}
+.badge{font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:2px 8px;border-radius:99px;flex:none}
+.badge.ok{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.badge.bad{background:color-mix(in srgb,var(--bad2) 16%,transparent);color:var(--bad2)}
+.tun .map{font:11.5px var(--mono);color:var(--ink2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tun .map b{color:var(--ink);font-weight:500}
+.tun .stats{display:flex;gap:12px;font:10.5px var(--mono);color:var(--ink3);flex-wrap:wrap}
+.tun .err{font:11px var(--mono);color:var(--bad2);word-break:break-all}
+
+/* tables */
+.tablewrap{overflow-x:auto;border:1px solid var(--edge);border-radius:8px}
+table{width:100%;border-collapse:collapse;font:12px var(--mono)}
+th{text-align:left;font-weight:500;color:var(--ink3);padding:8px 12px;border-bottom:1px solid var(--edge);background:var(--paper);white-space:nowrap}
+td{padding:7px 12px;border-bottom:1px solid var(--edge);color:var(--ink2);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:var(--card2)}
+td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)}
+.st{font-weight:600;padding:1px 7px;border-radius:5px;font-size:11px}
+.st.s2{background:color-mix(in srgb,var(--ok) 16%,transparent);color:var(--ok)}
+.st.s3{background:color-mix(in srgb,var(--link) 16%,transparent);color:var(--link)}
+.st.s4{background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn)}
+.st.s5{background:color-mix(in srgb,var(--bad2) 16%,transparent);color:var(--bad2)}
+.st.s0{background:var(--card2);color:var(--ink3)}
+.empty{color:var(--ink3);padding:14px;font:12.5px var(--mono)}
+
+/* logs */
+.logbody{font:11.5px/1.6 var(--mono);max-height:60vh;overflow-y:auto}
+.logline{display:flex;gap:10px;padding:3px 2px;border-bottom:1px solid var(--edge)}
+.logline:last-child{border-bottom:0}
+.logline .t{color:var(--ink3);flex:none}
+.logline .lv{flex:none;width:44px;color:var(--ink3);text-transform:uppercase;font-size:10px;padding-top:1px}
+.logline.warn .lv,.logline.warn .m{color:var(--warn)}
+.logline.error .lv,.logline.error .m{color:var(--bad2);font-weight:600}
+.logline .m{color:var(--ink2);word-break:break-word}
+
+/* guide disclosure */
+.disclosure{display:flex;align-items:center;gap:8px;width:100%;padding:2px 0;background:none;border:0;color:var(--ink);font:500 13.5px var(--sans);cursor:pointer;text-align:left}
+.disclosure .caret{color:var(--ink3);transition:transform .15s ease;flex:none}
+.disclosure .caret.open{transform:rotate(90deg)}
+.disclosure .dhint{margin-left:auto;font:11px var(--mono);color:var(--ink3);flex:none}
+.guide-body{padding:10px 2px 2px;color:var(--ink2);font-size:13px;line-height:1.55}
+.guide-body h3{font:600 13px var(--sans);color:var(--ink);margin:14px 0 6px}
+.guide-body p{margin-bottom:8px}
+.guide-body ol{margin:0 0 10px 18px}
+.guide-body li{margin-bottom:6px;color:var(--ink2)}
+.guide-body li strong{color:var(--ink)}
+.guide-body code{font:11.5px var(--mono);background:var(--card2);padding:1px 5px;border-radius:4px}
+.guide-body a{color:var(--link)}
+
+/* create-tunnel form */
+.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}
+.f>span{display:block;font:11px var(--mono);color:var(--ink3);margin-bottom:5px}
+.f>span a{color:var(--link)}
+.f .field[readonly]{color:var(--ink2);background:var(--card2);cursor:default}
+.formactions{display:flex;gap:8px;margin-top:12px}
+.formmsg{margin-top:10px;font:11.5px var(--mono);min-height:17px;color:var(--ink3)}
+.formmsg.ok{color:var(--ok)}
+.formmsg.err{color:var(--bad2)}
+.formmsg a{color:var(--link);cursor:pointer;text-decoration:underline}
+.tlabel{font:500 10.5px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tun .top .tdel{width:26px;height:26px;opacity:.55}
+.tun .top .tdel:hover{opacity:1;color:var(--bad2);border-color:color-mix(in srgb,var(--bad2) 45%,transparent)}
+
+/* settings */
+.setrow{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:10px 0;border-bottom:1px solid var(--edge);flex-wrap:wrap}
+.setrow:last-child{border-bottom:0}
+.setrow .desc{min-width:0;flex:1}
+.setrow .desc .t1{font-size:13px;color:var(--ink)}
+.setrow .desc .t2{font:11.5px var(--mono);color:var(--ink3);margin-top:2px}
+.seg{display:inline-flex;gap:3px;background:var(--paper);border:1px solid var(--edge);border-radius:8px;padding:3px}
+.seg button{padding:5px 14px;border:0;border-radius:6px;background:transparent;color:var(--ink2);font:11.5px var(--mono)}
+.seg button[aria-pressed=true]{background:var(--card2);color:var(--ink);box-shadow:0 1px 2px rgb(0 0 0 / .25)}
+.field{width:100%;height:34px;padding:0 10px;border:1px solid var(--edge2);border-radius:7px;background:var(--paper);color:var(--ink);font:12.5px var(--mono)}
+.field:focus{outline:2px solid var(--link);outline-offset:-1px;border-color:var(--link)}
+.field::placeholder{color:var(--ink3)}
+
+/* ---------- overlays ---------- */
+.veil{position:fixed;inset:0;z-index:100;background:rgb(0 0 0 / .5);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:16px}
+.veil.show{display:flex}
+.veil-card{width:min(360px,94vw);border:1px solid var(--edge2);border-radius:12px;background:var(--card);padding:22px;box-shadow:0 16px 48px rgb(0 0 0 / .4)}
+.veil-card .mark{justify-content:center;margin-bottom:14px}
+.veil-card h3{font:600 15px var(--sans);color:var(--ink);text-align:center;margin-bottom:4px}
+.veil-card .sub{font:11.5px var(--mono);color:var(--ink3);text-align:center;margin-bottom:16px}
+.veil-card .field{height:38px;background:var(--card2);margin-bottom:10px;font-size:13px}
+.veil-card .btn.solid{width:100%;height:38px;font-size:13px}
+.veil-err{min-height:16px;font:11px var(--mono);color:var(--bad2);text-align:center;margin-top:8px}
+.warnbox{font:11.5px/1.5 var(--mono);color:var(--warn);background:color-mix(in srgb,var(--warn) 8%,transparent);border:1px solid color-mix(in srgb,var(--warn) 25%,transparent);border-radius:7px;padding:8px 10px;margin-bottom:12px}
+
+.sheetwrap{position:fixed;inset:0;z-index:110;display:none;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0 / .55)}
+.sheetwrap.show{display:flex}
+.sheet{width:100%;max-width:480px;max-height:90vh;overflow-y:auto;border:1px solid var(--edge2);border-radius:10px;background:var(--card);padding:18px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
+.sheet h3{font:600 14px var(--sans);margin-bottom:4px}
+.sheet .sub{font:11.5px var(--mono);color:var(--ink3);margin-bottom:14px}
+.sheet .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.sheet .field{margin-bottom:10px}
+#twofaQr{background:#fff;padding:10px;border-radius:8px;width:fit-content;margin:0 auto 12px}
+#twofaQr img,#twofaQr canvas{display:block}
+#twofaUri{font:10.5px var(--mono);color:var(--ink3);word-break:break-all;margin-bottom:12px}
+
+/* console modal */
+#consoleModal .sheet{max-width:920px;height:72vh;display:flex;flex-direction:column;padding:0;overflow:hidden}
+.termhead{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid var(--edge);flex:none}
+.termhead .lbl{letter-spacing:.12em}
+#term{flex:1;min-height:0;background:var(--code);overflow:hidden}
+#term .xterm-viewport{overflow-y:auto}
+
+@media (max-width:720px){
+  .bar{flex-wrap:wrap;height:auto;padding:8px 12px;row-gap:8px}
+  .bar-meta{display:none}
+  .tabs{top:0;position:static;overflow-x:auto}
+}
 </style>
 </head>
 <body>
-<header>
-  <div class="brand"><img class="logo" src="/favicon.ico" alt="ginto">gold<span>-tunnel</span></div>
-  <div class="meta">
-    <span id="server">—</span>
-    <span id="status" class="pill">…</span>
-    <span id="uptime"></span>
-    <span id="runid"></span>
-    <span id="who"></span>
-    <select id="mode" title="power mode enables Self-expose">
-      <option value="safe">safe</option>
-      <option value="power">power</option>
-    </select>
-    <button id="console">Console</button>
-    <button id="selfexpose" class="danger" title="publish a local port publicly (power mode)">Self-expose</button>
-    <button id="reconnect">Reconnect</button>
-  </div>
+
+<header class="bar">
+  <div class="mark"><img src="/favicon.ico" alt="">gold-<span style="margin-left:-6px">tunnel</span></div>
+  <span class="bar-state"><span class="dot" id="statusDot" data-s="busy"></span><span id="statusText">connecting…</span></span>
+  <span class="bar-meta">
+    <span class="cut" id="server">—</span>
+    <span id="uptime" class="cut"></span>
+    <span id="runid" class="cut"></span>
+  </span>
+  <span class="grow"></span>
+  <button class="btn" id="consoleBtn" title="Live shell on this machine">
+    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4l4.5 4L3 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    Console
+  </button>
+  <button class="btn warn" id="selfexpose" title="Publish a local port publicly (power mode)">Self-expose</button>
+  <button class="btn" id="reconnect" title="Drop and re-establish the tunnel session">Reconnect</button>
+  <button class="btn icon" id="themeBtn" title="Toggle theme" aria-label="Toggle theme">
+    <svg id="themeIcon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"></svg>
+  </button>
+  <span class="pmenu-wrap">
+    <button class="btn icon" id="profileBtn" title="Account" aria-label="Account">
+      <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.5" r="2.8" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M2.5 13.5c1.4-2.3 3.3-3.4 5.5-3.4s4.1 1.1 5.5 3.4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </button>
+    <span class="pmenu" id="profileMenu">
+      <span class="who"><span class="lbl">signed in as</span><div class="val" id="who">—</div></span>
+      <span class="row"><span>two-factor</span><b id="pmTwofa">—</b></span>
+      <span class="row"><span>mode</span><b id="pmMode">—</b></span>
+      <span class="row"><span>server</span><b id="pmServer" class="cut" style="max-width:130px">—</b></span>
+      <button class="btn danger" id="signout">Sign out</button>
+    </span>
+  </span>
 </header>
+
+<nav class="tabs" role="tablist" aria-label="Dashboard sections">
+  <button class="tab" role="tab" data-tab="overview" aria-selected="true">Overview</button>
+  <button class="tab" role="tab" data-tab="sessions" aria-selected="false">Sessions</button>
+  <button class="tab" role="tab" data-tab="logs" aria-selected="false">Logs</button>
+  <button class="tab" role="tab" data-tab="settings" aria-selected="false">Settings</button>
+</nav>
+
 <main>
-  <div class="col">
-    <section>
-      <h2>Build</h2>
-      <div class="hero">
-        <p><strong>Create unlimited websites locally</strong> with Ginto Tunnel.
-           Don't have a website? Don't worry — build one here.</p>
-        <button id="opensophia">Open Sophia Code</button>
+  <!-- ============ OVERVIEW ============ -->
+  <section class="panel" id="panel-overview" role="tabpanel">
+    <div class="card hero">
+      <p><strong>Create unlimited websites locally</strong> with Ginto Tunnel.
+         Don't have a website? Don't worry — build one here.</p>
+      <button class="btn solid" id="opensophia">Open Sophia Code</button>
+    </div>
+
+    <div class="card">
+      <button class="disclosure" id="guideBtn" aria-expanded="false" aria-controls="guideBody">
+        <span class="caret" id="guideCaret" aria-hidden="true">›</span>
+        <span>How this works</span>
+        <span class="dhint" id="guideHint">New here? Start with this</span>
+      </button>
+      <div class="guide-body" id="guideBody" hidden>
+        <p>Your website is running on this computer, at some port number &mdash; often
+           something like <code>3000</code>, <code>8080</code> or <code>2026</code>. That
+           is fine on your own screen, but nobody else can open it. Ginto Tunnel gives it a
+           real web address and passes visitors through to it.</p>
+        <h3>Publishing your first website</h3>
+        <ol>
+          <li><strong>Start your website first.</strong> Ginto Tunnel does not run it for
+              you &mdash; it forwards to something already running. If you don't have one
+              yet, <a href="#" id="guideSophia">Sophia Code</a> will build one.</li>
+          <li><strong>Get an account key.</strong> Keys live at
+              <a href="https://silverqueen.pro/account/keys" target="_blank" rel="noreferrer">silverqueen.pro/account/keys</a>.
+              Each key begins with <code>gtnl-</code>.</li>
+          <li><strong>Paste the key below</strong>, type the port your website is using,
+              and hit <strong>+</strong>. The subdomain comes from the key &mdash; or type
+              one yourself to create a tunnel without a key.</li>
+        </ol>
+        <p>Tunnels stay up as long as this client runs. Creating a tunnel &mdash; like
+           self-expose &mdash; publishes a local port to the internet, so it needs
+           <strong>power mode</strong> (Settings &rarr; Connection mode).</p>
       </div>
-    </section>
-    <section>
+    </div>
+
+    <div class="card">
+      <h2>Create Website Tunnel</h2>
+      <div class="formgrid">
+        <label class="f">
+          <span>Account key (<a href="https://silverqueen.pro/account/keys" target="_blank" rel="noreferrer">get one</a>)</span>
+          <input class="field" id="ctKey" placeholder="gtnl-..." autocomplete="off" spellcheck="false">
+        </label>
+        <label class="f">
+          <span>Name</span>
+          <input class="field" id="ctName" placeholder="my site" autocomplete="off">
+        </label>
+        <label class="f">
+          <span>Subdomain</span>
+          <input class="field" id="ctSub" placeholder="read from the key" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="f">
+          <span>App Port to expose</span>
+          <input class="field num" id="ctPort" placeholder="2026" inputmode="numeric" autocomplete="off">
+        </label>
+      </div>
+      <div class="formactions">
+        <button class="btn icon" id="ctCreate" title="Create tunnel" aria-label="Create tunnel" disabled>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <button class="btn icon" id="ctRefresh" title="Refresh" aria-label="Refresh">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20 11a8 8 0 1 0 2.2 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M20 4v7h-7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button class="btn icon" id="ctClean" title="Clean unregistered" aria-label="Clean unregistered">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7h18M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M8 7l1 12a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9L16 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+      <p class="formmsg" id="ctMsg"></p>
+    </div>
+
+    <div class="card">
+      <h2>Connection</h2>
+      <div class="grid tiles">
+        <div class="tile"><div class="lbl">status</div><div class="v" id="stStatus">—</div><div class="s" id="stServer">—</div></div>
+        <div class="tile"><div class="lbl">uptime</div><div class="v" id="stUptime">—</div><div class="s">this session</div></div>
+        <div class="tile"><div class="lbl">reconnects</div><div class="v" id="stReconnects">0</div><div class="s">session resets</div></div>
+        <div class="tile"><div class="lbl">tunnels</div><div class="v" id="stTunnels">0</div><div class="s" id="stTunnelsSub">registered</div></div>
+        <div class="tile"><div class="lbl">requests</div><div class="v" id="stReqs">0</div><div class="s">in buffer</div></div>
+        <div class="tile"><div class="lbl">traffic ↓</div><div class="v" id="stBytes">0 B</div><div class="s">served this session</div></div>
+      </div>
+    </div>
+
+    <div class="card">
       <h2>Tunnels</h2>
-      <div class="cards" id="tunnels"><div class="empty">loading…</div></div>
-    </section>
-    <section>
-      <h2>Requests</h2>
-      <div style="overflow-x:auto">
+      <div class="grid tunnels" id="tunnels"><div class="empty">loading…</div></div>
+    </div>
+  </section>
+
+  <!-- ============ SESSIONS ============ -->
+  <section class="panel" id="panel-sessions" role="tabpanel" hidden>
+    <div class="card">
+      <h2>Requests <span class="faint num" id="reqCount" style="text-transform:none;letter-spacing:0"></span></h2>
+      <div class="tablewrap">
         <table>
           <thead><tr><th>time</th><th>tunnel</th><th>method</th><th>path</th><th>status</th><th>ms</th><th>⇅ bytes</th></tr></thead>
           <tbody id="requests"><tr><td colspan="7" class="empty">waiting for traffic…</td></tr></tbody>
         </table>
       </div>
-    </section>
-  </div>
-  <div class="col">
-    <section>
-      <h2>Events</h2>
-      <ul class="events" id="events"><li class="empty">loading…</li></ul>
-    </section>
-  </div>
+    </div>
+  </section>
+
+  <!-- ============ LOGS ============ -->
+  <section class="panel" id="panel-logs" role="tabpanel" hidden>
+    <div class="card">
+      <h2>Events <span class="faint num" id="evCount" style="text-transform:none;letter-spacing:0"></span></h2>
+      <div class="logbody" id="events"><div class="empty">loading…</div></div>
+    </div>
+  </section>
+
+  <!-- ============ SETTINGS ============ -->
+  <section class="panel" id="panel-settings" role="tabpanel" hidden>
+    <div class="card">
+      <h2>Connection mode</h2>
+      <div class="setrow">
+        <div class="desc">
+          <div class="t1">Power mode</div>
+          <div class="t2">Unlocks Self-expose: publishing a local port to the public internet through your tunnel. Safe mode keeps every tunnel private to your config.</div>
+        </div>
+        <span class="seg" id="modeSeg" role="group" aria-label="Connection mode">
+          <button data-mode="safe" aria-pressed="true">safe</button>
+          <button data-mode="power" aria-pressed="false">power</button>
+        </span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Security</h2>
+      <div class="setrow">
+        <div class="desc">
+          <div class="t1">Two-factor authentication</div>
+          <div class="t2" id="twofaState">checking…</div>
+        </div>
+        <button class="btn" id="twofaBtn" hidden>Set up 2FA</button>
+      </div>
+      <div class="setrow">
+        <div class="desc">
+          <div class="t1">Publish a local port</div>
+          <div class="t2">Self-expose requires power mode and a fresh 2FA code every time.</div>
+        </div>
+        <span style="display:flex;gap:8px;align-items:center">
+          <input class="field num" id="exposePortInline" style="width:110px" inputmode="numeric" placeholder="port">
+          <button class="btn warn" id="exposeBtnInline">Expose</button>
+        </span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Account</h2>
+      <div class="setrow">
+        <div class="desc">
+          <div class="t1">Signed in as <span class="num" id="acctUser">—</span></div>
+          <div class="t2" id="acctRun">run —</div>
+        </div>
+        <button class="btn danger" id="signout2">Sign out</button>
+      </div>
+    </div>
+  </section>
 </main>
 
-<!-- 2FA login -->
-<div class="overlay" id="loginOverlay"><div class="panel">
-  <h3 id="loginTitle">Sign in</h3>
-  <div id="stagePass">
-    <input id="user" placeholder="username" autocomplete="username">
-    <input id="pass" type="password" placeholder="password" autocomplete="current-password">
-    <div class="row"><button id="loginBtn">Next</button></div>
-  </div>
-  <div id="stageSetup" style="display:none">
-    <p class="warn">First run: create the dashboard username and password.</p>
-    <input id="suUser" placeholder="username" autocomplete="username">
-    <input id="suPass" type="password" placeholder="new password (min 8 chars)" autocomplete="new-password">
-    <input id="suPass2" type="password" placeholder="repeat password" autocomplete="new-password">
-    <div class="row"><button id="setupBtn">Create account</button></div>
-  </div>
-  <div id="stageTotp" style="display:none">
-    <p class="warn">Enter the 6-digit code from your authenticator.</p>
-    <input id="code" inputmode="numeric" maxlength="6" placeholder="000000">
-    <div class="row"><button id="codeBtn">Unlock</button></div>
-  </div>
-</div></div>
+<!-- ============ login veil ============ -->
+<div class="veil" id="loginOverlay" role="dialog" aria-modal="true" aria-label="Sign in">
+  <div class="veil-card">
+    <div class="mark"><img src="/favicon.ico" alt="">gold-<span style="margin-left:-6px">tunnel</span></div>
+    <h3 id="loginTitle">Sign in</h3>
+    <div class="sub" id="loginSub">your tunnel console</div>
 
-<!-- 2FA enrollment (required before self-expose) -->
-<div class="overlay" id="twofaModal"><div class="panel">
-  <h3>Setup 2FA</h3>
-  <p class="warn">Scan with your authenticator, or enter the secret manually.</p>
-  <div id="twofaQr" style="background:#fff;padding:8px;border-radius:6px;width:fit-content;margin:0 auto 10px;"></div>
-  <input id="twofaUri" readonly>
-  <input id="twofaCode" inputmode="numeric" maxlength="6" placeholder="6-digit code">
-  <div class="row">
-    <button id="twofaCancel">Cancel</button>
-    <button id="twofaGo">Confirm</button>
-  </div>
-</div></div>
+    <div id="stagePass">
+      <input class="field" id="user" placeholder="username" autocomplete="username">
+      <input class="field" id="pass" type="password" placeholder="password" autocomplete="current-password">
+      <button class="btn solid" id="loginBtn" style="width:100%;height:38px;font-size:13px">Next</button>
+    </div>
 
-<!-- self-expose caution -->
-<div class="overlay" id="exposeOverlay"><div class="panel">
-  <h3>⚠ Self-expose</h3>
-  <p class="warn">This publishes a local port on this machine to the public
-     internet through your tunnel, under <span id="exposeSub"></span>.
-     Anyone who learns the URL can reach that service. Only expose what you
-     intend to be public.</p>
-  <input id="exposePort" inputmode="numeric" placeholder="local port, e.g. 2020">
-  <input id="exposeCode" inputmode="numeric" maxlength="6" placeholder="current 2FA code" style="display:none">
-  <div class="row">
-    <button id="exposeCancel">Cancel</button>
-    <button id="exposeGo" class="danger">Expose anyway</button>
-  </div>
-</div></div>
+    <div id="stageSetup" style="display:none">
+      <div class="warnbox">First run — create the dashboard username and password.</div>
+      <input class="field" id="suUser" placeholder="username" autocomplete="username">
+      <input class="field" id="suPass" type="password" placeholder="new password (min 8 chars)" autocomplete="new-password">
+      <input class="field" id="suPass2" type="password" placeholder="repeat password" autocomplete="new-password">
+      <button class="btn solid" id="setupBtn" style="width:100%;height:38px;font-size:13px">Create account</button>
+    </div>
 
-<!-- console -->
-<div class="overlay" id="consoleModal"><div class="panel">
-  <div class="termhead"><h3>Console</h3><button id="consoleClose">Close</button></div>
-  <div id="term"></div>
-</div></div>
+    <div id="stageTotp" style="display:none">
+      <div class="warnbox">Enter the 6-digit code from your authenticator.</div>
+      <input class="field num" id="code" inputmode="numeric" maxlength="6" placeholder="000000" style="text-align:center;letter-spacing:.4em">
+      <button class="btn solid" id="codeBtn" style="width:100%;height:38px;font-size:13px">Unlock</button>
+    </div>
+
+    <div class="veil-err" id="loginErr"></div>
+  </div>
+</div>
+
+<!-- ============ 2FA enrollment ============ -->
+<div class="sheetwrap" id="twofaModal" role="dialog" aria-modal="true" aria-label="Set up two-factor">
+  <div class="sheet">
+    <h3>Set up two-factor</h3>
+    <div class="sub">Scan with your authenticator, or enter the secret manually.</div>
+    <div id="twofaQr"></div>
+    <div id="twofaUri" class="num"></div>
+    <input class="field num" id="twofaCode" inputmode="numeric" maxlength="6" placeholder="6-digit code" style="text-align:center;letter-spacing:.3em">
+    <div class="row">
+      <button class="btn" id="twofaCancel" style="height:32px;padding:0 14px">Cancel</button>
+      <button class="btn solid" id="twofaGo" style="height:32px">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ self-expose ============ -->
+<div class="sheetwrap" id="exposeOverlay" role="dialog" aria-modal="true" aria-label="Self-expose">
+  <div class="sheet">
+    <h3>⚠ Self-expose</h3>
+    <div class="sub">publishing <span id="exposeSub"></span> to the public internet</div>
+    <div class="warnbox">This publishes a local port on this machine under the subdomain above.
+      Anyone who learns the URL can reach that service. Only expose what you intend to be public.</div>
+    <input class="field num" id="exposePort" inputmode="numeric" placeholder="local port, e.g. 2020">
+    <input class="field num" id="exposeCode" inputmode="numeric" maxlength="6" placeholder="current 2FA code" style="display:none;text-align:center;letter-spacing:.3em">
+    <div class="row">
+      <button class="btn" id="exposeCancel" style="height:32px;padding:0 14px">Cancel</button>
+      <button class="btn warn" id="exposeGo" style="height:32px;padding:0 14px">Expose anyway</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ console ============ -->
+<div class="sheetwrap" id="consoleModal" role="dialog" aria-modal="true" aria-label="Console">
+  <div class="sheet">
+    <div class="termhead">
+      <span class="lbl">console — shell on this machine</span>
+      <button class="btn icon" id="consoleClose" aria-label="Close">
+        <svg width="12" height="12" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div id="term"></div>
+  </div>
+</div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const fmtBytes = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KiB" : (n / 1048576).toFixed(2) + " MiB";
+const fmtBytes = (n) => n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KiB" : n < 1073741824 ? (n / 1048576).toFixed(2) + " MiB" : (n / 1073741824).toFixed(2) + " GiB";
 const fmtUptime = (s) => s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m" + (s % 60) + "s" : Math.floor(s / 3600) + "h" + Math.floor((s % 3600) / 60) + "m";
 const hhmmss = (ts) => new Date(ts * 1000).toTimeString().slice(0, 8);
 
-/* ---------- 2FA ---------- */
+/* ---------- theme ---------- */
+const SUN = '<circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 1.5v1.8M8 12.7v1.8M1.5 8h1.8M12.7 8h1.8M3.5 3.5l1.3 1.3M11.2 11.2l1.3 1.3M12.5 3.5l-1.3 1.3M4.8 11.2l-1.3 1.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>';
+const MOON = '<path d="M13.5 9.5A6 6 0 1 1 6.5 2.5a5 5 0 0 0 7 7z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>';
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  $("themeIcon").innerHTML = t === "dark" ? MOON : SUN;
+  try { localStorage.setItem("gntl-theme", t); } catch (e) {}
+}
+applyTheme((() => { try { return localStorage.getItem("gntl-theme") || "dark"; } catch (e) { return "dark"; } })());
+$("themeBtn").onclick = () => applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+
+/* ---------- tabs ---------- */
+let curTab = "overview";
+try { curTab = localStorage.getItem("gntl-tab") || "overview"; } catch (e) {}
+function showTab(name) {
+  curTab = name;
+  try { localStorage.setItem("gntl-tab", name); } catch (e) {}
+  document.querySelectorAll(".tab").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === name)));
+  document.querySelectorAll(".panel").forEach(p => { p.hidden = p.id !== "panel-" + name; });
+  if (lastState) render(lastState);
+}
+document.querySelectorAll(".tab").forEach(b => { b.onclick = () => showTab(b.dataset.tab); });
+
+/* ---------- profile menu ---------- */
+$("profileBtn").onclick = (e) => { e.stopPropagation(); $("profileMenu").classList.toggle("show"); };
+document.addEventListener("click", (e) => {
+  if (!$("profileMenu").contains(e.target) && e.target !== $("profileBtn")) $("profileMenu").classList.remove("show");
+});
+
+/* ---------- login ---------- */
 let loginFlow = "totp";
+let twofaOn = false;
 async function initLogin() {
   try { const r = await fetch("/api/flow"); loginFlow = (await r.json()).flow || "totp"; } catch (e) {}
-  $("stagePass").style.display = loginFlow === "password+totp" ? "" : "none";
-  $("stageTotp").style.display = loginFlow === "password+totp" ? "none" : "";
-  $("stageSetup").style.display = loginFlow === "setup" ? "" : "none";
-  $("loginTitle").textContent = loginFlow === "setup" ? "Setup username and password" : "Sign in";
+  showLoginStage();
   if (loginFlow === "setup") $("loginOverlay").classList.add("show");
 }
+function showLoginStage() {
+  $("stageSetup").style.display = loginFlow === "setup" ? "" : "none";
+  $("stagePass").style.display = loginFlow === "password+totp" || loginFlow === "password" ? "" : "none";
+  $("stageTotp").style.display = loginFlow === "totp" ? "" : "none";
+  $("loginTitle").textContent = loginFlow === "setup" ? "Setup username and password" : "Sign in";
+  $("loginSub").textContent = loginFlow === "setup" ? "first run — secure your console" : "your tunnel console";
+  $("loginErr").textContent = "";
+}
+function loginErr(msg) { $("loginErr").textContent = msg || ""; }
 $("setupBtn").onclick = async () => {
+  loginErr("");
   const r = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: $("suUser").value, password: $("suPass").value, confirm: $("suPass2").value }) });
   const j = await r.json().catch(() => ({}));
-  if (r.ok) { $("loginOverlay").classList.remove("show"); poll(); }
-  else alert(j.error || "setup failed");
+  if (r.ok) { $("loginOverlay").classList.remove("show"); loadProfile(); poll(); }
+  else loginErr(j.error || "setup failed");
 };
 $("loginBtn").onclick = async () => {
+  loginErr("");
   const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: $("user").value, password: $("pass").value }) });
   const j = await r.json().catch(() => ({}));
   if (r.ok) {
-    if (j.stage === "done") { $("loginOverlay").classList.remove("show"); poll(); return; }
+    if (j.stage === "done") { $("loginOverlay").classList.remove("show"); loadProfile(); poll(); return; }
     $("stagePass").style.display = "none"; $("stageTotp").style.display = ""; $("code").focus();
-  }
+  } else loginErr("invalid username or password");
 };
 $("codeBtn").onclick = async () => {
+  loginErr("");
   const r = await fetch("/api/2fa", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: $("code").value }) });
-  if (r.ok) { $("loginOverlay").classList.remove("show"); poll(); }
-  else $("code").value = "";
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) { $("loginOverlay").classList.remove("show"); loadProfile(); poll(); }
+  else if (r.status === 401 && String(j.error || "").includes("password")) {
+    // stage-1 credential expired with the session: restart from password
+    $("stageTotp").style.display = "none";
+    $("stagePass").style.display = "";
+    $("loginTitle").textContent = "Sign in";
+    loginErr("session expired — sign in again");
+    $("pass").focus();
+  } else { $("code").value = ""; $("code").focus(); loginErr("wrong code — try the current one"); }
 };
 $("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("codeBtn").click(); });
 for (const id of ["user", "pass"]) {
@@ -221,46 +598,78 @@ for (const id of ["user", "pass"]) {
 for (const id of ["suUser", "suPass", "suPass2"]) {
   $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("setupBtn").click(); });
 }
-initLogin();
 
 /* ---------- profile / mode ---------- */
 async function loadProfile() {
   try {
     const r = await fetch("/api/profile");
-    if (r.status === 401) { $("loginOverlay").classList.add("show"); return null; }
+    if (r.status === 401) { showLoginStage(); $("loginOverlay").classList.add("show"); return null; }
     const p = await r.json();
     twofaOn = !!p.twofa;
     $("who").textContent = p.user + (p.twofa ? " · 2FA" : "");
-    $("mode").value = p.mode || "safe";
+    $("acctUser").textContent = p.user;
+    $("pmTwofa").textContent = p.twofa ? "enabled" : "off";
+    $("pmMode").textContent = p.mode || "safe";
+    $("twofaState").textContent = p.twofa ? "Enabled — codes required at sign-in and before self-expose." : "Not set up. Recommended before exposing anything.";
+    $("twofaBtn").hidden = !!p.twofa;
+    setMode(p.mode || "safe", false);
     return p;
   } catch (e) { return null; }
 }
-$("mode").onchange = async () => {
-  await fetch("/api/mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode: $("mode").value }) });
-};
+function setMode(mode, save) {
+  document.querySelectorAll("#modeSeg button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+  $("pmMode").textContent = mode;
+  if (save) fetch("/api/mode", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mode }) });
+}
+document.querySelectorAll("#modeSeg button").forEach(b => { b.onclick = () => setMode(b.dataset.mode, true); });
+
+/* ---------- sign out ---------- */
+async function signOut() {
+  try { await fetch("/api/logout", { method: "POST" }); } catch (e) {}
+  $("profileMenu").classList.remove("show");
+  initLogin();
+  $("loginOverlay").classList.add("show");
+}
+$("signout").onclick = signOut;
+$("signout2").onclick = signOut;
 
 /* ---------- sophia code ---------- */
 $("opensophia").onclick = () => { window.open("http://127.0.0.1:2020", "_blank"); };
 
 /* ---------- self expose (2FA first) ---------- */
-let twofaOn = false;
-$("selfexpose").onclick = async () => {
+async function startExpose() {
   // refresh enrollment state (may have changed since page load)
   try {
     const pr = await fetch("/api/profile");
-    if (pr.ok) twofaOn = !!(await pr.json()).twofa;
+    if (pr.ok) {
+      const p = await pr.json();
+      twofaOn = !!p.twofa;
+      const dom = (lastState && lastState.domain) || "";
+      $("exposeSub").textContent = p.user + "-self" + (dom ? "." + dom : "");
+    }
   } catch (e) {}
-  $("exposeCode").style.display = twofaOn ? "" : "none";
   if (!twofaOn) {
-    const r = await fetch("/api/2fa/enroll", { method: "POST" });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) { alert(j.error || "enroll failed"); return; }
-    $("twofaUri").value = j.uri;
-    showTwofaQr(j.uri);
-    $("twofaModal").classList.add("show");
+    showTab("settings");
+    loginErr("");
+    $("twofaState").textContent = "Self-expose needs 2FA — set it up first.";
+    $("twofaBtn").click();
     return;
   }
+  $("exposeCode").style.display = "";
+  if ($("exposePortInline").value) $("exposePort").value = $("exposePortInline").value;
   $("exposeOverlay").classList.add("show");
+}
+$("selfexpose").onclick = startExpose;
+$("exposeBtnInline").onclick = startExpose;
+$("twofaBtn").onclick = async () => {
+  const r = await fetch("/api/2fa/enroll", { method: "POST" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || "enroll failed"); return; }
+  $("twofaUri").textContent = j.uri;
+  showTwofaQr(j.uri);
+  $("twofaCode").value = "";
+  $("twofaModal").classList.add("show");
+  $("twofaCode").focus();
 };
 function showTwofaQr(uri) {
   const box = $("twofaQr");
@@ -271,7 +680,7 @@ function showTwofaQr(uri) {
     } catch (e) { qrManual(); }
   };
   const qrManual = () => {
-    box.innerHTML = '<span style="color:var(--muted);font-size:12px">QR unavailable offline — use the secret below.</span>';
+    box.innerHTML = '<span style="color:var(--ink3);font-size:11px;font-family:var(--mono)">QR unavailable offline — use the secret below.</span>';
   };
   if (window.QRCode) { done(); return; }
   const s = document.createElement("script");
@@ -287,23 +696,131 @@ $("twofaGo").onclick = async () => {
   if (r.ok) {
     twofaOn = true;
     $("twofaModal").classList.remove("show");
-    $("exposeOverlay").classList.add("show");
+    $("twofaState").textContent = "Enabled — codes required at sign-in and before self-expose.";
+    $("twofaBtn").hidden = true;
+    $("pmTwofa").textContent = "enabled";
   } else alert(j.error || "bad code");
 };
 $("exposeCancel").onclick = () => $("exposeOverlay").classList.remove("show");
 $("exposeGo").onclick = async () => {
-  const port = parseInt($("exposePort").value, 10);
+  const port = parseInt(($("exposePort").value || $("exposePortInline").value), 10);
   const body = { port };
   if (twofaOn) body.code = $("exposeCode").value;
   const r = await fetch("/api/self_expose", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json().catch(() => ({}));
   $("exposeOverlay").classList.remove("show");
-  if (r.ok) { poll(); } else { alert(j.error || "self-expose refused"); }
+  if (r.ok) { poll(); } else alert(j.error || "self-expose refused");
 };
+
+/* ---------- guide disclosure ---------- */
+$("guideBtn").onclick = () => {
+  const body = $("guideBody");
+  const open = body.hidden;
+  body.hidden = !open;
+  $("guideBtn").setAttribute("aria-expanded", String(open));
+  $("guideCaret").classList.toggle("open", open);
+  $("guideHint").textContent = open ? "Hide" : "New here? Start with this";
+};
+$("guideSophia").onclick = (e) => { e.preventDefault(); window.open("http://127.0.0.1:2020", "_blank"); };
+
+/* ---------- create website tunnel ---------- */
+// The account key is a JWT: gtnl-<header>.<payload>.<signature>, and the
+// payload carries "sd", the subdomain it was minted for. Read-only here —
+// the signature is checked at the edge, this is only for display.
+function subdomainFromKey(raw) {
+  const key = raw.trim();
+  const token = key.includes("token=")
+    ? decodeURIComponent(key.split("token=")[1].split("&")[0])
+    : key;
+  if (!token.startsWith("gtnl-")) return "";
+  const payload = token.slice(5).split(".")[1];
+  if (!payload) return "";
+  try {
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    const sd = JSON.parse(json)?.sd;
+    return typeof sd === "string" ? sd : "";
+  } catch { return ""; }
+}
+function ctMsg(html, cls) { const el = $("ctMsg"); el.innerHTML = html; el.className = "formmsg" + (cls ? " " + cls : ""); }
+function ctRefreshEnabled() { $("ctCreate").disabled = !$("ctSub").value.trim(); }
+$("ctKey").addEventListener("input", () => {
+  const sd = subdomainFromKey($("ctKey").value);
+  const sub = $("ctSub");
+  if (sd) {
+    sub.value = sd;
+    sub.readOnly = true;
+    sub.title = "Chosen when you generate the key at silverqueen.pro/account/keys";
+  } else {
+    sub.readOnly = false;
+    sub.title = "";
+  }
+  ctRefreshEnabled();
+});
+$("ctSub").addEventListener("input", ctRefreshEnabled);
+$("ctCreate").onclick = async () => {
+  ctMsg("");
+  $("ctCreate").disabled = true;
+  const subdomain = $("ctSub").value.trim();
+  const port = parseInt($("ctPort").value, 10) || 0;
+  const body = { subdomain, port };
+  const key = $("ctKey").value.trim();
+  const name = $("ctName").value.trim();
+  if (key) body.key = key;
+  if (name) body.name = name;
+  try {
+    const r = await fetch("/api/tunnels", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) {
+      const dom = (lastState && lastState.domain) || "";
+      ctMsg(`✓ <a href="https://${esc(subdomain)}.${esc(dom)}" target="_blank" rel="noreferrer">${esc(subdomain)}.${esc(dom)}</a> → 127.0.0.1:${port} — tunnel started`, "ok");
+      $("ctKey").value = ""; $("ctName").value = ""; $("ctSub").value = ""; $("ctPort").value = "";
+      $("ctSub").readOnly = false;
+      ctRefreshEnabled();
+      poll();
+    } else if (String(j.error || "").includes("power mode")) {
+      ctMsg(`${esc(j.error)} — <a id="ctPower">switch to power mode</a>`, "err");
+      $("ctPower").onclick = async () => { setMode("power", true); ctMsg("power mode on — press + again", "ok"); $("ctCreate").disabled = false; };
+    } else {
+      ctMsg(esc(j.error || "create failed"), "err");
+    }
+  } catch (e) {
+    ctMsg("cannot reach the dashboard", "err");
+  }
+  ctRefreshEnabled();
+};
+$("ctRefresh").onclick = () => { ctMsg(""); poll(); };
+$("ctClean").onclick = async () => {
+  if (!confirm("Clean unregistered tunnels?\n\nRemoves saved tunnels the server never accepted or no longer has.")) return;
+  ctMsg("");
+  try {
+    const r = await fetch("/api/tunnels/cleanup", { method: "POST" });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) {
+      ctMsg(j.removed ? `cleaned ${j.removed} unregistered tunnel${j.removed === 1 ? "" : "s"}` : "nothing to clean", "ok");
+      poll();
+    } else ctMsg(esc(j.error || "cleanup failed"), "err");
+  } catch (e) { ctMsg("cannot reach the dashboard", "err"); }
+};
+
+/* remove a tunnel from its card */
+$("tunnels").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".tdel");
+  if (!btn) return;
+  const sub = btn.dataset.sub;
+  if (!confirm(`Remove tunnel ${sub}?\n\nIt stops serving immediately and is deleted from this client.`)) return;
+  try {
+    const r = await fetch("/api/tunnels/" + encodeURIComponent(sub), { method: "DELETE" });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      alert(j.error || "remove failed");
+    }
+    poll();
+  } catch (e2) { alert("cannot reach the dashboard"); }
+});
 
 /* ---------- console (web terminal) ---------- */
 let term = null, termWs = null;
-$("console").onclick = async () => {
+$("consoleBtn").onclick = async () => {
   $("consoleModal").classList.add("show");
   if (term) return;
   await loadScript("https://cdn.jsdelivr.net/npm/@xterm/xterm@5/lib/xterm.min.js");
@@ -334,28 +851,67 @@ $("reconnect").onclick = async () => {
   setTimeout(() => { $("reconnect").disabled = false; }, 2000);
 };
 
+/* ---------- render ---------- */
+let lastState = null;
 function render(s) {
+  lastState = s;
+  // header
+  const dot = $("statusDot");
+  dot.dataset.s = s.connected ? "ready" : "error";
+  $("statusText").textContent = s.connected ? "connected" : "disconnected";
   $("server").textContent = s.server || "";
-  const st = $("status");
-  st.textContent = s.connected ? "connected" : "disconnected";
-  st.className = "pill " + (s.connected ? "up" : "down");
   $("uptime").textContent = "up " + fmtUptime(s.uptime_secs || 0);
   $("runid").textContent = s.run_id ? "run " + s.run_id.slice(0, 8) : "";
+  $("pmServer").textContent = s.server || "—";
 
-  $("tunnels").innerHTML = (s.tunnels || []).map(t => `
-    <div class="card">
-      <div class="name">${esc(t.subdomain)} <span class="badge ${t.registered ? "ok" : "bad"}">${t.registered ? "live" : "offline"}</div>
-      <div class="sub">${esc(t.subdomain)}.${esc(s.domain || "")} → ${esc(t.local)}</div>
-      <div class="local">proxy ${esc(t.name)}</div>
+  if (curTab === "overview") renderOverview(s);
+  else if (curTab === "sessions") renderSessions(s);
+  else if (curTab === "logs") renderLogs(s);
+}
+
+function renderOverview(s) {
+  const tunnels = s.tunnels || [];
+  const live = tunnels.filter(t => t.registered).length;
+  const bytes = tunnels.reduce((a, t) => a + (t.resp_bytes || 0), 0);
+  $("stStatus").textContent = s.connected ? "connected" : "disconnected";
+  $("stStatus").className = "v " + (s.connected ? "ok" : "bad");
+  $("stServer").textContent = s.server || "—";
+  $("stUptime").textContent = fmtUptime(s.uptime_secs || 0);
+  $("stReconnects").textContent = s.reconnects ?? 0;
+  $("stTunnels").textContent = live + "/" + tunnels.length;
+  $("stTunnelsSub").textContent = live === tunnels.length ? "all registered" : "some offline";
+  $("stReqs").textContent = (s.requests || []).length;
+  $("stBytes").textContent = fmtBytes(bytes);
+  $("acctRun").textContent = "run " + (s.run_id ? s.run_id.slice(0, 12) : "—") + " · server " + (s.server || "—");
+
+  $("tunnels").innerHTML = tunnels.map(t => {
+    const host = t.subdomain + "." + (s.domain || "");
+    const link = t.registered && t.subdomain
+      ? `<a href="https://${esc(host)}" target="_blank" rel="noreferrer">${esc(host)}</a>`
+      : esc(host);
+    const del = t.subdomain
+      ? `<button class="btn icon tdel" data-sub="${esc(t.subdomain)}" title="Remove tunnel" aria-label="Remove tunnel">
+           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 7h18M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M8 7l1 12a1 1 0 0 0 1 .9h4a1 1 0 0 0 1-.9L16 7" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+         </button>`
+      : "";
+    return `
+    <div class="tun">
+      ${t.label ? `<div class="tlabel">${esc(t.label)}</div>` : ""}
+      <div class="top"><span class="host">${link}</span><span style="display:flex;gap:6px;align-items:center"><span class="badge ${t.registered ? "ok" : "bad"}">${t.registered ? "live" : "offline"}</span>${del}</span></div>
+      <div class="map">→ <b>${esc(t.local)}</b> · proxy ${esc(t.name)}</div>
       <div class="stats">
         <span>${t.requests} req</span>
         <span>↑${fmtBytes(t.req_bytes)} ↓${fmtBytes(t.resp_bytes)}</span>
         ${t.last_request_at ? "<span>last " + hhmmss(t.last_request_at) + "</span>" : ""}
       </div>
       ${t.last_error ? `<div class="err">${esc(t.last_error)}</div>` : ""}
-    </div>`).join("") || '<div class="empty">no tunnels configured</div>';
+    </div>`;
+  }).join("") || '<div class="empty">no tunnels configured</div>';
+}
 
+function renderSessions(s) {
   const reqs = s.requests || [];
+  $("reqCount").textContent = reqs.length ? "· " + reqs.length : "";
   $("requests").innerHTML = reqs.length ? reqs.map(r => {
     const cls = r.status >= 500 ? "s5" : r.status >= 400 ? "s4" : r.status >= 300 ? "s3" : r.status >= 200 ? "s2" : "s0";
     return `<tr>
@@ -365,21 +921,26 @@ function render(s) {
       <td>${r.duration_ms}</td><td>${fmtBytes(r.req_bytes)} / ${fmtBytes(r.resp_bytes)}</td>
     </tr>`;
   }).join("") : '<tr><td colspan="7" class="empty">waiting for traffic…</td></tr>';
+}
 
+function renderLogs(s) {
   const evs = s.events || [];
+  $("evCount").textContent = evs.length ? "· " + evs.length : "";
   $("events").innerHTML = evs.length ? evs.map(e =>
-    `<li><span class="t">${hhmmss(e.ts)}</span><span class="${esc(e.level)}">${esc(e.msg)}</span></li>`
-  ).join("") : '<li class="empty">no events</li>';
+    `<div class="logline ${esc(e.level)}"><span class="t num">${hhmmss(e.ts)}</span><span class="lv">${esc(e.level)}</span><span class="m">${esc(e.msg)}</span></div>`
+  ).join("") : '<div class="empty">no events</div>';
 }
 
 async function poll() {
   try {
     const r = await fetch("/api/state");
-    if (r.status === 401) { $("loginOverlay").classList.add("show"); return; }
+    if (r.status === 401) { showLoginStage(); $("loginOverlay").classList.add("show"); return; }
     render(await r.json());
   } catch (e) { /* server restarting */ }
 }
+initLogin();
 loadProfile();
+showTab(curTab);
 poll();
 setInterval(poll, 1500);
 </script>
