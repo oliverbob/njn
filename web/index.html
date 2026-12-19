@@ -3158,11 +3158,14 @@ function drMiniRow(e, onFolder, onFile) {
   row.addEventListener('click', () => { if (e.dir) onFolder(); else onFile(); });
   return row;
 }
+let drWebReq = 0;
 async function drLoadWeb() {
+  const myReq = ++drWebReq;
   const els = [$('dr-pane-websites'), $('host-sites')].filter(Boolean);
   for (const el of els) el.textContent = '';
   try {
     const res = await fetch(drBase() + '/v1/fs/list?drive=www&path=' + encodeURIComponent(drWebPath));
+    if (drWebReq !== myReq) return; // a newer load superseded this one; drop the stale response
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     if (data.root) drRoots.www = data.root;
@@ -3177,7 +3180,10 @@ async function drLoadWeb() {
       }
       if (!(data.entries || []).length) el.append(drHint('empty — /var/www has no entries yet'));
     }
-  } catch (err) { for (const el of els) el.append(drHint('websites: ' + ((err && err.message) || err))); }
+  } catch (err) {
+    if (drWebReq !== myReq) return;
+    for (const el of els) el.append(drHint('websites: ' + ((err && err.message) || err)));
+  }
 }
 function drFavs() {
   const list = store.get('sophia.projects', []);
