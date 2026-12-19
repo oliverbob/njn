@@ -2775,6 +2775,7 @@ function drRow(name, drv, path, isDir, size, depth) {
         const res = await fetch(drBase() + '/v1/fs/list?drive=' + drv + '&path=' + encodeURIComponent(path));
         const data = await res.json();
         if (data.error) throw new Error(data.error);
+        if (data.root) drRoots[drv] = data.root;
         for (const e of (data.entries || [])) {
           if (drv === 'mycomputer' && e.name.startsWith('.')) continue;
           kids.append(drRow(e.name, drv, path ? path + '/' + e.name : e.name, e.dir, e.size, depth + 1));
@@ -2867,7 +2868,6 @@ $('dr-howto').addEventListener('click', async () => {
 /* ---- bottom tabs: Details / Websites / Projects ---- */
 let drBottom = 'details';
 let drSelItem = null;
-let drWebPath = '';
 const DR_BTABS = [
   { id: 'details', name: 'Details' },
   { id: 'websites', name: 'Websites' },
@@ -2888,7 +2888,7 @@ function drShowBottom() {
   $('dr-pane-details').classList.toggle('hide', drBottom !== 'details');
   $('dr-pane-websites').style.display = drBottom === 'websites' ? 'flex' : 'none';
   $('dr-pane-projects').style.display = drBottom === 'projects' ? 'flex' : 'none';
-  if (drBottom === 'websites') drLoadWeb();
+  if (drBottom === 'websites' && !$('dr-pane-websites').firstChild) drLoadWeb();
   if (drBottom === 'projects') drLoadProjects();
 }
 function drRenderBTabs() {
@@ -3138,51 +3138,12 @@ function drHint(text) {
   d.textContent = text;
   return d;
 }
-function drMiniRow(e, onFolder, onFile) {
-  const row = document.createElement('div');
-  row.style.cssText = 'display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer;font-family:var(--mono)';
-  row.addEventListener('mouseenter', () => { row.style.background = 'var(--card2)'; });
-  row.addEventListener('mouseleave', () => { row.style.background = ''; });
-  const ico = document.createElement('span');
-  ico.style.fontSize = '11px';
-  ico.textContent = e.dir ? '📁' : '📄';
-  const nm = document.createElement('span');
-  nm.className = 'num';
-  nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-  nm.textContent = e.name + (e.dir ? '/' : '');
-  const sz = document.createElement('span');
-  sz.className = 'num faint';
-  sz.style.fontSize = '10px';
-  sz.textContent = e.dir ? '' : fmtSize(e.size);
-  row.append(ico, nm, sz);
-  row.addEventListener('click', () => { if (e.dir) onFolder(); else onFile(); });
-  return row;
-}
-let drWebReq = 0;
-async function drLoadWeb() {
-  const myReq = ++drWebReq;
+function drLoadWeb() {
+  // www renders as an expandable tree root, exactly like the drive panel
   const els = [$('dr-pane-websites'), $('host-sites')].filter(Boolean);
-  for (const el of els) el.textContent = '';
-  try {
-    const res = await fetch(drBase() + '/v1/fs/list?drive=www&path=' + encodeURIComponent(drWebPath));
-    if (drWebReq !== myReq) return; // a newer load superseded this one; drop the stale response
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    if (data.root) drRoots.www = data.root;
-    for (const el of els) {
-      el.append(drMiniRow({ name: 'www', dir: true, size: 0 },
-        () => { drWebPath = ''; drLoadWeb(); },
-        () => { /* root folder — nothing to open */ }));
-      for (const e of (data.entries || [])) {
-        el.append(drMiniRow(e,
-          () => { drWebPath = drWebPath ? drWebPath + '/' + e.name : e.name; drLoadWeb(); },
-          () => drOpenFile('www', drWebPath ? drWebPath + '/' + e.name : e.name, e.name)));
-      }
-      if (!(data.entries || []).length) el.append(drHint('empty — /var/www has no entries yet'));
-    }
-  } catch (err) {
-    if (drWebReq !== myReq) return;
-    for (const el of els) el.append(drHint('websites: ' + ((err && err.message) || err)));
+  for (const el of els) {
+    el.textContent = '';
+    el.append(drRow('www', 'www', '', true, null, 0));
   }
 }
 function drFavs() {
@@ -3274,7 +3235,7 @@ function drSplitInit() {
 function sp0(el) { return el && el.closest('aside'); }
 drSplitInit();
 /* pane drop zones: websites = move into current www dir, projects = favorite, details = select */
-drZone($('dr-pane-websites'), (item) => drMoveTo(item, 'www', drWebPath));
+drZone($('dr-pane-websites'), (item) => drMoveTo(item, 'www', ''));
 drZone($('dr-pane-projects'), (item) => {
   const list = drFavs().filter((f) => !(f.drv === item.drv && f.path === item.path));
   list.push({ name: item.name, path: item.path, drv: item.drv });
