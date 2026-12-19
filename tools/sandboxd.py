@@ -224,7 +224,9 @@ def _ct_drive(drive, rel):
     ct = {"local": LOCAL_CT, "production": PROD_CT,
           "www": os.environ.get("SOPHIA_WWW_CONTAINER", LOCAL_CT)}[drive]
     base = "/var/www" if drive == "www" else ""
-    return ct, (base + rel if rel else base)
+    if rel:
+        return ct, base.rstrip("/") + "/" + rel.lstrip("/")
+    return ct, (base or "/")
 
 
 def _incus(args, data=None, timeout=60):
