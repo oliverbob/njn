@@ -52,6 +52,24 @@ State lives in `drive/sandboxd/state.json`; containers carry
 `sandbox.managed=1` + `sandbox.tenant=<t>` labels so stray containers are
 never touched.
 
+## Storage location (expandable)
+
+The daemon's data root is **not** inside this directory: `state/docker` is a
+symlink to `/srv/data/docker` on `/dev/nvme1n1` (ext4, mounted at `/srv/data`
+via fstab UUID with `nofail`). That disk also holds ~132 GB of old home
+backups, so docker gets a dedicated subdirectory — non-destructive. If those
+backups are ever disposable, wiping the disk frees the full ~931 GB for docker.
+
+Growing it later, in order of preference:
+
+1. **Move the symlink** — stop docker, `mv` the data root to a bigger disk,
+   `ln -s` again. Nothing else changes.
+2. **LVM rebuild** — repurpose the disk as a PV so future disks can be
+   `vgextend`'d and the fs grown online (`resize2fs`/`xfs_growfs`).
+3. **Mergerfs pool for volumes only** — `/srv/pool` (see repo pool tooling)
+   can back container *volumes*; the graph driver itself must stay on a real
+   filesystem (overlay2/fuse-overlayfs do not work on fuse unions).
+
 ## Notes
 
 - Runs via `rootlesskit` + `slirp4netns` (system packages; user namespaces, subuid/subgid
