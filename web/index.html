@@ -272,12 +272,12 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #drive-panel{width:var(--drw,340px)}
 #dr-resizer,#hr-resizer{position:absolute;top:0;bottom:0;left:-3px;width:7px;cursor:col-resize;z-index:5}
 #dr-tabs{display:flex;gap:4px;flex-wrap:wrap}
-#dr-tabs button{font-family:var(--sans);font-size:12.5px;padding:4px 12px;border-radius:6px;border:1px solid transparent;background:none;color:var(--ink2);cursor:pointer;display:flex;align-items:center;gap:6px}
+#dr-tabs button,#dr-btabs button{font-family:var(--sans);font-size:12.5px;padding:4px 12px;border-radius:6px;border:1px solid transparent;background:none;color:var(--ink2);cursor:pointer;display:flex;align-items:center;gap:6px}
 #dr-tabs button svg{flex:none;opacity:.85}
-#dr-tabs button:hover{color:var(--ink)}
+#dr-tabs button:hover,#dr-btabs button:hover{color:var(--ink)}
 #dr-split{height:8px;margin:8px -12px 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
 #dr-split:hover{background:var(--card2)}
-#dr-tabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
+#dr-tabs button.on,#dr-btabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
 #dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
 #host-panel.shown,#drive-panel.shown{transform:none}
 #rightnav{position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:45;display:flex;flex-direction:column;gap:2px;padding:6px 4px;background:var(--card);border:1px solid var(--edge);border-right:0;border-radius:10px 0 0 10px}
@@ -548,8 +548,10 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
     </div>
     <div id="dr-split" title="Drag to resize"></div>
     <div id="dr-bottom" style="flex:1;min-height:90px;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:10px">
-      <div class="lbl">My websites, projects, etc.</div>
-      <div id="dr-sites" style="display:flex;flex-direction:column;gap:2px"></div>
+      <div id="dr-btabs" class="flex" style="gap:4px"></div>
+      <div id="dr-pane-details" class="num faint hide" style="font-size:10.5px;white-space:pre-wrap"></div>
+      <div id="dr-pane-websites" style="display:none;flex-direction:column;gap:2px"></div>
+      <div id="dr-pane-projects" style="display:none;flex-direction:column;gap:2px"></div>
     </div>
   </div>
 </aside>
@@ -2638,7 +2640,8 @@ function setDrive(open) {
     setHosting(false);
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
     drLoadTree();
-    drLoadSites();
+    drRenderBTabs();
+    drShowBottom();
   }
 }
 function drBase() { return $('sb-url').value.trim() || SB_DEFAULT; }
@@ -2732,7 +2735,10 @@ function drRow(name, drv, path, isDir, size, depth) {
     tri.style.transform = isOpen ? '' : 'rotate(90deg)';
     if (isDir) ico.textContent = isOpen ? '📁' : '📂';
   };
-  row.addEventListener('click', () => { if (isDir) open(); else drOpenFile(drv, path, name); });
+  row.addEventListener('click', () => {
+    drSelect(drv, path, name, isDir, size);
+    if (isDir) open(); else drOpenFile(drv, path, name);
+  });
   row.append(tri, ico, nm, sz);
   wrap.append(row, kids);
   wrap._expand = open;
@@ -2752,12 +2758,12 @@ async function drOpenFile(drv, path, name) {
   }
   window.open(url, '_blank');
 }
-async function drLoadTree() {
+async function drLoadTree(p) {
   const el = $('dr-tree');
   el.textContent = '';
   drRenderTabs();
   try {
-    const res = await fetch(drBase() + '/v1/fs/list?drive=' + drTab + '&path=');
+    const res = await fetch(drBase() + '/v1/fs/list?drive=' + drTab + '&path=' + encodeURIComponent(p || ''));
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     for (const e of (data.entries || [])) {
@@ -2793,43 +2799,78 @@ $('dr-howto').addEventListener('click', async () => {
     el.classList.remove('hide');
   } catch (e) { $('dr-status').textContent = 'instructions: ' + ((e && e.message) || e); }
 });
-/* ---- websites/projects section (drive "sites") + splitter ---- */
-let drSitesPath = '';
-async function drLoadSites() {
-  const targets = [$('dr-sites'), $('host-sites')].filter(Boolean);
-  for (const t of targets0(targets)) t.textContent = '';
-  try {
-    const res = await fetch(drBase() + '/v1/fs/list?drive=sites&path=' + encodeURIComponent(drSitesPath));
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-    for (const el of targets) {
-      for (const e of (data.entries || [])) {
-        const row = document.createElement('div');
-        row0(row, e);
-        el.append(row);
-      }
-      if (!(data.entries || []).length) {
-        const d = document.createElement('div');
-        d0(d, 'no sites/projects yet — upload some, or point SOPHIA_SITES_ROOT at a folder');
-        el.append(d);
-      }
-    }
-  } catch (e) {
-    for (const el of targets) {
-      const d = document.createElement('div');
-      d0(d, 'sites: ' + ((e && e.message) || e));
-      el.append(d);
-    }
+/* ---- bottom tabs: Details / Websites / Projects ---- */
+let drBottom = 'details';
+let drSelItem = null;
+let drWebPath = '';
+const DR_BTABS = [
+  { id: 'details', name: 'Details' },
+  { id: 'websites', name: 'Websites' },
+  { id: 'projects', name: 'Projects' },
+];
+function drRenderBTabs() {
+  const el = $('dr-btabs');
+  el.textContent = '';
+  for (const t of DR_BTABS) {
+    const b = document.createElement('button');
+    b.className = (t.id === drBottom) ? 'on' : '';
+    b.textContent = t.name;
+    b.addEventListener('click', () => { drBottom = t.id; drRenderBTabs(); drShowBottom(); });
+    el.append(b);
   }
 }
-function targets0(x) { return x; }
-function row0(row, e) {
+function drShowBottom() {
+  $('dr-pane-details').classList.toggle('hide', drBottom !== 'details');
+  $('dr-pane-websites').style.display = drBottom === 'websites' ? 'flex' : 'none';
+  $('dr-pane-projects').style.display = drBottom === 'projects' ? 'flex' : 'none';
+  if (drBottom === 'websites') drLoadWeb();
+  if (drBottom === 'projects') drLoadProjects();
+}
+function drRenderBTabs() {
+  const el = $('dr-btabs');
+  el.textContent = '';
+  for (const t of DR_BTABS) {
+    const b = document.createElement('button');
+    b.className = (t.id === drBottom) ? 'on' : '';
+    b.textContent = t.name;
+    b.addEventListener('click', () => { drBottom = t.id; drRenderBTabs(); drShowBottom(); });
+    el.append(b);
+  }
+}
+function drSelect(drv, path, name, isDir, size) {
+  drSelItem = { drv, path, name, isDir, size };
+  drBottom = 'details';
+  drRenderBTabs();
+  drRenderDetails();
+  drShowBottom();
+}
+function drRenderDetails() {
+  const el = $('dr-pane-details');
+  if (!drSelItem) { el.textContent = 'click a file or folder in the tree above'; return; }
+  const s = drSelItem;
+  el.textContent = [
+    'name:  ' + s.name + (s.isDir ? '/' : ''),
+    'drive: ' + s.drv,
+    'path:  ' + (s.path ? s.path + '/' + s.name : s.name),
+    'type:  ' + (s.isDir ? 'directory' : 'file'),
+    'size:  ' + (s.isDir ? '—' : fmtSize(s.size)),
+  ].join('\n');
+}
+function drHint(text) {
+  const d = document.createElement('div');
+  d.className = 'num faint';
+  d.style.fontSize = '10px';
+  d.textContent = text;
+  return d;
+}
+function drMiniRow(e, onFolder, onFile) {
+  const row = document.createElement('div');
   row.style.cssText = 'display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer;font-family:var(--mono)';
   row.addEventListener('mouseenter', () => { row.style.background = 'var(--card2)'; });
   row.addEventListener('mouseleave', () => { row.style.background = ''; });
   const ico = document.createElement('span');
-  ico.textContent = e.dir ? '📁' : '📄';
   ico.style.fontSize = '11px';
+  ico.textContent = e.dir ? '📁' : '📄';
   const nm = document.createElement('span');
   nm.className = 'num';
   nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
@@ -2839,41 +2880,70 @@ function row0(row, e) {
   sz.style.fontSize = '10px';
   sz.textContent = e.dir ? '' : fmtSize(e.size);
   row.append(ico, nm, sz);
-  row.addEventListener('click', () => {
-    if (e.dir) { drSitesPath = drSitesPath ? drSitesPath + '/' + e.name : e.name; drLoadSites(); }
-    else drOpenFile('sites', drSitesPath, e.name);
-  });
+  row.addEventListener('click', () => { if (e.dir) onFolder(); else onFile(); });
+  return row;
 }
-function d0(el, text) {
-  el.className = 'num faint';
-  el.style.fontSize = '10px';
-  el.textContent = text;
+async function drLoadWeb() {
+  const els = [$('dr-pane-websites'), $('host-sites')].filter(Boolean);
+  for (const el of els) el.textContent = '';
+  try {
+    const res = await fetch(drBase() + '/v1/fs/list?drive=www&path=' + encodeURIComponent(drWebPath));
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    for (const el of els) {
+      for (const e of (data.entries || [])) {
+        el.append(drMiniRow(e,
+          () => { drWebPath = drWebPath ? drWebPath + '/' + e.name : e.name; drLoadWeb(); },
+          () => drOpenFile('www', drWebPath, e.name)));
+      }
+      if (!(data.entries || []).length) el.append(drHint('empty — /var/www has no entries yet'));
+    }
+  } catch (err) { for (const el of els) el.append(drHint('websites: ' + ((err && err.message) || err))); }
 }
-function drSplitInit() {
-  const sp = $('dr-split');
-  const top = $('dr-top');
-  if (!sp || !top) return;
-  const saved = store.get('sophia.drtoph', 0);
-  if (saved) top.style.flex = '0 0 ' + saved + 'px';
-  sp.addEventListener('pointerdown', (ev) => {
-    ev.preventDefault();
-    sp.setPointerCapture(ev.pointerId);
-    const panel = sp.closest('aside');
-    const move = (e) => {
-      const rect = sp.closest('aside').getBoundingClientRect();
-      const h = Math.min(Math.max(120, e.clientY - rect.top - 44), rect.height - 150);
-      top.style.flex = '0 0 ' + h + 'px';
-      store.put('sophia.drtoph', h);
-    };
-    const up = () => {
-      sp.removeEventListener('pointermove', move);
-      sp.removeEventListener('pointerup', up);
-    };
-    sp.addEventListener('pointermove', move);
-    sp.addEventListener('pointerup', up);
-  });
+function drFavs() { return store.get('sophia.projects', []); }
+async function drLoadProjects() {
+  const el = $('dr-pane-projects');
+  el.textContent = '';
+  const add = document.createElement('button');
+  add.className = 'btn plain';
+  add.style.cssText = 'font-size:10.5px;padding:2px 8px;align-self:flex-start';
+  if (drSelItem && drSelItem.isDir) {
+    add.textContent = 'Add selected folder';
+    add.addEventListener('click', () => {
+      const p = drSelItem.path ? drSelItem.path + '/' + drSelItem.name : drSelItem.name;
+      const list = drFavs().filter((f) => f.path !== p);
+      list.push({ name: drSelItem.name, path: p, drv: drSelItem.drv });
+      store.put('sophia.projects', list);
+      drLoadProjects();
+    });
+  } else {
+    add.textContent = 'select a folder above first';
+  }
+  el.append(add);
+  for (const f of drFavs()) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer';
+    row.addEventListener('mouseenter', () => { row.style.background = 'var(--card2)'; });
+    row.addEventListener('mouseleave', () => { row.style.background = ''; });
+    const nm = document.createElement('span');
+    nm.className = 'num';
+    nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+    nm.textContent = '★ ' + f.name + '  (' + f.drv + ')';
+    row.append(nm);
+    row.addEventListener('click', () => drJump(f));
+    el.append(row);
+  }
+  if (!drFavs().length) el.append(drHint('no favorite folders yet'));
 }
-drSplitInit();
+function drJump(f) {
+  if (!DR_TABS.some((t) => t.id === f.drv)) {
+    $('dr-status').textContent = 'favorite is not on a tab drive';
+    return;
+  }
+  drTab = f.drv;
+  drRenderTabs();
+  drLoadTree(f.path);
+}
 /* ---- resizable right panels ---- */
 function drResizer(handleId, varName, storeKey, min, max) {
   const el = $(handleId);
@@ -2910,7 +2980,7 @@ function setHosting(open) {
   $('host-panel').classList.toggle('shown', open);
   document.body.classList.toggle('host-on', open);
   store.put('sophia.hostpanel', open ? '1' : '');
-  if (open) { setDrive(false); hostRefresh(); drLoadSites(); }
+  if (open) { setDrive(false); hostRefresh(); drRenderBTabs(); drShowBottom(); drLoadWeb(); }
 }
 function hostRow(p) {
   const pct = p.total ? Math.round((p.used / p.total) * 100) : 0;
