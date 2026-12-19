@@ -525,6 +525,31 @@ provision_container_ssh() {
   } >> "$HOME/.ssh/config"
 }
 
+# Live-mount the container's www dir on the host so local tools (and the
+# agent) can write files directly; also fixes the subvolume ownership so the
+# container's mapped root uid can write it.
+provision_www_mount() {
+  local ct="$1"
+  command -v incus >/dev/null 2>&1 || return 0
+  command -v sshfs >/dev/null 2>&1 || { echo "[run] sshfs missing; skipping www mount"; return 0; }
+  local mnt="$HOME/.sophia-mnt/www"
+  mkdir -p "$mnt"
+  if grep -q " $mnt " /proc/mounts 2>/dev/null; then return 0; fi
+  local map cur
+  map=$(incus exec "$ct" -- cat /proc/self/uid_map 2>/dev/null | head -1 | awk "{print \$2}")
+  if [ -n "$map" ] && [ -d /var/www ]; then
+    cur=$(stat -c %u /var/www 2>/dev/null)
+    if [ "$cur" != "$map" ]; then
+      sudo -n chown "$map:$map" /var/www 2>/dev/null || echo "[run] could not fix /var/www ownership (needs sudo)"
+    fi
+  fi
+  local ip
+  ip=$(incus exec "$ct" -- hostname -I 2>/dev/null | awk "{print \$1}")
+  [ -n "$ip" ] || return 0
+  sshfs -o uid=$(id -u),gid=$(id -g),StrictHostKeyChecking=accept-new,BatchMode=yes,reconnectServerPoll=10 \
+    root@"$ip":/var/www "$mnt" >/dev/null 2>&1 || echo "[run] www mount failed"
+}
+
 provision_drives() {
   local prof d
   for prof in default local production; do
@@ -544,6 +569,7 @@ provision_drives() {
         "$ct/usr/local/bin/ensure_www_server.sh" >/dev/null 2>&1 || true
       incus exec "$ct" -- sh /usr/local/bin/ensure_www_server.sh >/dev/null 2>&1 || true
       provision_container_ssh "$ct"
+      provision_www_mount "$ct"
     else
       echo "[run] incus container '$ct' not found; skipping www web server"
     fi
