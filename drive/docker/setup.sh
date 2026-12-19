@@ -7,18 +7,19 @@
 #   2. helpers   — rootlesskit / slirp4netns / dockerd-rootless.sh fallback
 #   3. prereqs   — subuid/subgid entries, setuid map helpers, user namespaces
 #   4. daemon    — start ./start.sh unless a live socket already answers
-#   5. base image— load ./images/base.tar if present, else pull BASE_IMAGE
-#                  and save it to ./images/base.tar for offline reuse
+#   5. base image— load ./images/<base>.tar if present, else pull BASE_IMAGE
+#                  and save it to ./images/<base>.tar for offline reuse
 #   6. verify    — docker run --rm $BASE_IMAGE echo ok
 #
-# Env overrides: BASE_IMAGE (default alpine:3.20), DOCKER_VERSION (default
+# Env overrides: BASE_IMAGE (default ubuntu:24.04), DOCKER_VERSION (default
 # 29.10.2). Nothing is written outside this directory except the read-only
 # checks in /etc/subuid|subgid.
 set -eu
 
 DIR=$(cd "$(dirname "$0")" && pwd)
 cd "$DIR"
-BASE_IMAGE="${BASE_IMAGE:-alpine:3.20}"
+BASE_IMAGE="${BASE_IMAGE:-ubuntu:24.04}"
+BASE_TAR="${BASE_TAR:-images/$(printf '%s' "$BASE_IMAGE" | tr ':/' '-').tar}"
 DOCKER_VERSION="${DOCKER_VERSION:-29.10.2}"
 
 export DOCKER_HOST="unix://$DIR/runtime/docker.sock"
@@ -114,15 +115,15 @@ say "daemon up: $(docker version --format '{{.Server.Version}}')"
 
 # ── 5. base image ─────────────────────────────────────────────────────────
 if ! docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
-    if [ -f images/base.tar ]; then
-        say "loading base image from images/base.tar"
-        docker load -i images/base.tar || true
+    if [ -f "$BASE_TAR" ]; then
+        say "loading base image from $BASE_TAR"
+        docker load -i "$BASE_TAR" || true
     fi
     if ! docker image inspect "$BASE_IMAGE" >/dev/null 2>&1; then
         say "pulling $BASE_IMAGE"
         docker pull "$BASE_IMAGE"
-        say "caching images/base.tar for offline machines"
-        docker save -o images/base.tar "$BASE_IMAGE"
+        say "caching $BASE_TAR for offline machines"
+        docker save -o "$BASE_TAR" "$BASE_IMAGE"
     fi
 fi
 

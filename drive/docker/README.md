@@ -64,10 +64,11 @@ documented above (`. ./env.sh`), or point any client at
 
 ## Images
 
-- `alpine:3.20` — the default `BASE_IMAGE`; bundled as `images/base.tar`, so a
-  fresh clone has it without network.
-- `ubuntu:24.04` (Noble, the real Ubuntu base server) — pulled fresh from Docker
-  Hub and cached as `images/ubuntu-24.04.tar` (31 MB, gitignored). On another
-  machine: `docker load -i images/ubuntu-24.04.tar`, or just `docker pull
-  ubuntu:24.04`. Smoke test: `docker run --rm ubuntu:24.04 grep PRETTY
-  /etc/os-release`.
+Exactly one base image is kept: **`ubuntu:24.04`** (Noble — the real Ubuntu base
+server), the default `BASE_IMAGE`. It is cached as `images/ubuntu-24.04.tar`
+(31 MB, gitignored); on another machine copy it and `docker load -i`, or just
+`docker pull ubuntu:24.04`. Smoke test:
+`docker run --rm ubuntu:24.04 grep PRETTY /etc/os-release`.
+Earlier extras (alpine `base.tar`, hello-world) were removed on purpose —
+setup.sh no longer pulls them; point `BASE_IMAGE=` elsewhere only if you want
+a different base.
