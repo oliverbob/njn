@@ -543,7 +543,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
         <input type="file" id="dr-upload-file" multiple class="hide">
         <span class="num faint" id="dr-status" style="font-size:10.5px"></span>
       </div>
-      <button class="btn plain" id="dr-howto" style="align-self:flex-start">How to use</button>
+      <button class="btn" id="dr-howto" style="font-size:10.5px;height:auto;padding:3px 10px;align-self:flex-start">How to use</button>
       <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:30vh;overflow:auto;margin:0;white-space:pre-wrap"></pre>
     </div>
     <div id="dr-split" title="Drag to resize"></div>
@@ -2913,7 +2913,7 @@ function a0(el, url) {
 function drHint(text) {
   const d = document.createElement('div');
   d.className = 'num faint';
-  d.style.fontSize = '10px';
+  d.style.cssText = 'font-size:10px;width:100%';
   d.textContent = text;
   return d;
 }
@@ -2959,8 +2959,8 @@ async function drLoadProjects() {
   const el = $('dr-pane-projects');
   el.textContent = '';
   const add = document.createElement('button');
-  add.className = 'btn plain';
-  add.style.cssText = 'font-size:10.5px;padding:2px 8px;align-self:flex-start';
+  add.className = 'btn';
+  add.style.cssText = 'font-size:10.5px;height:auto;padding:3px 10px;align-self:flex-start;max-width:100%';
   if (drSelItem && drSelItem.isDir) {
     add.textContent = 'Add selected folder';
     add.addEventListener('click', () => {
