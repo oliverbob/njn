@@ -603,7 +603,11 @@ for (const id of ["suUser", "suPass", "suPass2"]) {
 async function loadProfile() {
   try {
     const r = await fetch("/api/profile");
-    if (r.status === 401) { showLoginStage(); $("loginOverlay").classList.add("show"); return null; }
+    if (r.status === 401) {
+      if (!$("loginOverlay").classList.contains("show")) showLoginStage();
+      $("loginOverlay").classList.add("show");
+      return null;
+    }
     const p = await r.json();
     twofaOn = !!p.twofa;
     $("who").textContent = p.user + (p.twofa ? " · 2FA" : "");
@@ -934,7 +938,14 @@ function renderLogs(s) {
 async function poll() {
   try {
     const r = await fetch("/api/state");
-    if (r.status === 401) { showLoginStage(); $("loginOverlay").classList.add("show"); return; }
+    if (r.status === 401) {
+      // Only reset the stage when the overlay was hidden (a live session
+      // just expired). While it is already showing the user is mid-login —
+      // resetting there would kick them off the TOTP field every poll.
+      if (!$("loginOverlay").classList.contains("show")) showLoginStage();
+      $("loginOverlay").classList.add("show");
+      return;
+    }
     render(await r.json());
   } catch (e) { /* server restarting */ }
 }
