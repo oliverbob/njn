@@ -2339,20 +2339,23 @@ document.addEventListener('click', (e) => {
   if (!pp.classList.contains('hide') && !pp.contains(e.target) && !$('btn-params').contains(e.target)) openParams(false);
   if (!lp.classList.contains('hide') && !lp.contains(e.target) && !$('btn-logs').contains(e.target)) setLogs(false);
 });
-const openRail = () => { $('rail').classList.add('shown'); $('scrim').classList.remove('hide'); };
-const closeRail = () => { $('rail').classList.remove('shown'); $('scrim').classList.add('hide'); };
+const saveRail = (v) => { try { localStorage.setItem('sophia.rail', v); } catch { /* private mode */ } };
+const openRail = () => { $('rail').classList.add('shown'); $('scrim').classList.remove('hide'); saveRail('open'); };
+const closeRail = () => { $('rail').classList.remove('shown'); $('scrim').classList.add('hide'); saveRail('closed'); };
 const DESKTOP = window.matchMedia('(min-width: 1024px)');
 const setRailOff = (off) => {
   document.body.classList.toggle('rail-off', off);
-  try { localStorage.setItem('sophia.rail', off ? 'closed' : 'open'); } catch { /* private mode */ }
+  saveRail(off ? 'closed' : 'open');
 };
 $('btn-rail').addEventListener('click', () => { DESKTOP.matches ? setRailOff(false) : openRail(); });
 $('rail-close').addEventListener('click', () => { DESKTOP.matches ? setRailOff(true) : closeRail(); });
 $('scrim').addEventListener('click', closeRail);
+let savedRail = null;
+try { savedRail = localStorage.getItem('sophia.rail'); } catch { /* private mode */ }
 if (DESKTOP.matches) {
-  let saved = null;
-  try { saved = localStorage.getItem('sophia.rail'); } catch { /* private mode */ }
-  if (saved === 'closed') document.body.classList.add('rail-off');
+  if (savedRail === 'closed') document.body.classList.add('rail-off');
+} else if (savedRail === 'open') {
+  openRail();
 }
 $('btn-new').addEventListener('click', newChat);
 function syncThemeIcon() {
