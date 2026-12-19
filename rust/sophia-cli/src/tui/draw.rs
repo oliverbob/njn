@@ -73,6 +73,11 @@ pub fn render_lines(app: &App, width: usize) -> Render {
     let mut attach_hits = Vec::new();
     let mut selectables: Vec<SelId> = Vec::new();
 
+    // Highlight the selectable row focused via Tab so keyboard toggling
+    // (Enter) has a visible focus marker; `sel` is otherwise invisible.
+    let focus_bg = Color::Rgb(45, 55, 75);
+    let hilite = |s: Style, on: bool| if on { s.bg(focus_bg) } else { s };
+
     // A little breathing room between the tab bar and the first message.
     lines.push(Line::from(""));
 
@@ -230,22 +235,52 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                     let mark = if entry.think_open { "▾" } else { "▸" };
                     lines.push(Line::from(Span::styled(
                         format!("{mark} Thought"),
-                        Style::default().fg(theme::LABEL),
+                        hilite(
+                            Style::default().fg(theme::LABEL),
+                            app.sel == Some(SelId::Thought(ei)),
+                        ),
                     )));
                     thought_hits.push((row, ei));
                     selectables.push(SelId::Thought(ei));
                     if entry.think_open {
-                        for w in wrap_owned(&entry.reasoning, width.saturating_sub(4)) {
-                            lines.push(Line::from(Span::styled(
-                                w,
-                                Style::default().fg(Color::DarkGray),
-                            )));
+                        // C++ parity: each wrapped reasoning line gets a dim ▎
+                        // left border with muted text; blank lines stay blank so
+                        // no stray border fragments appear between paragraphs.
+                        for w in wrap_owned(entry.reasoning.trim_end(), width.saturating_sub(5)) {
+                            if w.is_empty() {
+                                lines.push(Line::from(""));
+                            } else {
+                                lines.push(Line::from(vec![
+                                    Span::styled("  ▎ ", Style::default().fg(theme::MUTED)),
+                                    Span::styled(w, Style::default().fg(theme::MUTED)),
+                                ]));
+                            }
                         }
                     }
                 }
-                for block in md::blocks(&entry.text) {
+                // Separate the thought block from whatever follows (reply text or
+                // tool cards) with a blank line, unless the reasoning already ends
+                // on one — so thoughts never butt up against the next segment.
+                if !entry.reasoning.is_empty()
+                    && (!entry.text.trim().is_empty() || !entry.tools.is_empty())
+                {
+                    let trailing_blank = lines
+                        .last()
+                        .map(|l| l.spans.iter().all(|s| s.content.trim().is_empty()))
+                        .unwrap_or(true);
+                    if !trailing_blank {
+                        lines.push(Line::from(""));
+                    }
+                }
+                for block in md::blocks(entry.text.trim()) {
                     match block {
                         md::Block::Text(t) => {
+                            // A whitespace-only text section must not emit a blank
+                            // line: an agent turn that goes straight from thought to
+                            // tool calls would otherwise get a double gap.
+                            if t.trim().is_empty() {
+                                continue;
+                            }
                             for raw in t.split('\n') {
                                 for w in wrap_owned(raw, width) {
                                     let (line, urls) = text_line(&w);
@@ -352,7 +387,10 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                     let mark = if entry.tools_open { "−" } else { "+" };
                     lines.push(Line::from(Span::styled(
                         format!("  {mark} {} tool call(s)", entry.tools.len()),
-                        Style::default().fg(Color::DarkGray),
+                        hilite(
+                            Style::default().fg(theme::MUTED),
+                            app.sel == Some(SelId::Group(ei)),
+                        ),
                     )));
                     group_hits.push((row, ei));
                     selectables.push(SelId::Group(ei));
@@ -366,14 +404,60 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                             } else {
                                 "✗"
                             };
+                            if tool.is_sub {
+                                let desc = if tool.sub_desc.is_empty() { "task" } else { tool.sub_desc.as_str() };
+                                lines.push(Line::from(Span::styled(
+                                    format!("    {mark} subagent · {desc}"),
+                                    hilite(
+                                        Style::default().fg(Color::Magenta),
+                                        app.sel == Some(SelId::Tool(ei, ti)),
+                                    ),
+                                )));
+                                tool_hits.push((row, ei, ti));
+                                selectables.push(SelId::Tool(ei, ti));
+                                if tool.expanded {
+                                    for st in &tool.sub_tools {
+                                        let smark = match st.ok {
+                                            None => "…",
+                                            Some(true) => "✓",
+                                            Some(false) => "✗",
+                                        };
+                                        lines.push(Line::from(Span::styled(
+                                            format!("      {smark} {}", st.name),
+                                            Style::default().fg(theme::MUTED),
+                                        )));
+                                    }
+                                    if !tool.sub_text.is_empty() {
+                                        let tail: String = tool.sub_text.chars().rev().take(400)
+                                            .collect::<Vec<_>>().into_iter().rev().collect();
+                                        for w in wrap_owned(&tail, width.saturating_sub(8)) {
+                                            lines.push(Line::from(Span::styled(
+                                                format!("      {w}"),
+                                                Style::default().fg(theme::MUTED),
+                                            )));
+                                        }
+                                    }
+                                    let body = tool.result.as_deref().unwrap_or("(pending)");
+                                    for w in wrap_owned(body, width.saturating_sub(8)) {
+                                        lines.push(Line::from(Span::styled(
+                                            format!("      {w}"),
+                                            Style::default().fg(theme::MUTED),
+                                        )));
+                                    }
+                                }
+                                continue;
+                            }
                             let first_line = tool.args.lines().next().unwrap_or("");
                             let head: String = first_line.chars().take(80).collect();
                             lines.push(Line::from(vec![
                                 Span::styled(
                                     format!("    {mark} {} ", tool.name),
-                                    Style::default().fg(Color::Cyan),
+                                    hilite(
+                                        Style::default().fg(Color::Cyan),
+                                        app.sel == Some(SelId::Tool(ei, ti)),
+                                    ),
                                 ),
-                                Span::styled(head, Style::default().fg(Color::DarkGray)),
+                                Span::styled(head, Style::default().fg(theme::MUTED)),
                             ]));
                             tool_hits.push((row, ei, ti));
                             selectables.push(SelId::Tool(ei, ti));
@@ -381,8 +465,8 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                 let body = tool.result.as_deref().unwrap_or("(pending)");
                                 for w in wrap_owned(body, width.saturating_sub(8)) {
                                     lines.push(Line::from(Span::styled(
-                                        w,
-                                        Style::default().fg(Color::DarkGray),
+                                        format!("      {w}"),
+                                        Style::default().fg(theme::MUTED),
                                     )));
                                 }
                             }
@@ -957,8 +1041,20 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         let visible = transcript.height as usize;
         app.total_lines = total;
         app.visible_h = visible;
+        app.transcript_w = width;
         app.selectable_ids = render.selectables;
-        let start = total.saturating_sub(visible + app.scroll as usize);
+        // A click toggle pins the clicked row so it stays put while the content
+        // below it expands/collapses; without this the bottom-anchored view
+        // jumps whenever the line count changes.
+        let start = if let Some((anchor_idx, anchor_row)) = app.pending_anchor.take() {
+            let s = anchor_idx
+                .saturating_sub(anchor_row)
+                .min(total.saturating_sub(visible));
+            app.scroll = total.saturating_sub(visible + s) as u16;
+            s
+        } else {
+            total.saturating_sub(visible + app.scroll as usize)
+        };
         let end = (start + visible).min(total);
         let window: Vec<Line> = render.lines[start..end].to_vec();
         f.render_widget(Paragraph::new(window).wrap(Wrap { trim: false }), transcript);

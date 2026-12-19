@@ -108,7 +108,9 @@ impl Client {
     }
 
     /// Streaming agent loop (mirrors legacy agent_stream): emits turn/delta/
-    /// tool_call/tool_result/error/done/workspace_changed events.
+    /// tool_call/tool_result/error/done/workspace_changed events, plus
+    /// sub_start/sub_delta/sub_turn/sub_tool_call/sub_tool_result/sub_done
+    /// for `task` subagent runs.
     pub async fn agent_stream(
         &self,
         body: &serde_json::Value,

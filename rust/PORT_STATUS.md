@@ -1,7 +1,9 @@
 # sophia-rs feature port status
 
 Porting the C++ `sophia` client (tools/sophia_code.cpp + tools/sophon/) to Rust.
-Legend: ✅ in Rust · 🚧 partial · ⬜ not yet · each wave verified with `cargo build`
+**Complete 2026-12-19**: the C++ client was removed from the tree and
+`tools/harness.cpp` was ported to the `sophia-harness` crate (same workspace).
+Legend: ✅ in Rust · 🚧 partial ·  not yet · each wave verified with `cargo build`
 + a pty smoke test (`/tmp/tui_drive.py`).
 
 ## Core loop
@@ -33,6 +35,9 @@ Legend: ✅ in Rust · 🚧 partial · ⬜ not yet · each wave verified with `c
 - ✅ **G** attachments (file:/imagefile:/clip: chips, click to open/copy),
   /skills (SKILL.md frontmatter scan), /save + `--resume` session files;
   `/add` is subsumed by the settings panel's add-context row
+- ✅ **H** subagents: `task` tool cards render the child's nested activity
+  (`sub_*` events: child tool lines, text tail, final report) — protocol and
+  engine side in tools/SUBAGENTS.md
 
 ## C++ parity notes
 
@@ -40,3 +45,11 @@ Legend: ✅ in Rust · 🚧 partial · ⬜ not yet · each wave verified with `c
   config stays `~/.config/sophia-code/config.json` (already shared).
 - C++ `/compact` asks the model for a recap and inserts a `compact` role message;
   Rust will mirror that (chat call → recap entry + history reset).
+
+## auto-https-proxy (ported 2026-12-19)
+
+- ✅ crate vendored into the workspace at `rust/auto-https-proxy`; builds with
+  `cargo build -p auto-https-proxy`, tests with `cargo test -p auto-https-proxy`.
+- ✅ ACME cert issuance (Let's Encrypt TLS-ALPN-01, staging default), HTTP→HTTPS
+  redirector, TLS reverse proxy, compression, WebSocket tunneling — verbatim port.
+- ⬜ not wired into `run.sh` (public-exposure edge; local server stays on :8003).

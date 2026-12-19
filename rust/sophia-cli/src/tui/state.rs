@@ -14,6 +14,13 @@ pub enum Role {
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
+pub struct SubToolLine {
+    pub name: String,
+    #[serde(default)]
+    pub ok: Option<bool>,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
 pub struct ToolCall {
     pub name: String,
     #[serde(default)]
@@ -26,6 +33,17 @@ pub struct ToolCall {
     pub done: bool,
     #[serde(default)]
     pub expanded: bool,
+    /// `task` tool call: nested subagent activity rendered under the card.
+    #[serde(default)]
+    pub is_sub: bool,
+    #[serde(default)]
+    pub sub_desc: String,
+    #[serde(default)]
+    pub sub_text: String,
+    #[serde(default)]
+    pub sub_tools: Vec<SubToolLine>,
+    #[serde(default)]
+    pub sub_done: bool,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]

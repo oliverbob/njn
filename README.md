@@ -181,6 +181,23 @@ keepalive freeze, and the port lifecycle.
 ./run.sh restart
 ```
 
+### Any machine, with or without a GPU
+
+`run.sh` also runs on machines without an NVIDIA GPU (or without the engine
+tree checked out). In that case it serves **harness mode** instead: the
+`sophia-harness` binary hosts the sophia web UI (`web/`) + `/v1/agent` + an
+OpenAI-compatible proxy on `$PORT`, forwarding to `HARNESS_UPSTREAM`
+(default `http://127.0.0.1:11434/v1`, e.g. Ollama — or point it at a remote
+GPU machine). Model weights on a GPU-less box are detected and left unused
+with a warning rather than crashing the engine.
+
+```bash
+./run.sh install    # provision a machine: builds sophia-rs + sophia-harness
+                    # into ~/.local/bin (add --with-rustup to bootstrap Rust
+                    # itself when cargo is missing; no GPU or weights needed)
+HARNESS_UPSTREAM=http://gpu-box:8003/v1 ./run.sh   # serve the web against a remote engine
+```
+
 Environment (all optional):
 
 | var | default | meaning |

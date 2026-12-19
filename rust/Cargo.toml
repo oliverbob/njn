@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["sophia-cli"]
+members = ["sophia-cli", "auto-https-proxy", "sophia-harness"]
 
 [workspace.package]
 version = "0.1.0"

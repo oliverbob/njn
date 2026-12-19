@@ -11,6 +11,13 @@
 #           ./run.sh stats      start with quant_stats instrumentation (see below)
 #           ./run.sh stop       gracefully stop the server
 #           ./run.sh restart    stop if running, then start again
+#           ./run.sh install    provision this machine (build + install the Rust
+#                               clients; works with or without a GPU)
+#
+# Runs on any machine, with or without a GPU: without an NVIDIA GPU (or without
+# local weights) run.sh falls back to harness mode — sophia-harness serves the
+# sophia web UI + /v1/agent on $PORT and proxies OpenAI traffic to
+# HARNESS_UPSTREAM (default: a local Ollama at 127.0.0.1:11434/v1).
 #
 # NOTE: chat sessions served by the previous run may be lost on restart.
 set -uo pipefail
@@ -19,9 +26,29 @@ ROOT="$PWD"
 ENG="$ROOT/qwen4-engine"
 SERVE="$ENG/scripts/fullvram_serve.sh"
 
+# NVIDIA GPU present (driver tool installed AND working)? Everything CUDA below
+# gates on this; machines without one take the harness-mode path.
+have_nvidia() { command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; }
+
+# PIDs listening on a TCP port across ss/lsof/fuser (Linux + macOS; returns
+# nothing when no tool is available or the port is free).
+port_pids() {
+  local port="$1" pids=""
+  if command -v ss >/dev/null 2>&1; then
+    pids=$(ss -ltnp "sport = :$port" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2)
+  fi
+  if [ -z "$pids" ] && command -v lsof >/dev/null 2>&1; then
+    pids=$(lsof -tiTCP:"$port" -sTCP:LISTEN 2>/dev/null)
+  fi
+  if [ -z "$pids" ] && command -v fuser >/dev/null 2>&1; then
+    pids=$(fuser "$port"/tcp 2>/dev/null | tr -s ' \t' '\n')
+  fi
+  printf '%s\n' $pids | grep -E '^[0-9]+$' | sort -u
+}
+
 stop_ref_server() {
   local pids
-  pids=$(ss -ltnp "sport = :${PORT}" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+  pids=$(port_pids "$PORT")
   if [ -z "$pids" ]; then
     echo "[run] reference server is not running (nothing listening on :${PORT})"
     return 0
@@ -29,20 +56,24 @@ stop_ref_server() {
   echo "[run] stopping reference server (SIGTERM)..."
   for p in $pids; do kill -TERM "$p" 2>/dev/null; done
   for _ in $(seq 1 15); do
-    ss -ltn "sport = :${PORT}" 2>/dev/null | grep -q LISTEN || break
+    [ -z "$(port_pids "$PORT")" ] && break
     sleep 1
   done
-  pids=$(ss -ltnp "sport = :${PORT}" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u)
+  pids=$(port_pids "$PORT")
   if [ -n "$pids" ]; then
     echo "[run] SIGTERM ignored after 15s, sending SIGKILL"
     for p in $pids; do kill -KILL "$p" 2>/dev/null; done
     sleep 1
   fi
-  if ss -ltn "sport = :${PORT}" 2>/dev/null | grep -q LISTEN; then
+  if [ -n "$(port_pids "$PORT")" ]; then
     echo "[run] ERROR: reference server is still listening on :${PORT}" >&2
     return 1
   fi
-  echo "[run] reference server stopped; VRAM now $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1) MiB used"
+  if have_nvidia; then
+    echo "[run] reference server stopped; VRAM now $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1) MiB used"
+  else
+    echo "[run] reference server stopped"
+  fi
 }
 
 # Port: sophia's clients expect the server on :8003 (the reference server's original
@@ -51,13 +82,169 @@ stop_ref_server() {
 PORT="${PORT:-8003}"
 export PORT
 
+# --seppia: run the vendored seppia engine (engines/seppia) via seppia_run.sh
+# instead of the qwen4-engine path, on the same $PORT as the default path.
+# --proxy N: put the Rust harness proxy in front of the engine, exposed on
+# 0.0.0.0:N and forwarding OpenAI traffic to 127.0.0.1:$PORT/v1.
+# Composable with start/stats/restart.
+SEPPA_MODE=0
+PROXY_PORT=""
+WITH_RUSTUP=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --seppia) SEPPA_MODE=1; shift ;;
+    --proxy)
+      [ -n "${2:-}" ] || { echo "run.sh: --proxy needs a port" >&2; exit 2; }
+      PROXY_PORT="$2"; shift 2 ;;
+    --proxy=*) PROXY_PORT="${1#--proxy=}"; shift ;;
+    --with-rustup|--rust) WITH_RUSTUP=1; shift ;;
+    --sophia) echo "run.sh: '--sophia' is not a flag; did you mean --seppia?" >&2; exit 2 ;;
+    --*) echo "run.sh: unknown flag '$1' (try --seppia, --proxy N, --with-rustup)" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+# --seppia serves on the same $PORT as the qwen4-engine path, so free the port
+# first: the reference server or a previous run may still hold it.
+start_seppia() {
+    if ! have_nvidia; then
+        echo "[run] ERROR: --seppia needs an NVIDIA GPU (CUDA engine); none detected on this machine" >&2
+        exit 1
+    fi
+    stop_ref_server || true
+    SEPPIA_PORT="${SEPPIA_PORT:-$PORT}"
+    export SEPPIA_PORT
+    start_proxy
+    exec "$ROOT/seppia_run.sh"
+}
+
+# --proxy companion: background the Rust harness proxy in front of the engine
+# (0.0.0.0:$PROXY_PORT -> 127.0.0.1:$PORT/v1). pid lands in logs/proxy.pid so
+# stop/restart can tear it down; the engine itself stays the foreground process.
+start_proxy() {
+    [ -n "$PROXY_PORT" ] || return 0
+    local hb
+    hb="$(command -v sophia-harness 2>/dev/null || true)"
+    [ -n "$hb" ] || hb="$HOME/.local/bin/sophia-harness"
+    [ -x "$hb" ] || hb="rust/target/release/sophia-harness"
+    if [ ! -x "$hb" ]; then
+        echo "[run] WARNING: --proxy $PROXY_PORT requested but sophia-harness is not built; skipping" >&2
+        return 0
+    fi
+    mkdir -p logs
+    local extra=()
+    [ -n "${HARNESS_MODEL:-}" ] && extra=(--model "$HARNESS_MODEL")
+    nohup "$hb" --host 0.0.0.0 --port "$PROXY_PORT" \
+        --upstream "http://127.0.0.1:${PORT}/v1" ${extra[@]+"${extra[@]}"} \
+        > "logs/proxy.$PROXY_PORT.log" 2>&1 &
+    echo $! > logs/proxy.pid
+    echo "[run] proxy: 0.0.0.0:$PROXY_PORT -> 127.0.0.1:$PORT (logs/proxy.$PROXY_PORT.log, pid $(cat logs/proxy.pid))"
+    sleep 1
+    if ! (exec 3<>"/dev/tcp/127.0.0.1/$PROXY_PORT") 2>/dev/null; then
+        echo "[run] ERROR: proxy on :$PROXY_PORT did not come up; log tail:" >&2
+        tail -5 "logs/proxy.$PROXY_PORT.log" >&2
+    fi
+}
+stop_proxy() {
+    if [ -f logs/proxy.pid ]; then
+        kill "$(cat logs/proxy.pid)" 2>/dev/null || true
+        rm -f logs/proxy.pid
+    fi
+}
+
+# `run.sh stop` — self-contained: tear down the proxy and whatever serves the
+# public port (engine, agentd, or harness). Does not depend on the engine tree
+# being present, so it works on client-only machines too.
+stop_stack() {
+    stop_proxy
+    local pids p
+    pids=$(port_pids "$PORT")
+    # also the engine's internal backend port when the full GPU stack is up
+    pids="$pids $(port_pids "${BACKEND_PORT:-8082}")"
+    pids=$(printf '%s\n' $pids | grep -E '^[0-9]+$' | sort -u)
+    if [ -z "$pids" ]; then
+        echo "[run] nothing listening on :${PORT}"
+        return 0
+    fi
+    for p in $pids; do
+        echo "[run] stopping pid $p ($(ps -o comm= -p "$p" 2>/dev/null || echo '?'))"
+        kill "$p" 2>/dev/null || true
+    done
+    sleep 2
+    for p in $pids; do
+        kill -0 "$p" 2>/dev/null && { echo "[run] force killing $p"; kill -9 "$p" 2>/dev/null || true; }
+    done
+    echo "[run] :${PORT} is free"
+}
+
+# `run.sh install` — provision this machine for harness/web use. No GPU or model
+# weights required: builds the Rust clients (sophia-rs + sophia-harness) and
+# installs them into ~/.local/bin. With --with-rustup (or
+# SOPHIA_INSTALL_RUSTUP=1) bootstraps the Rust toolchain itself when cargo is
+# missing, so a bare machine can go from clone to running web UI in one command.
+install_cmd() {
+    echo "[install] provisioning sophia clients (no GPU needed)"
+    command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
+    if ! command -v cargo >/dev/null 2>&1; then
+        if [ "$WITH_RUSTUP" = 1 ] || [ "${SOPHIA_INSTALL_RUSTUP:-0}" = 1 ]; then
+            echo "[install] cargo not found — installing Rust via rustup (minimal profile)"
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal || {
+                echo "[install] ERROR: rustup install failed" >&2
+                return 1
+            }
+            export PATH="$HOME/.cargo/bin:$PATH"
+        else
+            echo "[install] ERROR: no Rust toolchain (cargo) found." >&2
+            echo "[install]   re-run with --with-rustup to auto-install it, or install manually:" >&2
+            echo "[install]     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh" >&2
+            return 1
+        fi
+    fi
+    echo "[install] building sophia-rs + sophia-harness (release)..."
+    (cd rust && cargo build --release -p sophia-cli -p sophia-harness) || {
+        echo "[install] ERROR: cargo build failed" >&2
+        return 1
+    }
+    mkdir -p "$HOME/.local/bin"
+    cp -f rust/target/release/sophia-rs rust/target/release/sophia-harness "$HOME/.local/bin/"
+    if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
+        ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null || true
+        ln -s "$HOME/.local/bin/sophia-harness" /usr/local/bin/sophia-harness 2>/dev/null || true
+    fi
+    case ":$PATH:" in
+        *":$HOME/.local/bin:"*) ;;
+        *) echo "[install] NOTE: $HOME/.local/bin is not on PATH — add it to your shell rc" ;;
+    esac
+    if command -v python3 >/dev/null 2>&1; then
+        echo "[install] python3 found (agentd gateway available for GPU-mode serving)"
+    else
+        echo "[install] NOTE: no python3 — harness mode does not need it; agentd (GPU mode) does"
+    fi
+    if [ -f web/index.html ]; then
+        echo "[install] web UI found at web/index.html"
+    else
+        echo "[install] WARNING: web/index.html missing — harness will start without a UI" >&2
+    fi
+    echo "[install] done. Start with: ./run.sh   then open http://127.0.0.1:${PORT}/"
+    echo "[install] harness proxies to: \${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1} (override to point at any OpenAI-compatible server)"
+}
+
 CMD="${1:-start}"
 STATS_MODE=0
 case "$CMD" in
+  install)
+    for a in "$@"; do
+      case "$a" in --with-rustup|--rust) WITH_RUSTUP=1 ;; esac
+    done
+    install_cmd
+    exit $?
+    ;;
   start)
+    [ "$SEPPA_MODE" = 1 ] && start_seppia
     stop_ref_server || true  # Ensure clean start even if already running
     ;;
   stats)
+    [ "$SEPPA_MODE" = 1 ] && start_seppia
     # Same as start, plus quantize-path instrumentation: with
     # GGML_CUDA_QUANT_STATS=1 the engine logs "quant_stats: onsite=N
     # scratch=M" lines (per captured graph run) counting q8_1 quantize
@@ -68,18 +255,33 @@ case "$CMD" in
     stop_ref_server || true
     ;;
   stop)
-    # kill whatever serves on $PORT (our engine's llama-server, or a stray
-    # reference server that still holds the port)
-    exec "$SERVE" stop
+    # kill whatever serves the public port (engine/agentd/harness) and the
+    # proxy companion; self-contained, no engine tree required
+    stop_stack
+    exit 0
     ;;
   restart)
-    stop_ref_server || true
-    "$SERVE" stop || true
+    stop_stack
     ;;
   -h|--help|help)
-    echo "usage: ./run.sh [start|stats|stop|restart]   (tunables live in the settings block below)"
+    echo "usage: ./run.sh [--seppia] [--proxy N] [install|start|stats|stop|restart]   (tunables live in the settings block below)"
+    echo "  install = provision this machine (build + install sophia-rs/sophia-harness"
+    echo "            into ~/.local/bin); --with-rustup bootstraps Rust when cargo is"
+    echo "            missing. No GPU or weights needed."
+    echo "  --seppia = run the repo seppia engine (engines/seppia) via seppia_run.sh"
+    echo "             (repo build engines/seppia/build/sm89/seppia only; BUILD=1"
+    echo "              builds it; SEPPIA_BIN overrides; serves on $PORT)"
+    echo "  --proxy N = front the engine with the Rust harness proxy on 0.0.0.0:N,"
+    echo "             forwarding to 127.0.0.1:$PORT/v1 (pid in logs/proxy.pid;"
+    echo "             stop/restart tear it down; log in logs/proxy.N.log)"
+    echo "  SLOTS=N  = N concurrent connections on one VRAM-resident model (default 4 = multi-user"
+    echo "             chat, ~8K ctx per connection at CTX=32768; SLOTS=1 for single-session"
+    echo "             long-context; qwen4-engine: --parallel N; seppia: --max-batch N on v0.8.0+;"
+    echo "             VMM grow-on-demand KV auto-disables for SLOTS>1; restart to change)"
     echo "  stats = start with quant_stats instrumentation (onsite/scratch counters in the server log)"
-    echo "clients: sophia = Rust TUI (default) · sophia-cpp = legacy C++ TUI · rust/ = client sources"
+    echo "clients: sophia-rs = Rust TUI/CLI (rust/) · sophia-harness = Rust proxy for weightless mode"
+    echo "  no GPU / no weights: run.sh serves sophia-harness instead — web UI + OpenAI proxy on"
+    echo "            \$PORT (default upstream http://127.0.0.1:11434/v1; override: HARNESS_UPSTREAM)"
     exit 0
     ;;
   *)
@@ -97,10 +299,31 @@ fi
 # ─── settings ────────────────────────────────────────────────────────────────
 
 # Context window. qwen4-engine keeps the KV cache in VRAM (-ngl 999), so this
-# is VRAM-bounded (engine default: 8192). The reference engine's 1M-context host-parked
-# window does NOT carry over to this engine.
-CTX="${CTX:-8192}"
+# is VRAM-bounded: 32k measured fine on the 4090, 128k OOMs. The 1M-context
+# window only exists on the seppia engine (host-parked KV via --kv-host-budget
+# / --kv-disk + seal2); the opencode "njn" provider entry now declares the
+# seppia 1M limits and expects the seppia backend on :8003 — when benchmarking
+# qwen4-engine itself, keep sessions under this CTX. Override per-run: CTX=N ./run.sh
+CTX="${CTX:-32768}"
 export CTX
+
+# Concurrent connections ("threads"): N = up to N simultaneous connections
+# sharing the one VRAM-resident model (continuous batching interleaves one
+# connection's prefill with another's decode). Default 4 = recommended
+# multi-user config, verified 2026-12-19 (df2 mode, 4x256tok concurrent:
+# 212-288 tok/s aggregate, 53-143 per user, 4/4 complete). Each connection
+# gets CTX/N tokens (32768/4 = 8K), and the grow-on-demand VMM KV is
+# auto-disabled for SLOTS>1 (parallel-slot illegal-access crash — see the
+# note in fullvram_serve.sh and logs/iso_slots.20261219-010635.summary).
+# Set SLOTS=1 for single-session long-context use (full 32K on one
+# connection); SLOTS=2 gives 16K per connection.
+SLOTS="${SLOTS:-4}"
+export SLOTS
+case "${THREADS:-}" in
+  ''|off|single|0|1|*[!0-9]*) ;;
+  *) [ "$THREADS" -gt 1 ] && \
+     echo "[run] note: THREADS=$THREADS = CPU threads; concurrent connections are SLOTS (currently $SLOTS)" ;;
+esac
 
 # Speculative drafter: dflash2 | mtp (native, zero download) | none | auto
 # Mapped to the engine's serve modes: dflash2/auto -> df2, mtp -> mtp3,
@@ -118,119 +341,102 @@ export PORT
 HOST="${HOST:-0.0.0.0}"
 
 # Engine tuning passes through as environment to fullvram_serve.sh:
-# KVFLAGS, AIMD, CHAIN, CORPUS, COMBO, SPEC_EXTRA, GGML_CUDA_GRAPH_OPT.
+# KVFLAGS, AIMD, CHAIN, CORPUS, COMBO, SPEC_EXTRA, GGML_CUDA_GRAPH_OPT,
+# THREADS (off|single|N, CPU threads; off = 1), SLOTS (concurrent connections
+# sharing one VRAM-resident model).
 
 # ─── settings end ────────────────────────────────────────────────────────────
 
-MODEL="./qwen4-engine/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-# df2-mode drafter (Q8_0 gguf) used by fullvram_serve.sh; lives in the sophia tree
-DRAFTER_PATH="${SOPHIA:-$HOME/repo/sophia}/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
+MODEL="./models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+# df2-mode drafter (Q8_0 gguf) used by fullvram_serve.sh: repo-local copy in the
+# gitignored models/ dir (sophia tree only as fallback).
+DRAFTER_LOCAL="$ROOT/models/DFlash2-qwen4.gguf"
+DRAFTER_PATH="${DRAFTER_PATH:-$([ -f "$DRAFTER_LOCAL" ] && echo "$DRAFTER_LOCAL" || echo "${SOPHIA:-$HOME/repo/sophia}/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf")}"
 
-# Ensure the Rust client (sophia-rs) is built and installed so the Rust track
-# is available from a shell after this script runs. The C++ TUI (`sophia`) is
-# still installed below until the Rust REPL/TUI lands (rust/README.md phases
-# 2-3) — flipping the `sophia` name now would leave no interactive client.
+# Ensure the Rust client (sophia-rs) and the Rust harness proxy are built and
+# installed so the Rust track is available from a shell after this script
+# runs. The C++ client is retired: rust/ is the only implementation.
 ensure_rust_cli() {
-  if command -v sophia-rs >/dev/null 2>&1; then return 0; fi
-  command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
-  if ! command -v cargo >/dev/null 2>&1; then
-    echo "[run] NOTE: cargo not found — skipping sophia-rs install (rust/README.md)"
+  if command -v sophia-rs >/dev/null 2>&1 && command -v sophia-harness >/dev/null 2>&1; then
     return 0
   fi
-  if ! (cd rust && cargo build --release -p sophia-cli >/dev/null 2>&1); then
-    echo "[run] WARNING: sophia-rs build failed" >&2
+  command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    echo "[run] NOTE: cargo not found — skipping Rust client install (rust/README.md)"
+    return 0
+  fi
+  if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness >/dev/null 2>&1); then
+    echo "[run] WARNING: Rust client build failed" >&2
     return 0
   fi
   mkdir -p "$HOME/.local/bin"
   cp -f rust/target/release/sophia-rs "$HOME/.local/bin/sophia-rs"
+  cp -f rust/target/release/sophia-harness "$HOME/.local/bin/sophia-harness"
   if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
     ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null
   fi
-  echo "[run] installed sophia-rs (Rust client) into ~/.local/bin"
+  echo "[run] installed sophia-rs + sophia-harness (Rust clients) into ~/.local/bin"
 }
 ensure_rust_cli
-
-# Ensure the sophia CLI (sophia code / sophiacode) is installed so `sophia` works
-# from a shell after this script runs: PATH first, then ~/.local/bin, then any
-# local build tree, then a direct g++/c++ compile of the single translation unit.
-ensure_sophia_cli() {
-  if command -v sophia >/dev/null 2>&1; then return 0; fi
-  local dest="$HOME/.local/bin/sophia"
-  if [ -x "$dest" ]; then
-    if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia ]; then
-      ln -s "$dest" /usr/local/bin/sophia 2>/dev/null
-    fi
-    return 0
-  fi
-  local d
-  for d in build/sm89 build/sm86 build/sm120 build/dev build/release build/cpu-asan; do
-    if [ -x "$d/sophia" ]; then
-      mkdir -p "$HOME/.local/bin"
-      cp -f "$d/sophia" "$dest"
-      if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia ]; then
-        ln -s "$dest" /usr/local/bin/sophia 2>/dev/null
-      fi
-      echo "[run] installed sophia CLI from $d/sophia"
-      return 0
-    fi
-  done
-  if command -v g++ >/dev/null 2>&1 || command -v c++ >/dev/null 2>&1; then
-    mkdir -p "$HOME/.local/bin"
-    local cxx=g++
-    command -v g++ >/dev/null 2>&1 || cxx=c++
-    if "$cxx" -std=c++20 -O2 -Ithird_party -Iinclude tools/sophia_code.cpp -o "$dest" -pthread 2>/dev/null; then
-      echo "[run] compiled sophia CLI into ~/.local/bin"
-      if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia ]; then
-        ln -s "$dest" /usr/local/bin/sophia 2>/dev/null
-      fi
-      return 0
-    fi
-    echo "[run] WARNING: sophia CLI compile failed" >&2
-  else
-    echo "[run] NOTE: sophia CLI not installed (no build tree, no C++ compiler);" >&2
-    echo "[run]       run ./install.sh or build on a toolchain machine" >&2
-  fi
-  return 0
-}
-ensure_sophia_cli
 
 echo "[run] strata stopping disabled — proceeding directly to server start"
 # VRAM readiness: only block if something LARGE is still holding VRAM (a
 # transient job that may exit soon). Persistent small holders (desktop apps,
 # studio/wan services) must NOT stall startup — the engine's serve script
 # handles contention via its own VRAM gate. Baseline-relative so we never burn
-# the full timeout on services that will never exit.
-VRAM_WAIT_CEILING_MB="${VRAM_WAIT_CEILING_MB:-8000}"
-VRAM_WAIT_SECS="${VRAM_WAIT_SECS:-30}"
-used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
-used=${used:-99999}
-if [ "$used" -ge "$VRAM_WAIT_CEILING_MB" ]; then
-  echo "[run] VRAM busy (${used} MiB) — waiting up to ${VRAM_WAIT_SECS:-30}s for it to free..."
-  for _ in $(seq 1 "${VRAM_WAIT_SECS:-30}"); do
-    used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
-    used=${used:-99999}
-    [ "$used" -lt "$VRAM_WAIT_CEILING_MB" ] && break
-    sleep 1
-  done
-fi
-echo "[run] VRAM now ${used} MiB used"
-if [ "$used" -ge "${VRAM_WAIT_CEILING_MB}" ]; then
-  echo "[run] WARNING: other processes still hold VRAM:"
-  nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader
+# the full timeout on services that will never exit. GPU-less machines skip the
+# whole gate (the engine path is unreachable there anyway — see below).
+if have_nvidia; then
+  VRAM_WAIT_CEILING_MB="${VRAM_WAIT_CEILING_MB:-8000}"
+  VRAM_WAIT_SECS="${VRAM_WAIT_SECS:-30}"
+  used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
+  used=${used:-99999}
+  if [ "$used" -ge "$VRAM_WAIT_CEILING_MB" ]; then
+    echo "[run] VRAM busy (${used} MiB) — waiting up to ${VRAM_WAIT_SECS:-30}s for it to free..."
+    for _ in $(seq 1 "${VRAM_WAIT_SECS:-30}"); do
+      used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
+      used=${used:-99999}
+      [ "$used" -lt "$VRAM_WAIT_CEILING_MB" ] && break
+      sleep 1
+    done
+  fi
+  echo "[run] VRAM now ${used} MiB used"
+  if [ "$used" -ge "${VRAM_WAIT_CEILING_MB}" ]; then
+    echo "[run] WARNING: other processes still hold VRAM:"
+    nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader
+  fi
+else
+  echo "[run] no NVIDIA GPU detected — skipping VRAM gate"
 fi
 
+# Harness mode (web UI + OpenAI proxy, no local model): taken when there are no
+# local weights, or when weights exist but this machine has no NVIDIA GPU
+# (qwen4-engine is CUDA-only — serving it here would just crash).
+NEED_HARNESS=0
+HARNESS_WHY=""
 if [ ! -f "$MODEL" ]; then
-  echo "[run] no local weights found — starting harness mode (OpenAI-compatible proxy)"
-  HB="./build/sm89/sophia_harness"
-  for cand in "$(command -v sophia_harness 2>/dev/null)" "$HOME/.local/bin/sophia_harness" "$HB"; do
+  NEED_HARNESS=1; HARNESS_WHY="no local weights found"
+elif ! have_nvidia; then
+  NEED_HARNESS=1
+  HARNESS_WHY="no NVIDIA GPU detected (qwen4-engine needs CUDA); weights at $MODEL stay unused"
+fi
+if [ "$NEED_HARNESS" = 1 ]; then
+  echo "[run] ${HARNESS_WHY:-no local weights found} — starting harness mode (OpenAI-compatible proxy + web UI)"
+  HB="rust/target/release/sophia-harness"
+  for cand in "$(command -v sophia-harness 2>/dev/null)" "$HOME/.local/bin/sophia-harness" "$HB"; do
     if [ -n "$cand" ] && [ -x "$cand" ]; then HB="$cand"; break; fi
   done
-  [ -x "$HB" ] || { echo "run.sh: ERROR: no weights and no sophia_harness binary" >&2; exit 1; }
+  [ -x "$HB" ] || { echo "run.sh: ERROR: no sophia-harness binary found — run './run.sh install' (or cargo build -p sophia-harness)" >&2; exit 1; }
+  export NJN_WEB_DIR="$ROOT/web"
+  echo "[run] web UI:   http://${HOST}:${PORT}/ (served from $ROOT/web)"
+  echo "[run] upstream: ${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1} — override with HARNESS_UPSTREAM=... ./run.sh"
   HB_ARGS=(--host "$HOST" --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}"
            --port "${PORT:-8003}")
   [ -n "${HARNESS_MODEL:-}" ] && HB_ARGS+=(--model "$HARNESS_MODEL")
   exec "$HB" "${HB_ARGS[@]}"
 fi
+# weights present: engine serves on $PORT; optionally front it with the proxy
+start_proxy
 if [ ! -f "$(dirname "$MODEL")/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf" ]; then
   echo "run.sh: ERROR: shard 2 must sit next to shard 1 in $(dirname "$MODEL")" >&2
   exit 1
@@ -250,9 +456,10 @@ esac
 case "$DRAFTER" in
   dflash2|auto) ENGINE_MODE=df2 ;;
   mtp)          ENGINE_MODE=mtp3 ;;
+  hybrid)       ENGINE_MODE=hybrid ;;
   none)         ENGINE_MODE=plain ;;
   *)
-    echo "run.sh: unknown DRAFTER '$DRAFTER' (expected dflash2|mtp|none|auto)" >&2
+    echo "run.sh: unknown DRAFTER '$DRAFTER' (expected dflash2|mtp|hybrid|none|auto)" >&2
     exit 1 ;;
 esac
 

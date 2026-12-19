@@ -4,19 +4,20 @@ The repo supports **two ways to open it** while the CLI migration proceeds:
 
 | Track | What | How |
 |---|---|
-| **Legacy (default)** | C++ `sophon/` UI + `sophia`/`sophia_harness` binaries | CMake build as usual (`cmake --build build/sm89 --target sophia sophia_harness`) |
-| **Rust (in progress)** | `sophia-rs` client in this folder | `./run.sh -p "..."` or `cargo run -p sophia-cli -- -p "..."` |
+| **Legacy** | retired 2026-12-19 — C++ `sophon/` UI and `sophia_harness` removed; `tools/harness.cpp` ported to `rust/sophia-harness` | — |
+| **Rust (only)** | `sophia-rs` client + `sophia-harness` proxy | `./run.sh -p "..."` or `cargo run -p sophia-cli -- -p "..."` |
 
 Both read the same `~/.config/sophia-code/config.json` and honor `SOPHIA_URL`, so
 they are drop-in interchangeable against the same server.
 
 ## Scope decision (what migrates, what doesn't)
 
-**Migrating: the CLI only.** `tools/sophia_code.cpp`, `tools/sophon/`, and
+**Migrated: the CLI.** `tools/sophia_code.cpp`, `tools/sophon/`, and
 `tools/harness.cpp` are terminal/I/O work — SSE streaming, markdown, highlighting,
 line editing, raw-mode TUI. Rust's ecosystem (tokio/reqwest, ratatui/crossterm,
 pulldown-cmark, syntect, serde) replaces hand-rolled code, and the ownership model
 removes the manual mutex/atomic juggling (title thread, session epochs, cancel).
+The C++ sources are removed from the tree; rust/ is the only implementation.
 
 **Not migrating: the engine (`src/core/`, `src/engine/`, `src/serve/`).** That code
 is inseparable from the CUDA kernels (`nn::` wraps kernel launches; `live.cpp`
@@ -39,9 +40,19 @@ perf-lint regime.
    wheel/PgUp/PgDn scroll with sticky-bottom follow, Ctrl-C cancel. Tabs,
    markdown, and syntax highlighting deferred (3.5/4).
 4. **Polish libs**: pulldown-cmark + syntect replace hand-rolled markdown/highlight.
-5. **Harness port**: `sophia_harness` (OpenAI-compatible proxy) as its own crate.
-6. **Cutover**: rename `sophia-rs` → `sophia`, retire the C++ client, keep the
-   engine untouched.
+5b. **Live terminal** (done): WebSocket PTY server on `SOPHIA_WS_PORT` (default
+    HTTP port + 1) — header `>_` button opens an xterm panel bound to the
+    current agent workspace; mid-session `ssh <target>` respawns the pty.
+    Agents reach the same ground via the `bash` and `ssh_exec` tools.
+5. **Harness port** (done): `sophia-harness` crate — OpenAI-compatible proxy,
+   agent loop, skills loader, stats endpoints, and a `browser` tool (headless
+   Chromium over CDP: open/snapshot/click/type/eval/screenshot/tabs/close;
+   `SOPHIA_BROWSER_CDP_URL` attaches to a live browser instead, gated by the
+   `SOPHIA_BROWSER_ALLOW` origin allowlist). The web UI shows a live split-pane
+   viewport while the agent drives it (`/v1/browser/stream` screencast SSE plus
+   `/v1/browser/shot` one-shot JPEG refreshes). `tools/harness.cpp` removed.
+6. **Cutover** (done 2026-12-19): C++ client retired; `run.sh` installs and
+   falls back to the Rust binaries only.
 
 ## Parity checklist (phase 1)
 
@@ -72,3 +83,21 @@ The repo-level `./run.sh` (server launcher) also provisions this client: it buil
 `rust/` in release mode and installs `sophia-rs` into `~/.local/bin` on every run,
 alongside the C++ `sophia` TUI (which stays the interactive default until the Rust
 REPL lands — phase 2).
+
+## auto-https-proxy crate
+
+Ported verbatim from `~/repo/sophia/auto-https-proxy` (2026-12-19) as a workspace
+member: the HTTPS edge proxy. `cargo run -p auto-https-proxy -- <config.toml>`.
+
+- TOML config: ACME account (staging by default, `production = true` for
+  Let's Encrypt live), HTTP/HTTPS ports, compression knobs, and `[[routes]]`
+  mapping a Host header to an upstream.
+- Issues and renews a certificate per route domain (TLS-ALPN-01); the HTTP
+  listener 301-redirects to HTTPS; the HTTPS listener reverse-proxies to the
+  route's upstream with brotli/gzip/zstd compression and WebSocket tunneling.
+- `src/bin/tunnel_agent.rs` ships with it (upstream tunnel agent).
+- Tests: `cargo test -p auto-https-proxy`.
+
+Not wired into `run.sh`: it is a public-exposure edge, while the local server
+keeps serving plain HTTP on :8003. Point a route's upstream at the server when
+you want it in front.
