@@ -40,7 +40,7 @@ STOPPED_SERVICES=()
 PROBE="$ROOT/scripts/parity_probe.py"
 PROMPTS="$ROOT/prompts/parity_prompts.txt"
 BIN_SERVER="$ROOT/llama.cpp/build/bin/llama-server"
-M="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+M="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 DRAFT="$HOME/repo/sophia/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
 
 log() { echo "[parity] $(date +%H:%M:%S) $*"; }

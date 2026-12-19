@@ -5,8 +5,8 @@ BIN="$ROOT/llama.cpp/build/bin/llama-bench"
 LOGDIR="$ROOT/logs"
 RESDIR="$ROOT/results"
 mkdir -p "$LOGDIR" "$RESDIR"
-MODEL_IQ4="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-MODEL_IQ3="$ROOT/models/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+MODEL_IQ4="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+MODEL_IQ3="$ROOT/../models/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
 THREADS=8; NGL=999; B=2048; UB=512
 
 run_plain() {

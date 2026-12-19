@@ -39,7 +39,7 @@ PORT=8085
 REF_URL="http://127.0.0.1:8003"
 PROBE="$ROOT/scripts/parity_probe.py"
 BIN_SERVER="$ROOT/llama.cpp/build/bin/llama-server"
-M="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+M="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 KV8="-ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0"   # window-7 plain-floor config
 # Reference-server binary/config come from scripts/ref_env.sh (local, gitignored;
 # template: ref_env.sh.example). One-off override: REF_DIR=... REF_BIN=... \

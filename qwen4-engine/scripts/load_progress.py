@@ -25,7 +25,6 @@ pid = int(sys.argv[2])
 sse_url = "http://127.0.0.1:{}/models/sse".format(port)
 health_url = "http://127.0.0.1:{}/health".format(port)
 t0 = time.time()
-t_last_event = t0
 
 
 def alive():
@@ -65,6 +64,9 @@ def connect():
 
 
 def main():
+    # local to main: the loop below assigns it, so a module-level name would be
+    # an UnboundLocalError on the first read (before any SSE event arrives)
+    t_last_event = time.time()
     conn = connect()
     if conn is None:
         return

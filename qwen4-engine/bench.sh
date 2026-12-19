@@ -64,10 +64,10 @@ bench_matrix(){
       run_case "${tag}.${ptag}.c${ctx}.mtp.d${d}" "$model" "$prompt" "$ctx" mtp "$d" 0 || true
     done
     # DFlash2 (only if drafter is gguf or supported)
-    if [ -f "$ROOT/models/DFlash2-qwen4.gguf" ]; then
-      run_case "${tag}.${ptag}.c${ctx}.dflash2" "$model" "$prompt" "$ctx" dflash2 8 0 "--drafter $ROOT/models/DFlash2-qwen4.gguf" || true
+    if [ -f "$ROOT/../models/DFlash2-qwen4.gguf" ]; then
+      run_case "${tag}.${ptag}.c${ctx}.dflash2" "$model" "$prompt" "$ctx" dflash2 8 0 "--drafter $ROOT/../models/DFlash2-qwen4.gguf" || true
     else
-      log "SKIP dflash2: no GGUF drafter at $ROOT/models/DFlash2-qwen4.gguf (source is safetensors; conversion/support not verified)"
+      log "SKIP dflash2: no GGUF drafter at $ROOT/../models/DFlash2-qwen4.gguf (source is safetensors; conversion/support not verified)"
     fi
   done
 }
@@ -96,8 +96,8 @@ main(){
   log "Tiny-random qwen4exp GGUF load test (CPU) is separate: scripts/test_tiny.sh"
 
   # real benchmarks (require model files present)
-  local iq4="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
-  local iq3="$ROOT/models/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
+  local iq4="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+  local iq3="$ROOT/../models/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
   local prompt_chat="$ROOT/prompts/long_8k.txt"  # used as base; per-ctx prompts selected below
 
   if [ -f "$iq4" ]; then

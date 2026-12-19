@@ -9,7 +9,7 @@ import numpy as np
 sys.path.insert(0, '/home/oliverbob/repo/njn/qwen4-engine/llama.cpp/gguf-py')
 from gguf import GGUFReader
 
-GGUF = '/home/oliverbob/repo/njn/qwen4-engine/models/DFlash2-qwen4.gguf'
+GGUF = '/home/oliverbob/repo/njn/models/DFlash2-qwen4.gguf'
 ST   = '/home/oliverbob/repo/sophia/Qwen4-35B-A3B/DFlash2/model.safetensors'
 
 r = GGUFReader(GGUF)

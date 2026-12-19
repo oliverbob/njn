@@ -52,7 +52,7 @@ def post_completion(port, payload, timeout=600):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model",
-                    default=str(ROOT / "models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
+                    default=str(ROOT.parent / "models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"))
     ap.add_argument("--ctx", type=int, default=4096)
     ap.add_argument("--cpu-moe", action="store_true",
                     help="keep MoE expert weights in system RAM (coexist with "

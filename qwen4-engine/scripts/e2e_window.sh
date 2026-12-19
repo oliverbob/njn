@@ -39,7 +39,7 @@ if [ "${free:-0}" -lt 21000 ]; then
   echo "[window] ABORT bench: not enough free VRAM (${free:-?} < 21000); restarting the reference server and exiting"
 else
   BIN="$PWD/llama.cpp/build/bin/llama-cli"
-  M="$PWD/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+  M="$PWD/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
   DRAFT="$HOME/repo/sophia/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
   P="$PWD/prompts/long_8k.txt"
   KV16="-ctk f16 -ctv f16"

@@ -1,0 +1,105 @@
+#pragma once
+
+#include "serve/openai.h"
+#include "text/chat.h"
+
+#include <atomic>
+#include <cstdint>
+#include <exception>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+
+namespace httplib {
+struct DataSink;
+struct Request;
+struct Response;
+}  // namespace httplib
+
+namespace seppia::serve {
+
+enum class ApiProtocol {
+    chat_completions,
+    anthropic_messages,
+    openai_responses,
+};
+
+struct ClientDisconnected final : std::exception {
+    const char* what() const noexcept override { return "client disconnected"; }
+};
+
+struct SseSink {
+    virtual ~SseSink() = default;
+    virtual void write(std::string_view payload) = 0;
+};
+
+class SseTransport final : public SseSink {
+  public:
+    SseTransport(httplib::DataSink& sink, std::atomic<bool>& cancelled);
+    void write(std::string_view payload) override;
+    bool poll();
+    void event(std::string_view name, const Json& payload);
+
+  private:
+    httplib::DataSink& sink_;
+    std::atomic<bool>& cancelled_;
+    Clock::time_point last_write_;
+};
+
+bool parse_json_body(const httplib::Request& req, httplib::Response& res, ApiProtocol protocol,
+                     Json& out);
+
+class SseWriter {
+  public:
+    virtual ~SseWriter() = default;
+    virtual void write_delta(const text::Delta& delta, int output_tokens) = 0;
+    virtual void finish(const std::optional<std::string>& finish_reason,
+                        const std::optional<std::string>& stop_sequence, int output_tokens,
+                        int cached_tokens = 0, int reasoning_tokens = 0,
+                        const std::optional<GenerateStats>& timings = std::nullopt) = 0;
+    virtual void fail(std::string_view message, int output_tokens) = 0;
+};
+
+const std::string* str_at(const Json& obj, const char* key);
+std::string flatten_text_blocks(const Json& content, const char* param);
+Json make_function_tool(const Json& t, const char* schema_key, const char* param);
+Json make_named_tool_choice(std::string_view name);
+void flush_pending_assistant(Json& pending_calls, Json& out_messages);
+
+std::string sse_frame(std::string_view payload);
+std::string sse_event_frame(std::string_view event, const Json& payload);
+
+Json anthropic_to_chat_body(const Json& body, bool require_max_tokens = true);
+Json responses_to_chat_body(const Json& body);
+
+std::string anthropic_stop_reason(const std::optional<std::string>& finish_reason,
+                                  bool has_stop_sequence = false);
+Json anthropic_message_json(std::string_view id, std::string_view model_id,
+                            const text::Completion& result, int input_tokens,
+                            int output_tokens, int cached_tokens = 0);
+Json anthropic_error_body(int status, std::string_view message);
+
+Json responses_object_json(std::string_view id, int64_t created, std::string_view model_id,
+                           const text::Completion& result, int input_tokens,
+                           int output_tokens, std::string_view status = "completed",
+                           int cached_tokens = 0);
+
+Json protocol_error_body(ApiProtocol protocol, int status, std::string_view message,
+                         const std::optional<std::string>& param = std::nullopt);
+Json protocol_completion_json(ApiProtocol protocol, std::string_view id, int64_t created,
+                              std::string_view model_id, const text::Completion& result,
+                              int input_tokens, int output_tokens, int cached_tokens = 0,
+                              const std::optional<GenerateStats>& timings = std::nullopt);
+
+std::unique_ptr<SseWriter> make_anthropic_sse_writer(SseSink& sink, std::string_view job_id,
+                                                     std::string_view model_id, int input_tokens);
+std::unique_ptr<SseWriter> make_responses_sse_writer(SseSink& sink, std::string_view job_id,
+                                                     int64_t created, std::string_view model_id,
+                                                     int input_tokens);
+std::unique_ptr<SseWriter> make_sse_writer(ApiProtocol protocol, SseSink& sink,
+                                           std::string_view job_id, int64_t created,
+                                           std::string_view model_id, int input_tokens,
+                                           bool include_usage);
+
+}  // namespace seppia::serve

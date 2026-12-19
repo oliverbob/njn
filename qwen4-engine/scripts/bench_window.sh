@@ -92,7 +92,7 @@ log "phase 0 result: free=$(free_mib) MiB (need >= $REQUIRED_FREE)"
 
 # ---- phase 2: bench matrix ---------------------------------------------------
 BIN="$ROOT/llama.cpp/build/bin/llama-cli"
-M="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+M="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 DRAFT="$HOME/repo/sophia/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
 P="$ROOT/prompts/long_8k.txt"
 KV16="-ctk f16 -ctv f16"
@@ -111,7 +111,7 @@ run_cfg() { # run_cfg <name> <llama-cli args...>
       log "WARN: free VRAM dropped to $(free_mib) MiB mid-window; reclaiming"
       stop_ref_server
     fi
-    if timeout 900 "$BIN" -m "$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" \
+    if timeout 900 "$BIN" -m "$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" \
         -ngl 999 -t 8 -c 8192 -n 256 --temp 0 --seed 3407 \
         -p "$(cat "$ROOT/prompts/long_8k.txt")" --single-turn --no-display-prompt \
         "$@" > "$out" 2>&1; then rc=0; break; else rc=$?; fi

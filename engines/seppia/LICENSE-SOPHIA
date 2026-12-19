@@ -1,0 +1,137 @@
+Sophia Business License, Version 1.0 ("SBL-1.0")
+
+Copyright © 2026 Bob Reyes | Datu Gyud. All rights reserved.
+
+Licensor:   Bob Reyes | Datu Gyud ("Licensor")
+Contact:    gintocorp@gmail.com
+
+This Sophia Business License (the "License") applies to the Licensed Work
+defined below. By copying, modifying, or using the Licensed Work, You
+accept this License. If You do not accept it, do not use the Licensed Work.
+
+--------------------------------------------------------------------------------
+1. Definitions
+
+"You" / "Your" means the individual or legal entity exercising rights under
+this License.
+
+"Affiliate" means any entity that directly or indirectly controls, is
+controlled by, or is under common control with You, where "control" means
+ownership of more than 50% of outstanding shares or voting power.
+
+"Total Finances" means the highest of: (i) trailing twelve-month (TTM) or
+most recent fiscal year gross revenue; (ii) total cumulative external funding
+raised (including equity, convertible instruments, debt, and grants); or
+(iii) annual operating budget — calculated on a consolidated basis across You
+and all Your Affiliates.
+
+"Production Use" means any use of the Licensed Work other than for personal,
+study, experimentation, development, testing, or academic or non-profit
+research purposes.
+
+--------------------------------------------------------------------------------
+2. Licensed Work
+
+"Licensed Work" means the Sophia CLI Tools: the `sophia_harness` program
+(source: tools/harness.cpp) and the `sophia` program
+(source: tools/sophia_code.cpp), together with any modifications, derivative
+works, and build artifacts of those source files.
+
+This License does NOT apply to the Seppia inference engine or any other
+component of this repository, which remains governed by its own license (see
+the top-level LICENSE). Nothing in this License grants rights in any
+third-party material.
+
+--------------------------------------------------------------------------------
+3. Grant
+
+Subject to the terms of this License, Licensor grants You a worldwide,
+royalty-free, non-exclusive, non-transferable right to:
+
+  (a) copy and use the Licensed Work for any purpose other than Production
+      Use;
+  (b) modify the Licensed Work and create derivative works thereof;
+  (c) redistribute copies of the Licensed Work and such derivative works,
+      provided that You conspicuously display this License on each copy and
+      pass it forward unmodified;
+
+and, for Production Use, solely as permitted by the Additional Use Grant in
+Section 4.
+
+--------------------------------------------------------------------------------
+4. Additional Use Grant
+
+You may make Production Use of the Licensed Work without a commercial license,
+provided that all of the following conditions are met:
+
+  1. Eligibility: You are either:
+     (a) an individual using the Licensed Work for personal or non-commercial
+         purposes;
+     (b) an accredited academic or non-profit research institution using the
+         Licensed Work strictly for non-commercial research or education; or
+     (c) an individual (acting as a sole proprietor or commercial operator)
+         or a legal entity whose Total Finances are strictly less than
+         USD $1,000,000 (or equivalent in another currency).
+
+  2. Exclusions: This grant does not include:
+     (a) using the Licensed Work in Production on behalf of, or to provide
+         white-label or managed hosting for, any third-party entity whose Total
+         Finances equal or exceed USD $1,000,000 unless that entity holds a
+         valid Commercial License from Licensor; or
+     (b) offering the Licensed Work primarily as a standalone, general-purpose
+         hosted service to third parties in direct competition with Licensor's
+         hosted services (embedding the Licensed Work as an internal component
+         of Your own end-user application or product is permitted).
+
+  3. Growth Grace Period: If Your Total Finances reach or exceed
+     USD $1,000,000 during authorized Production Use, You have sixty (60)
+     calendar days to either obtain a Commercial License from Licensor
+     (gintocorp@gmail.com) or cease Production Use.
+
+  4. No Liability: The foregoing grant is conditioned on Licensor having no
+     liability to You in any way, including for any direct, indirect, general,
+     special, incidental, or consequential damages arising out of Your use of
+     the Licensed Work.
+
+--------------------------------------------------------------------------------
+5. Change Date and Change License
+
+The Change Date for this version of the Licensed Work is four (4) years from
+the date of its first public distribution (for this release: 2030-12-14).
+
+On the Change Date, Licensor grants You the right to use, copy, modify, and
+redistribute that version of the Licensed Work under the terms of the Apache
+License, Version 2.0, and the rights granted under this License terminate and
+are replaced by that grant. Rights granted to You before the Change Date
+survive for that version.
+
+--------------------------------------------------------------------------------
+6. Termination
+
+Any use of the Licensed Work in violation of this License automatically
+terminates Your rights under this License for the current and all other
+versions of the Licensed Work.
+
+--------------------------------------------------------------------------------
+7. No Trademark Rights
+
+This License does not grant You any right to use Licensor's trade names,
+trademarks, service marks, or logos, except as required for reasonable and
+customary use in describing the origin of the Licensed Work.
+
+--------------------------------------------------------------------------------
+8. Disclaimer of Warranty and Limitation of Liability
+
+TO THE EXTENT PERMITTED BY APPLICABLE LAW, THE LICENSED WORK IS PROVIDED
+"AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING WITHOUT
+LIMITATION THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR
+PURPOSE, AND NON-INFRINGEMENT. LICENSOR SHALL NOT BE LIABLE FOR ANY DIRECT,
+INDIRECT, GENERAL, SPECIAL, INCIDENTAL, OR CONSEQUENTIAL DAMAGES ARISING OUT
+OF OR IN CONNECTION WITH THE LICENSED WORK OR THE USE OR OTHER DEALINGS IN
+THE LICENSED WORK.
+
+--------------------------------------------------------------------------------
+9. No Support Obligation
+
+Licensor has no obligation to provide maintenance, support, updates, or any
+other services with respect to the Licensed Work.

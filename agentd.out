@@ -1,0 +1,2 @@
+[agentd] agentd on http://127.0.0.1:8902 (backend http://127.0.0.1:8901, ui /home/oliverbob/repo/njn/web, workspace /tmp/opencode/subagent-smoke/ws)
+[agentd] tool=task ok=1 out_bytes=35

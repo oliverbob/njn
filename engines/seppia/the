@@ -1,0 +1,2 @@
+usage: seppia serve [MODEL] [options]
+seppia serve: error: unrecognized arguments: reference server.manual.log

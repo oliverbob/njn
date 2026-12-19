@@ -4,11 +4,12 @@
 # Stops the reference server, waits for its VRAM to drain, then serves Qwen4-35B-A3B
 # (UD-IQ4_XS) with -ngl 999 on PORT for manual testing.
 #
-# Usage:   ./scripts/fullvram_serve.sh [plain|mtp3|df2|stop]
+# Usage:   ./scripts/fullvram_serve.sh [plain|mtp3|df2|hybrid|stop]
 #            mtp3 (default)  MTP speculative decoding, n-max 3   (~227 tok/s)
 #            plain           no speculation                      (~151 tok/s)
 #            stop            kill the server on $PORT and exit
 #            df2             DFlash2 drafter, n-max 7            (~164 tok/s parity; the reference drafts 7/block)
+#            hybrid          MTP drafts first, DFlash2 covers the rounds MTP skips
 # Env:     PORT=8081  CTX=8192  AIMD=1  CHAIN=1  CORPUS=<path>   (df2 mode knobs)
 #          COMBO=1     (mtp3 mode: serving-knob pack, see below)
 #
@@ -16,13 +17,18 @@
 set -uo pipefail
 
 MODE="${1:-mtp3}"
-case "$MODE" in plain|mtp3|df2|stop) ;; *) echo "usage: $0 [plain|mtp3|df2|stop]"; exit 2 ;; esac
+case "$MODE" in plain|mtp3|df2|hybrid|stop) ;; *) echo "usage: $0 [plain|mtp3|df2|hybrid|stop]"; exit 2 ;; esac
 PORT="${PORT:-8081}"
 # agentd (tools/agentd.py) owns the public $PORT: it serves the web UI, proxies
 # OpenAI traffic, and runs the /v1/agent tool loop. llama-server itself binds
 # the internal backend port below (run.sh sets PORT=8003 for the clients).
 BACKEND_PORT="${BACKEND_PORT:-8082}"
 CTX="${CTX:-8192}"
+# CPU threads for the engine (off|single -> 1). SLOTS = concurrent connections
+# sharing ONE VRAM-resident model (llama-server --parallel); KV is per-slot, the
+# weights are loaded once and shared.
+THREADS="${THREADS:-8}"
+SLOTS="${SLOTS:-1}"
 # reference-parity KV tuning: their 4090 config runs --quant kv=seal2,draft=int8.
 # llama.cpp has no seal2, and fp8 KV is NOT supported for arch qwen4exp
 # (context creation fails), so the closest match is q8_0 on target+draft -
@@ -32,6 +38,22 @@ KVFLAGS="${KVFLAGS:--ctk q8_0 -ctv q8_0 -ctkd q8_0 -ctvd q8_0}"
 # concurrent-stream graph: overlap independent ops on up to 8 streams.
 # Measured +9.7% decode / +43% prefill (2026-12-17). Override with GGML_CUDA_GRAPH_OPT=0.
 export GGML_CUDA_GRAPH_OPT="${GGML_CUDA_GRAPH_OPT:-1}"
+# grow-on-demand KV mapping via CUDA VMM: reserve the -c VA range at load, map
+# physical pages as cells fill (kv-grow log lines). NJN_KV_VMM=0 restores eager
+# full allocation. NJN_KV_VMM_INIT sizes the initially mapped window (tokens).
+# NOTE: VMM grow-on-demand is incompatible with --parallel > 1 — illegal memory
+# access at warmup (isolated 2026-12-19, logs/iso_slots.20261219-010635.*:
+# slots=4+VMM crashes, slots=4 without VMM passes, slots=1+VMM passes).
+# Auto-off when SLOTS>1 unless explicitly set; eager KV at 32K ctx ~360 MB.
+_slots_v="${SLOTS:-1}"
+case "$_slots_v" in ''|*[!0-9]*) _slots_v=1 ;; esac
+if [ "$_slots_v" -gt 1 ] && [ -z "${NJN_KV_VMM:-}" ]; then
+  export NJN_KV_VMM=0
+  echo "[fullvram] SLOTS=$_slots_v > 1: NJN_KV_VMM auto-disabled (VMM x parallel-slot crash); eager KV allocation"
+else
+  export NJN_KV_VMM="${NJN_KV_VMM:-1}"
+fi
+export NJN_KV_VMM_INIT="${NJN_KV_VMM_INIT:-16384}"
 
 # ---- stop mode: kill whatever is serving on $PORT/$BACKEND_PORT, touch nothing else ----
 if [ "$MODE" = stop ]; then
@@ -55,19 +77,147 @@ fi
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 SOPHIA="${SOPHIA:-$HOME/repo/sophia}"
-DRAFT="$SOPHIA/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
+# drafter weights: repo-local copy (gitignored models/), sophia tree as fallback
+DRAFT="$ROOT/../models/DFlash2-qwen4.gguf"
+[ -f "$DRAFT" ] || DRAFT="$SOPHIA/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf"
 
-# sophia web UI: mount the repo's web/ dir at / so the server serves sophia's
-# UI instead of llama.cpp's built-in chat UI (--path replaces the embedded UI;
-# see tools/server/server-http.cpp: public_path mount point). Override with
-# UI_DIR=/some/dir. Falls back to the built-in UI if web/index.html is missing.
+# sophia web UI: agentd serves the repo's web/ dir on the public $PORT (with
+# /v1/agent). Mounting it into llama-server as well (--path) used to put a
+# degraded copy of the UI on :$BACKEND_PORT — no /v1/agent there, so the UI
+# hides its agent controls and looks like "agent mode is gone". The engine is
+# API-only by default now; opt back into serving the UI from it with SERVE_UI=1
+# (UI_DIR=/some/dir overrides the directory).
 UI_DIR="${UI_DIR:-$ROOT/../web}"
 UI_ARGS=()
-if [ -f "$UI_DIR/index.html" ]; then
-  UI_ARGS=(--path "$UI_DIR")
-else
-  echo "[fullvram] WARN: no $UI_DIR/index.html — using the built-in llama.cpp UI"
+if [ "${SERVE_UI:-0}" = 1 ]; then
+  if [ -f "$UI_DIR/index.html" ]; then
+    UI_ARGS=(--path "$UI_DIR")
+  else
+    echo "[fullvram] WARN: SERVE_UI=1 but no $UI_DIR/index.html — using the built-in llama.cpp UI"
+  fi
 fi
+
+# ---- 0. freeze the reference keepalive loop ---------------------------------
+# The reference stack is babysat by a bash loop (the parent of the seppia
+# process) that restarts seppia within ~60s of it dying. If it fires while we
+# are starting, seppia re-grabs :$PORT (agentd dies with EADDRINUSE -> no web
+# UI / /v1/agent on the public port) and ~19 GiB of VRAM (OOMs the engine or
+# forces the n-cpu-moe degraded tier). Freeze the loop before touching seppia;
+# the EXIT trap below resumes it, so seppia comes back when we stop.
+KEEPALIVE_PIDS=()
+SEPPIA_WAS_UP=0
+freeze_keepalive() {
+  local spids pid p pcmd st b cwd
+  spids=$(pgrep -x seppia 2>/dev/null || true)
+  if [ -n "$spids" ]; then
+    SEPPIA_WAS_UP=1
+    for pid in $spids; do
+      p=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+      [ -n "$p" ] || continue
+      pcmd=$(ps -o cmd= -p "$p" 2>/dev/null || true)
+      case "$pcmd" in
+        *bash*) ;;
+        *) echo "[fullvram] note: seppia $pid parent is not bash ('$pcmd'); not freezing"; continue ;;
+      esac
+      [ "$p" = "$$" ] && continue
+      st=$(ps -o stat= -p "$p" 2>/dev/null | tr -d ' ')
+      case "$st" in T*) continue ;; esac  # already frozen
+      if kill -STOP "$p" 2>/dev/null; then
+        KEEPALIVE_PIDS+=("$p")
+        echo "[fullvram] froze keepalive bash $p (parent of seppia $pid); manual unfreeze: kill -CONT $p"
+      fi
+    done
+  else
+    # seppia momentarily down (loop between restarts): find the loop by cwd
+    for b in $(pgrep -x bash 2>/dev/null || true); do
+      [ "$b" = "$$" ] && continue
+      cwd=$(readlink "/proc/$b/cwd" 2>/dev/null || true)
+      [ "$cwd" = "$SOPHIA" ] || continue
+      st=$(ps -o stat= -p "$b" 2>/dev/null | tr -d ' ')
+      case "$st" in ''|T*) continue ;; esac
+      if kill -STOP "$b" 2>/dev/null; then
+        KEEPALIVE_PIDS+=("$b")
+        echo "[fullvram] froze suspected keepalive bash $b (cwd $SOPHIA); manual unfreeze: kill -CONT $b"
+      fi
+    done
+  fi
+}
+resume_keepalive() {
+  local p had_loop=0
+  [ ${#KEEPALIVE_PIDS[@]} -gt 0 ] && had_loop=1
+  for p in ${KEEPALIVE_PIDS[@]+"${KEEPALIVE_PIDS[@]}"}; do
+    kill -CONT "$p" 2>/dev/null && echo "[fullvram] resumed keepalive bash $p (seppia will restart)"
+  done
+  KEEPALIVE_PIDS=()
+  KEEPALIVE_RESUMED=$had_loop
+}
+manual_start_reference() {
+  pgrep -x seppia >/dev/null 2>&1 && { echo "[fullvram] reference already back"; return 0; }
+  echo "[fullvram] reference not back on its own; manual start"
+  mkdir -p "$ROOT/logs"
+  ( cd "$SOPHIA" && EXTRA_ARGS="--vram-budget 18gb" \
+      setsid nohup ./run.sh >> "$ROOT/logs/seppia_recover.$(date +%Y%m%d-%H%M%S).log" 2>&1 </dev/null & )
+}
+# seppia recovery (mirrors night_window.sh restore): if seppia was up when we
+# started, make sure it is up when we exit — the resumed keepalive loop
+# restarts it within ~60s; if there was no loop (manual start), start it here.
+restore_reference() {
+  [ "${SEPPIA_WAS_UP:-0}" = 1 ] || return 0
+  if [ "${KEEPALIVE_RESUMED:-0}" != 1 ]; then
+    manual_start_reference
+    return 0
+  fi
+  local i
+  for i in $(seq 1 18); do   # up to 90s for a loop-driven restart
+    pgrep -x seppia >/dev/null 2>&1 && { echo "[fullvram] reference server is back"; return 0; }
+    sleep 5
+  done
+  manual_start_reference
+}
+freeze_keepalive
+
+# ---- 0a2. yield the njn seppia watchdog ---------------------------------------
+# seppia_keepalive.sh (systemd --user) restarts seppia whenever it is down; it
+# only yields on its pause flag or a live bench lock. Claim the bench lock with
+# this script's PID so the watchdog does not restart seppia into our VRAM budget
+# while the engine loads (this raced an OOM on 2026-12-18). The EXIT trap below
+# removes it; if we are SIGKILLed the lock goes stale and the watchdog resumes.
+BENCH_LOCK=/tmp/njn_seppia_bench.lock
+echo $$ > "$BENCH_LOCK"
+release_bench_lock() { [ "$(cat "$BENCH_LOCK" 2>/dev/null)" = "$$" ] && rm -f "$BENCH_LOCK"; }
+
+# ---- 0b. evict co-tenant VRAM services (restored on exit) --------------------
+# Full offload needs >= VRAM_GATE_MIB (~21.9 GiB) free; co-tenant services like
+# sdxs-api (studio, ~1.6 GiB) push free below the gate and force the slow
+# --n-cpu-moe tier. Stop them for the duration (night_window.sh does the same);
+# the EXIT trap restarts whatever we stopped. Override/disable: NJN_CO_TENANTS="".
+CO_TENANTS="${NJN_CO_TENANTS:-sdxs-api.service wangp.service}"
+STOPPED_SERVICES=()
+evict_co_tenants() {
+  local svc
+  for svc in $CO_TENANTS; do
+    if [ "$(systemctl --user is-active "$svc" 2>/dev/null)" = active ]; then
+      if systemctl --user stop "$svc" 2>/dev/null; then
+        STOPPED_SERVICES+=("$svc")
+        echo "[fullvram] stopped co-tenant $svc (VRAM); will restart on exit"
+      fi
+    fi
+  done
+}
+restore_co_tenants() {
+  local svc
+  for svc in ${STOPPED_SERVICES[@]+"${STOPPED_SERVICES[@]}"}; do
+    systemctl --user start "$svc" 2>/dev/null && echo "[fullvram] restarted co-tenant $svc"
+  done
+  STOPPED_SERVICES=()
+}
+evict_co_tenants
+
+# cleanup on EVERY exit path (normal stop, INT/TERM, VRAM-gate failure):
+# engine first, then co-tenants back, then unfreeze the keepalive and make
+# sure seppia is running again (loop-driven restart or manual start).
+trap 'kill "${SRV_PID:-}" 2>/dev/null; kill "${AGENT_PID:-}" 2>/dev/null; kill "${COL_PID:-}" 2>/dev/null; restore_co_tenants; resume_keepalive; restore_reference; release_bench_lock; true' EXIT
+trap 'exit 130' INT TERM
 
 # ---- 1. stop the reference server (we take over its port/model slot) ----
 echo "[fullvram] stopping the reference server..."
@@ -197,7 +347,9 @@ case "$MODE" in
   # COMBO=1 adds the serving-knob pack: +12.6% vs plain mtp3 at 256 tok on the
   # 20-prompt agent suite (229.4 vs 203.9, windows 5+7); neutral at 512 tok
   # (-1.3%) -> opt-in, not default (re-confirmed 2026-12-17).
-  mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max 3 --spec-draft-p-min 0.10)
+  # MTP_NMAX / MTP_PMIN override draft depth / acceptance threshold for manual
+  # sweeps; defaults are the measured-best at 8k ctx (depth 3, p-min 0.10).
+  mtp3) SPEC=(--spec-type draft-mtp --spec-draft-n-max "${MTP_NMAX:-3}" --spec-draft-p-min "${MTP_PMIN:-0.10}")
         [ "${COMBO:-0}" = 1 ] && SPEC+=(--moe-cache-mib 2048 -b 4096 -ub 1024 --poll 100 --poll-draft 1) ;;
   # the reference engine dflash2 block_size 8 -> 7 draft tokens; n4 measured best for df2
   # AIMD=1 adds --spec-draft-aimd: draft length adapts per round from measured
@@ -209,6 +361,10 @@ case "$MODE" in
         SPEC=(--spec-type "$SPEC_TYPE" --model-draft "$DRAFT" --spec-draft-n-max 4 --spec-draft-p-min 0.10)
         [ "${AIMD:-0}" = 1 ] && SPEC+=(--spec-draft-aimd)
         [ -n "${CORPUS:-}" ] && SPEC+=(--spec-corpus "$CORPUS") ;;
+  # hybrid: both neural drafters active in one chain. MTP (measured best at depth 3)
+  # drafts first; when it stops early (p-min cutoff) DFlash2 covers the round instead
+  # of falling back to a plain decode. n-max applies to both; 3 favors the MTP primary.
+  hybrid) SPEC=(--spec-type draft-mtp,draft-dflash2 --model-draft "$DRAFT" --spec-draft-n-max "${HYBRID_NMAX:-3}" --spec-draft-p-min "${MTP_PMIN:-0.10}") ;;
 esac
 # extra spec-decode tuning, e.g. SPEC_EXTRA="--spec-draft-p-min 0.05 --spec-draft-p-min 1"
 [ -n "${SPEC_EXTRA:-}" ] && SPEC+=(${SPEC_EXTRA})
@@ -217,20 +373,24 @@ esac
 # (override with MMPROJ=<path> or MMPROJ=none to disable)
 MMPROJ="${MMPROJ-}"
 if [ -z "$MMPROJ" ] && [ "$MMPROJ" != none ]; then
-  for c in models/UD-IQ4_XS/mmproj*.gguf; do
+  for c in ../models/UD-IQ4_XS/mmproj*.gguf; do
     [ -f "$c" ] && MMPROJ="$c" && break
   done
 fi
 
-echo "[fullvram] serving Qwen4-35B-A3B UD-IQ4_XS full-VRAM (mode=$MODE): engine on :$BACKEND_PORT, agent gateway + UI on :$PORT"
+echo "[fullvram] serving Qwen4-35B-A3B UD-IQ4_XS full-VRAM (mode=$MODE): engine on :$BACKEND_PORT (internal API), agent gateway + UI on :$PORT"
+echo "[fullvram] kv: grow-on-demand VMM=$NJN_KV_VMM init=$NJN_KV_VMM_INIT ctx=$CTX"
 echo "[fullvram] Ctrl-C stops the server."
 
 # telemetry: keep the sophia HUD's /v1/stats fresh (static file under the
 # mounted web/ dir; the UI polls it same-origin every second). It polls the
-# engine's /props + /slots, so point it at the backend port.
+# engine's /props + /slots, so point it at the backend port. has_vision comes
+# from whether an mmproj was loaded (the UI shows its image-attach chip on it).
 COL_KIND=none
-case "$MODE" in df2) COL_KIND=dflash2 ;; mtp3) COL_KIND=mtp ;; esac
-"$ROOT/scripts/stats_collector.sh" "$UI_DIR/v1/stats" "$BACKEND_PORT" "$COL_KIND" &
+case "$MODE" in df2) COL_KIND=dflash2 ;; mtp3|hybrid) COL_KIND=mtp ;; esac
+COL_HAS_VISION=0
+if [ -n "$MMPROJ" ] && [ "$MMPROJ" != none ]; then COL_HAS_VISION=1; fi
+"$ROOT/scripts/stats_collector.sh" "$UI_DIR/v1/stats" "$BACKEND_PORT" "$COL_KIND" "$COL_HAS_VISION" &
 COL_PID=$!
 
 mkdir -p "$ROOT/logs"
@@ -241,8 +401,9 @@ echo "[fullvram] server log: $SRV_LOG"
 # free_port and bind (e.g. the reference engine relaunched from another terminal)
 SRV_PID=""
 AGENT_PID=""
-trap 'kill "$SRV_PID" "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null; exit 130' INT TERM
-trap 'kill "$AGENT_PID" 2>/dev/null; [ -n "${COL_PID:-}" ] && kill "$COL_PID" 2>/dev/null' EXIT
+# EXIT/INT/TERM cleanup (kill children + resume the frozen keepalive) is
+# installed by the freeze_keepalive block near the top, so early-exit paths
+# (VRAM gate failures etc.) also resume the reference keepalive.
 # Race guard: the tier above can go stale within seconds if another process
 # grabs VRAM (e.g. a reference-server restart overlapping the model load).
 # Recompute right before launching so K matches current reality.
@@ -261,10 +422,19 @@ if [ -n "${SOLVER_EXTRA:-}" ]; then
 fi
 
 attempt=1
+case "$THREADS" in
+  off|OFF|single|0) ENG_THREADS=1 ;;
+  ''|*[!0-9]*) echo "[fullvram] bad THREADS '$THREADS', falling back to 8"; ENG_THREADS=8 ;;
+  *) ENG_THREADS="$THREADS" ;;
+esac
+case "$SLOTS" in
+  ''|*[!0-9]*|0) SLOTS=1 ;;
+esac
+echo "[fullvram] threads=$ENG_THREADS slots=$SLOTS (one VRAM-resident model, $SLOTS connections share it)"
 while :; do
   ./llama.cpp/build/bin/llama-server \
-    -m models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
-    -ngl 999 -t 8 -c "$CTX" --parallel 1 \
+    -m ../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf \
+    -ngl 999 -t "$ENG_THREADS" --threads-batch "$ENG_THREADS" -c "$CTX" --parallel "$SLOTS" \
     ${KVFLAGS} \
     ${EXTRA_ARGS} \
     ${MMPROJ:+--mmproj "$MMPROJ"} \
@@ -293,12 +463,49 @@ fi
 # ---- agent gateway: owns the public $PORT (web UI + /v1/agent tool loop),
 # proxies OpenAI traffic to the engine on $BACKEND_PORT ----
 AGENTD="$ROOT/../tools/agentd.py"
-if [ -f "$AGENTD" ]; then
+port_holders() {
+  ss -ltnp "sport = :$PORT" 2>/dev/null | grep -oE 'pid=[0-9]+' | cut -d= -f2 | sort -u
+}
+start_agentd() {
   AGENTD_PORT="$PORT" BACKEND_URL="http://127.0.0.1:$BACKEND_PORT" \
   UI_DIR="$UI_DIR" AGENT_WORKSPACE="${AGENT_WORKSPACE:-$ROOT/..}" \
   python3 "$AGENTD" &
   AGENT_PID=$!
+}
+if [ -f "$AGENTD" ]; then
+  # race guard: a reference restart can re-grab :$PORT during the engine load
+  # window (happened 2026-12-18: agentd died with EADDRINUSE -> no UI on
+  # :$PORT). agentd itself retries the bind for ~90s (logging the holders);
+  # if it still cannot take the port, clear whatever holds it and relaunch —
+  # the reference must not win the public port.
+  _taken=$(port_holders)
+  if [ -n "$_taken" ]; then
+    echo "[fullvram] WARN: :$PORT taken during load (pids: $_taken) — clearing before agentd"
+    for _pid in $_taken; do kill "$_pid" 2>/dev/null || true; done
+    sleep 2
+  fi
+  start_agentd
   echo "[fullvram] agentd on :$PORT (workspace ${AGENT_WORKSPACE:-$ROOT/..})"
+  for round in 1 2 3; do
+    up=0
+    # agentd retries the bind on its own; wait it out, watching for the listen
+    while kill -0 "$AGENT_PID" 2>/dev/null; do
+      if ss -ltnp "sport = :$PORT" 2>/dev/null | grep -qE "pid=$AGENT_PID([^0-9]|$)"; then
+        up=1; break
+      fi
+      sleep 1
+    done
+    [ "$up" = 1 ] && break
+    _taken=$(port_holders)
+    echo "[fullvram] WARN: agentd could not take :$PORT (holders: ${_taken:-none}) — round $round/3"
+    if [ "$round" = 3 ]; then
+      echo "[fullvram] ERROR: agent gateway down — no UI and no /v1/agent on :$PORT" >&2
+      break
+    fi
+    for _pid in $_taken; do kill -9 "$_pid" 2>/dev/null || true; done
+    sleep 1
+    start_agentd
+  done
 else
   echo "[fullvram] WARN: $AGENTD missing — no /v1/agent, UI served by the engine only"
 fi

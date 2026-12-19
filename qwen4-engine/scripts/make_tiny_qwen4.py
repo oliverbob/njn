@@ -4,8 +4,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'llama.cpp', 'g
 from gguf import GGUFReader, GGUFWriter
 from gguf.constants import GGUFValueType
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else 'models/tiny-qwen4-moe.gguf'
-SRC = sys.argv[2] if len(sys.argv) > 2 else 'models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+OUT = sys.argv[1] if len(sys.argv) > 1 else '../models/tiny-qwen4-moe.gguf'
+SRC = sys.argv[2] if len(sys.argv) > 2 else '../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
 # small dims (must satisfy qwen4exp constraints)
 n_layer=4; n_embd=256; n_head=4; n_head_kv=2; head_k=16; head_v=16
 n_ff_exp=256; n_ff_shexp=256; n_expert=8; n_expert_used=2

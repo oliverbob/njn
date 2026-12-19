@@ -13,7 +13,7 @@ RES="$ROOT/results"; LOG="$ROOT/logs"
 mkdir -p "$RES" "$LOG"
 
 CTX="${*:-8192 32768}"
-MODEL="$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
+MODEL="$ROOT/../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 PROMPT_8K="$ROOT/prompts/long_8k.txt"
 PROMPT_32K="$ROOT/prompts/long_32k.txt"
 WARMUP=1; RUNS=3; TOKENS=512; THREADS=8; NGL=999; SEED=3407; TEMP=0

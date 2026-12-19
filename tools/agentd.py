@@ -8,7 +8,10 @@ Sits between the browser/CLI clients and the qwen4-engine llama-server:
     to the backend llama-server
   * implements POST /v1/agent — the SSE agent loop the web UI and sophia-rs
     speak: task in, turn/delta/tool_call/tool_result/done events out. Tool
-    calls are executed here, inside the workspace (file tools + bash).
+    calls are executed here, inside the workspace (file tools + bash). The
+    `task` tool spawns a subagent (fresh context, own tool budget, depth
+    cap) and reports its progress as sub_start/sub_delta/sub_turn/
+    sub_tool_call/sub_tool_result/sub_done events tagged with the call id.
 
 The protocol, tool set, system prompt and event names mirror the pattern in
 ~/repo/sophia (src/serve/agent.cpp + serve/http.cpp); budgets are scaled to
@@ -23,9 +26,12 @@ Env:
   AGENT_BASH              1/0, default 1
   AGENT_READ_ONLY         1/0, default 0 (plan mode)
   AGENT_MAX_TURNS         default 32
+  AGENT_SUBAGENT_DEPTH    nested spawn levels allowed, default 2
+  AGENT_SUBAGENT_TURNS    per-subagent turn cap, default 16
   AGENT_BASH_TIMEOUT      seconds, default 120
 """
 
+import errno
 import html as html_mod
 import http.client
 import json
@@ -58,6 +64,15 @@ AGENT_BASH = os.environ.get("AGENT_BASH", "1") not in ("0", "false", "no")
 AGENT_READ_ONLY = os.environ.get("AGENT_READ_ONLY", "0") in ("1", "true", "yes")
 AGENT_MAX_TURNS = int(os.environ.get("AGENT_MAX_TURNS", "32"))
 AGENT_BASH_TIMEOUT = int(os.environ.get("AGENT_BASH_TIMEOUT", "120"))
+# Subagents (the `task` tool): how deep nested spawns may go (opencode default: 2)
+# and the per-subagent turn cap, clamped to the parent's remaining budget.
+AGENT_SUBAGENT_DEPTH = int(os.environ.get("AGENT_SUBAGENT_DEPTH", "2"))
+AGENT_SUBAGENT_TURNS = int(os.environ.get("AGENT_SUBAGENT_TURNS", "16"))
+# The public port can be transiently held when the stack starts (the reference
+# server's keepalive re-grabs it mid-load, a stale process lingers, ...). Retry
+# the bind for this long instead of dying on the first EADDRINUSE; the launch
+# script also watches for this process and relaunches it if it gives up.
+AGENT_BIND_RETRY_SECS = int(os.environ.get("AGENT_BIND_RETRY_SECS", "90"))
 
 # ── budgets (scaled for the engine's context window; sophia ran 1M tokens) ──
 
@@ -527,7 +542,7 @@ def string_property(description):
     return {"type": "string", "description": description}
 
 
-def agent_tool_schemas(include_bash, read_only):
+def agent_tool_schemas(include_bash, read_only, allow_task=False):
     tools = [function_schema(
         "read_file", "Read a UTF-8 text file from the workspace. Returns a line window of the file.",
         {"type": "object",
@@ -591,6 +606,20 @@ def agent_tool_schemas(include_bash, read_only):
             {"type": "object",
              "properties": {"command": {"type": "string", "description": "Shell command to run."}},
              "required": ["command"], "additionalProperties": False}))
+    if allow_task:
+        tools.append(function_schema(
+            "task",
+            "Spawn a subagent to work on a self-contained task. The subagent runs with a fresh "
+            "context and its own tool budget; it cannot see this conversation and cannot talk to "
+            "the user. Include everything it needs (paths, constraints, expected output) in the "
+            "prompt. Use it for work that would flood this context: searches, bulk reads, "
+            "independent side tasks. Its final report comes back as the tool result.",
+            {"type": "object",
+             "properties": {"description": {"type": "string",
+                                            "description": "Short 3-5 word label for the task, shown to the user."},
+                            "prompt": {"type": "string",
+                                       "description": "The complete task for the subagent."}},
+             "required": ["description", "prompt"], "additionalProperties": False}))
     return tools
 
 
@@ -646,7 +675,7 @@ def agent_platform():
     return base + (" " + machine if machine and machine not in ("", "x86_64") else "")
 
 
-def agent_system_prompt(run, model_id):
+def agent_system_prompt(run, model_id, allow_task=False):
     prompt = ("You are Sophia agent, the coding agent built into the sophia-njn stack "
               "(qwen4-engine + agentd), a local LLM inference engine.\n")
     prompt += ("Identify yourself as \"Sophia Agent-%s\" when communicating with other agents.\n"
@@ -673,6 +702,8 @@ def agent_system_prompt(run, model_id):
         if run.bash:
             tool_list += ", bash"
         prompt += "- Tools: %s\n" % tool_list
+    if allow_task:
+        prompt += ("- Tools: task (spawn a subagent for self-contained work; it reports back)\n")
     prompt += "- File tools are confined to the workspace root above.\n"
     prompt += "- Turn budget for this task: at most %d model calls.\n" % run.max_turns
     prompt += ("\nRules:\n"
@@ -700,6 +731,37 @@ def agent_system_prompt(run, model_id):
                "- Keep changes consistent with the existing code style.\n"
                "- When the task is done, reply with a short summary of what you did. "
                "Do not call tools in the final reply.\n")
+    return prompt
+
+
+def subagent_system_prompt(run, description):
+    prompt = ("You are a subagent spawned by the Sophia agent to complete one task.\n"
+              "You have a fresh context; the parent agent and the user cannot see your "
+              "reasoning, only your final report.\n\n")
+    prompt += "Task: %s\n\n" % description
+    prompt += "Environment:\n"
+    prompt += "- Workspace (your current working directory): %s\n" % run.workspace
+    prompt += "- Platform: %s\n" % agent_platform()
+    prompt += "- Model: %s\n" % backend_model()
+    if run.read_only:
+        prompt += ("- Mode: PLAN (read-only). Tools: list_dir, read_file, set_workspace, "
+                   "web_search, web_fetch. Gather information and report; change nothing.\n")
+    else:
+        tool_list = "list_dir, read_file, write_file, edit_file, set_workspace, web_search, web_fetch"
+        if run.bash:
+            prompt += "- Mode: BUILD. Tools: %s, bash.\n" % tool_list
+        else:
+            prompt += "- Mode: BUILD. Tools: %s.\n" % tool_list
+    prompt += "- Turn budget for this task: at most %d model calls.\n" % run.max_turns
+    prompt += ("\nRules:\n"
+               "- Work autonomously: do not ask questions; make reasonable assumptions and "
+               "note them in your report.\n"
+               "- Inspect before editing: list_dir and read_file first, then make the smallest "
+               "safe change.\n"
+               "- Use the web tools for anything about current/live events.\n"
+               "- When done, reply with a concise report: what you did, key findings, files "
+               "changed (with paths), and anything the parent agent must know. Do not call "
+               "tools in the final reply.\n")
     return prompt
 
 
@@ -778,12 +840,71 @@ def split_turns(messages):
     return sysmsgs, blocks
 
 
+COMPACT_DIGEST_MARK = "[compacted-earlier-conversation]"
+
+
+def _block_digest(block):
+    """One-line recap of a dropped turn block: first user ask + first assistant reply."""
+    user_txt = asst_txt = ""
+    for m in block:
+        if not isinstance(m, dict):
+            continue
+        content = m.get("content")
+        if not isinstance(content, str) or not content.strip():
+            continue
+        role = m.get("role")
+        if m.get("role") == "user" and not user_txt:
+            user_txt = " ".join(content.split())[:140]
+        elif m.get("role") == "assistant" and not asst_txt:
+            asst_txt = " ".join(content.split())[:140]
+    parts = []
+    if user_txt:
+        parts.append("user: " + user_txt)
+    if asst_txt:
+        parts.append("agent: " + asst_txt)
+    return " — ".join(parts)
+
+
+def _compaction_digest(dropped, cap=640):
+    """Bounded recap of the turn blocks compact_history is about to drop."""
+    lines, used = [], 0
+    for block in dropped:
+        line = _block_digest(block)
+        if not line:
+            continue
+        if used + len(line) > cap:
+            break
+        lines.append("- " + line)
+        used += len(line) + 2
+    if not lines:
+        return ""
+    return (COMPACT_DIGEST_MARK + "\nEarlier turns were compacted to fit the context "
+            "window. Recap of what was covered before:\n" + "\n".join(lines))
+
+
+def _merge_digest_into(sysmsgs, digest):
+    """Append digest lines to an existing digest system message, or add a new one."""
+    for i, sm in enumerate(sysmsgs):
+        c = sm.get("content") if isinstance(sm, dict) else None
+        if isinstance(c, str) and c.startswith(COMPACT_DIGEST_MARK):
+            lines = c.split("\n")
+            have = set(lines)
+            for ln in digest.split("\n"):
+                if ln.startswith("- ") and ln not in have:
+                    lines.append(ln)
+            merged = "\n".join(lines)[:1400]
+            return sysmsgs[:i] + [{"role": "system", "content": merged}] + sysmsgs[i + 1:]
+    return sysmsgs + [{"role": "system", "content": digest}]
+
+
 def compact_history(messages, budget):
     """Fit a conversation into `budget` estimated tokens the way chat harnesses do.
 
     Cuts whole turns off the front (a user message plus its assistant/tool
     follow-ups); system messages always stay; the conversation never starts
-    mid-exchange and tool results are never orphaned.
+    mid-exchange and tool results are never orphaned. Dropped turns are
+    summarized into a compact recap system message, so the model keeps a
+    memory of what was agreed on instead of silently losing earlier context.
     """
     if not isinstance(messages, list) or not messages:
         return messages
@@ -795,7 +916,12 @@ def compact_history(messages, budget):
     keep = len(blocks)
     while keep > 1 and fixed + sum(block_toks[len(blocks) - keep:]) > budget:
         keep -= 1
+    dropped = blocks[:len(blocks) - keep]
     kept = [m for b in blocks[len(blocks) - keep:] for m in b]
+    if dropped:
+        digest = _compaction_digest(dropped)
+        if digest:
+            sysmsgs = _merge_digest_into(sysmsgs, digest)
     return sysmsgs + kept
 
 
@@ -920,6 +1046,190 @@ def stream_chat_turn(messages, tools, effort, cancel_check, on_delta, tel=None):
             pass
 
 
+# ── shared turn loop (top-level runs and subagents alike) ────────────────────
+
+def merge_tel_stats(stats, tel):
+    """Accumulate one decode-telemetry dict into a run-level stats dict."""
+    stats["tokens"] = stats.get("tokens", 0) + int(tel.get("generated_tokens", 0))
+    stats["decode_s"] = stats.get("decode_s", 0.0) + float(tel.get("decode_s", 0.0))
+    if stats.get("ttft_s") is None and tel.get("ttft_s"):
+        stats["ttft_s"] = tel["ttft_s"]
+
+
+def merge_stats(dst, src):
+    """Accumulate one run-level stats dict into another."""
+    dst["tokens"] = dst.get("tokens", 0) + src.get("tokens", 0)
+    dst["decode_s"] = dst.get("decode_s", 0.0) + src.get("decode_s", 0.0)
+    if dst.get("ttft_s") is None and src.get("ttft_s"):
+        dst["ttft_s"] = src["ttft_s"]
+
+
+def agent_turn_loop(messages, tools, run, effort, cancel_check, on_delta, on_event,
+                    max_turns, deadline, stats=None, execute=None):
+    """Drive the tool loop until the model answers without tools.
+
+    on_event(name, data) receives 'turn', 'tool_call', 'tool_result', and
+    'workspace_changed'. execute(name, arguments, call_id) runs one tool call
+    and returns (ok, output); the default is agent_execute_tool. stats (an
+    optional dict) accumulates decode telemetry.
+
+    Returns (status, content, turns_used); status is 'complete', 'max_turns',
+    'timeout', or 'error' (content is then the error message). Raises
+    ClientGone when the client goes away.
+    """
+    turns_used = 0
+    tool_result_bytes = 0
+    call_seq = 0
+
+    def dispatch(name, arguments, call_id):
+        if execute is not None:
+            return execute(name, arguments, call_id)
+        return agent_execute_tool(run, name, arguments)
+
+    for turn in range(1, max_turns + 1):
+        if time.time() >= deadline:
+            return "timeout", "", turns_used
+        turns_used = turn
+        compact_tool_results(messages)
+        messages = compact_history(messages, int(_backend_ctx * 0.9) - turn_token_cap())
+        on_event("turn", {"turn": turn})
+        tel = {}
+        try:
+            content, calls = stream_chat_turn(messages, tools, effort, cancel_check,
+                                              on_delta, tel=tel)
+        except AgentAbort as e:
+            return "error", str(e), turn - 1
+        if stats is not None:
+            merge_tel_stats(stats, tel)
+        if not calls:
+            return "complete", content, turn
+        assistant_msg = {"role": "assistant", "tool_calls": []}
+        if content:
+            assistant_msg["content"] = content
+        messages.append(assistant_msg)
+        for call in calls:
+            call_seq += 1
+            call_id = call.get("id") or ("call_%d" % call_seq)
+            call_args = call.get("arguments") or "{}"
+            assistant_msg["tool_calls"].append(
+                {"id": call_id, "type": "function",
+                 "function": {"name": call["name"], "arguments": call_args}})
+            try:
+                arguments = json.loads(call_args)
+                if not isinstance(arguments, dict):
+                    arguments = {}
+            except Exception:
+                arguments = {}
+            event = {"id": call_id, "name": call["name"], "arguments": call_args}
+            if call["name"] == "edit_file":
+                start_line = edit_old_start_line(run.paths(), arguments)
+                if start_line > 0:
+                    event["start_line"] = start_line
+            on_event("tool_call", event)
+
+            if call["name"] == "set_workspace":
+                ws_path = arguments.get("path")
+                target = resolve_agent_workspace(ws_path) if isinstance(ws_path, str) else None
+                if target is None:
+                    ok = False
+                    output = ("workspace is not a readable directory: %s" % ws_path
+                              if ws_path else "missing required argument 'path'")
+                else:
+                    run.workspace = target
+                    ok, output = True, "workspace set to %s" % target
+                    on_event("workspace_changed", {"workspace": str(target)})
+            else:
+                ok, output = dispatch(call["name"], arguments, call_id)
+
+            log("tool=%s ok=%d out_bytes=%d" % (call["name"], int(ok), len(output)))
+            on_event("tool_result", {"id": call_id, "name": call["name"], "ok": ok,
+                                     "output": head_text(output, EVENT_OUTPUT_BYTES)})
+            if tool_result_bytes >= TOTAL_TOOL_RESULT_BYTES:
+                tool_content = "[omitted: cumulative tool-output budget exhausted]"
+            else:
+                tool_content = head_text(output, min(TOOL_RESULT_BYTES,
+                                                     TOTAL_TOOL_RESULT_BYTES - tool_result_bytes))
+                tool_result_bytes += len(tool_content.encode("utf-8"))
+            messages.append({"role": "tool", "tool_call_id": call_id, "content": tool_content})
+
+    # turn budget exhausted: one tool-less summary turn
+    messages.append({"role": "user",
+                     "content": "You have reached the tool-call limit. Do not call any more tools; "
+                                "give your final answer to the user now from what you have found."})
+    final_content = ""
+    try:
+        tel = {}
+        final_content, _ = stream_chat_turn(messages, [], effort, cancel_check,
+                                            lambda kind, text: None, tel=tel)
+        if stats is not None:
+            merge_tel_stats(stats, tel)
+    except (AgentAbort, ClientGone):
+        pass
+    return "max_turns", final_content, max_turns
+
+
+def run_subagent(parent_run, arguments, call_id, depth, deadline, emit, cancel_check, effort,
+                 stats=None):
+    """Run one nested agent run for a `task` tool call.
+
+    The child gets a fresh context, its own tool budget, and (while depth
+    allows) its own task tool. Progress streams as sub_start/sub_delta/
+    sub_tool_call/sub_tool_result/sub_done events tagged with call_id.
+    Decode telemetry merges into `stats` when given. Returns (ok, report)
+    for the parent's tool result.
+    """
+    prompt = arguments.get("prompt")
+    if not isinstance(prompt, str) or not prompt.strip():
+        return False, "missing required argument 'prompt'"
+    description = arguments.get("description")
+    if not isinstance(description, str) or not description.strip():
+        description = "subagent"
+    max_turns = max(1, min(AGENT_SUBAGENT_TURNS, parent_run.max_turns))
+    child = AgentRun(parent_run.workspace, parent_run.bash, parent_run.read_only,
+                     max_turns, AGENT_BASH_TIMEOUT)
+    allow_task = depth < AGENT_SUBAGENT_DEPTH
+    tools = agent_tool_schemas(child.bash, child.read_only, allow_task=allow_task)
+    messages = [{"role": "system", "content": subagent_system_prompt(child, description)},
+                {"role": "user", "content": prompt}]
+
+    def on_delta(kind, text):
+        emit("sub_delta", {"id": call_id, "kind": kind, "text": text})
+
+    def on_event(name, data):
+        if name == "turn":
+            emit("sub_turn", {"id": call_id, "turn": data.get("turn")})
+        elif name == "tool_call":
+            emit("sub_tool_call", {"id": call_id, "name": data.get("name"),
+                                     "arguments": data.get("arguments")})
+        elif name == "tool_result":
+            emit("sub_tool_result", {"id": call_id, "name": data.get("name"),
+                                       "ok": data.get("ok"), "output": data.get("output")})
+        # workspace_changed stays child-local: it must not move the parent.
+
+    def execute(name, arguments, cid):
+        if name == "task":
+            return run_subagent(child, arguments, cid, depth + 1, deadline, emit,
+                                cancel_check, effort, stats=child_stats)
+        return agent_execute_tool(child, name, arguments)
+
+    child_stats = {}
+    status, content, turns = agent_turn_loop(
+        messages, tools, child, effort, cancel_check, on_delta, on_event,
+        max_turns, deadline, stats=child_stats, execute=execute)
+    if stats is not None:
+        merge_stats(stats, child_stats)
+
+    if content:
+        report = content
+        ok = status in ("complete", "max_turns")
+    elif status == "error":
+        report, ok = "subagent error: %s" % content, False
+    else:
+        report, ok = "subagent stopped (%s) without a report" % status, False
+    emit("sub_done", {"id": call_id, "ok": ok, "status": status, "turns": turns})
+    return ok, report
+
+
 # ── POST /v1/agent ────────────────────────────────────────────────────────────
 
 def handle_agent(handler, body):
@@ -968,9 +1278,11 @@ def handle_agent(handler, body):
 
     read_only = bool(body.get("read_only", AGENT_READ_ONLY))
     run = AgentRun(workspace, AGENT_BASH, read_only, max_turns, AGENT_BASH_TIMEOUT)
-    tools = agent_tool_schemas(run.bash, run.read_only)
+    allow_task = AGENT_SUBAGENT_DEPTH > 0
+    tools = agent_tool_schemas(run.bash, run.read_only, allow_task=allow_task)
 
-    messages = [{"role": "system", "content": agent_system_prompt(run, backend_model())}]
+    messages = [{"role": "system",
+                 "content": agent_system_prompt(run, backend_model(), allow_task=allow_task)}]
     custom_system = body.get("system")
     if isinstance(custom_system, str) and custom_system.strip():
         messages.append({"role": "system", "content": custom_system.strip()})
@@ -1002,119 +1314,36 @@ def handle_agent(handler, body):
                        "tools": tool_names})
 
         deadline = time.time() + timeout_s
-        turns_used = 0
-        tool_result_bytes = 0
-        call_seq = 0
         run_t0 = time.time()
-        run_tokens = 0
-        run_decode_s = 0.0
-        run_ttft = None
+        stats = {}
 
-        def merge_tel(tel):
-            nonlocal run_tokens, run_decode_s, run_ttft
-            run_tokens += int(tel.get("generated_tokens", 0))
-            run_decode_s += float(tel.get("decode_s", 0.0))
-            if run_ttft is None and tel.get("ttft_s"):
-                run_ttft = tel["ttft_s"]
+        def execute_tool(name, arguments, call_id):
+            if name == "task":
+                return run_subagent(run, arguments, call_id, 1, deadline, emit,
+                                    cancel_check, effort, stats=stats)
+            return agent_execute_tool(run, name, arguments)
 
-        def finish(status, **extra):
-            tel = {"generated_tokens": run_tokens,
-                   "decode_s": run_decode_s,
-                   "ttft_s": run_ttft or 0.0}
-            if run_decode_s > 0:
-                tel["decode_tok_s"] = run_tokens / run_decode_s
-            record_request(tel)
-            try:
-                emit("harness", {"usage": {"completion_tokens": run_tokens,
-                                           "prompt_tokens": 0},
-                                 "first_byte_ms": int(tel["ttft_s"] * 1000),
-                                 "total_ms": int((time.time() - run_t0) * 1000)})
-            except ClientGone:
-                pass
-            emit("done", dict({"status": status, "turns": turns_used}, **extra))
+        status, content, turns_used = agent_turn_loop(
+            messages, tools, run, effort, cancel_check, on_delta, emit,
+            run.max_turns, deadline, stats=stats, execute=execute_tool)
 
-        for turn in range(1, run.max_turns + 1):
-            if time.time() >= deadline:
-                finish("timeout")
-                return
-            turns_used = turn
-            compact_tool_results(messages)
-            messages = compact_history(messages, int(_backend_ctx * 0.9) - turn_token_cap())
-            emit("turn", {"turn": turn})
-            tel = {}
-            try:
-                content, calls = stream_chat_turn(messages, tools, effort, cancel_check,
-                                                  on_delta, tel=tel)
-            except AgentAbort as e:
-                emit("error", {"message": str(e)})
-                finish("error", turns=turn - 1)
-                return
-            merge_tel(tel)
-            if not calls:
-                finish("complete", turns=turn, content=content)
-                return
-            assistant_msg = {"role": "assistant", "tool_calls": []}
-            if content:
-                assistant_msg["content"] = content
-            messages.append(assistant_msg)
-            for call in calls:
-                call_seq += 1
-                call_id = call.get("id") or ("call_%d" % call_seq)
-                call_args = call.get("arguments") or "{}"
-                assistant_msg["tool_calls"].append(
-                    {"id": call_id, "type": "function",
-                     "function": {"name": call["name"], "arguments": call_args}})
-                try:
-                    arguments = json.loads(call_args)
-                    if not isinstance(arguments, dict):
-                        arguments = {}
-                except Exception:
-                    arguments = {}
-                event = {"name": call["name"], "arguments": call_args}
-                if call["name"] == "edit_file":
-                    start_line = edit_old_start_line(run.paths(), arguments)
-                    if start_line > 0:
-                        event["start_line"] = start_line
-                emit("tool_call", event)
-
-                if call["name"] == "set_workspace":
-                    ws_path = arguments.get("path")
-                    target = resolve_agent_workspace(ws_path) if isinstance(ws_path, str) else None
-                    if target is None:
-                        ok = False
-                        output = ("workspace is not a readable directory: %s" % ws_path
-                                  if ws_path else "missing required argument 'path'")
-                    else:
-                        run.workspace = target
-                        ok, output = True, "workspace set to %s" % target
-                        emit("workspace_changed", {"workspace": str(target)})
-                else:
-                    ok, output = agent_execute_tool(run, call["name"], arguments)
-
-                log("tool=%s ok=%d out_bytes=%d" % (call["name"], int(ok), len(output)))
-                emit("tool_result", {"name": call["name"], "ok": ok,
-                                     "output": head_text(output, EVENT_OUTPUT_BYTES)})
-                if tool_result_bytes >= TOTAL_TOOL_RESULT_BYTES:
-                    tool_content = "[omitted: cumulative tool-output budget exhausted]"
-                else:
-                    tool_content = head_text(output, min(TOOL_RESULT_BYTES,
-                                                         TOTAL_TOOL_RESULT_BYTES - tool_result_bytes))
-                    tool_result_bytes += len(tool_content.encode("utf-8"))
-                messages.append({"role": "tool", "tool_call_id": call_id, "content": tool_content})
-
-        # turn budget exhausted: one tool-less summary turn
-        messages.append({"role": "user",
-                         "content": "You have reached the tool-call limit. Do not call any more tools; "
-                                    "give your final answer to the user now from what you have found."})
-        final_content = ""
+        tel = {"generated_tokens": stats.get("tokens", 0),
+               "decode_s": stats.get("decode_s", 0.0),
+               "ttft_s": stats.get("ttft_s") or 0.0}
+        if stats.get("decode_s", 0.0) > 0:
+            tel["decode_tok_s"] = tel["generated_tokens"] / stats["decode_s"]
+        record_request(tel)
         try:
-            tel = {}
-            final_content, _ = stream_chat_turn(messages, [], effort, cancel_check,
-                                                lambda kind, text: None, tel=tel)
-            merge_tel(tel)
-        except (AgentAbort, ClientGone):
+            emit("harness", {"usage": {"completion_tokens": tel["generated_tokens"],
+                                       "prompt_tokens": 0},
+                             "first_byte_ms": int(tel["ttft_s"] * 1000),
+                             "total_ms": int((time.time() - run_t0) * 1000)})
+        except ClientGone:
             pass
-        finish("max_turns", turns=run.max_turns, content=final_content)
+        if status == "error":
+            emit("error", {"message": content})
+        done_extra = {"content": content} if content else {}
+        emit("done", dict({"status": status, "turns": turns_used}, **done_extra))
     except ClientGone:
         log("agent run cancelled by client")
     except Exception as e:  # keep the server alive no matter what
@@ -1452,14 +1681,44 @@ class Handler(BaseHTTPRequestHandler):
             record_request(tel)
 
 
+def _port_holders(port):
+    """Best-effort dump of whatever holds the port, for the bind-failure log."""
+    lines = []
+    queries = (["ss", "-ltnp", "sport = :%d" % port],
+               ["ss", "-tanp", "( sport = :%d or dport = :%d )" % (port, port)])
+    for args in queries:
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=5)
+        except Exception:
+            continue
+        for line in (r.stdout or "").splitlines()[1:]:
+            lines.append(line.strip())
+    return lines
+
+
 def main():
     backend_ctx()  # learn the engine's real context window up front
     if not (UI_DIR / "index.html").is_file():
         log("WARNING: %s/index.html missing — serving nothing at /" % UI_DIR)
-    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    server = None
+    deadline = time.monotonic() + AGENT_BIND_RETRY_SECS
+    attempt = 0
+    while server is None:
+        attempt += 1
+        try:
+            server = ThreadingHTTPServer((HOST, PORT), Handler)
+        except OSError as e:
+            if e.errno != errno.EADDRINUSE or time.monotonic() >= deadline:
+                raise
+            if attempt == 1 or attempt % 10 == 0:
+                log("port %s:%d busy (%s) — retrying for up to %ds; holders: %s"
+                    % (HOST, PORT, e, AGENT_BIND_RETRY_SECS,
+                       " | ".join(_port_holders(PORT)) or "none visible"))
+            time.sleep(1)
     server.daemon_threads = True
-    log("agentd on http://%s:%d (backend %s, ui %s, workspace %s)"
-        % (HOST, PORT, BACKEND_URL, UI_DIR, AGENT_WORKSPACE_DEFAULT))
+    log("agentd on http://%s:%d (backend %s, ui %s, workspace %s)%s"
+        % (HOST, PORT, BACKEND_URL, UI_DIR, AGENT_WORKSPACE_DEFAULT,
+           (" after %d bind retries" % (attempt - 1)) if attempt > 1 else ""))
     try:
         server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt:

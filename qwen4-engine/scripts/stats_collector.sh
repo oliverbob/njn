@@ -1,15 +1,16 @@
 #!/usr/bin/env bash
-# stats_collector.sh OUT_JSON PORT [DRAFTER_KIND]
+# stats_collector.sh OUT_JSON PORT [DRAFTER_KIND] [HAS_VISION]
 #
 # Keeps the sophia web HUD telemetry fresh. The UI (web/index.html pollStats)
-# polls same-origin /v1/stats every second; llama-server has no such route, so
-# it is served as a static file under the mounted web/ dir (llama-server
-# --path) and refreshed here from nvidia-smi + /proc + the server's own
-# /props & /slots. Schema matches what applyStats() reads.
+# polls same-origin /v1/stats every second; agentd serves it (merging this file
+# with its agent info). Refreshed here from nvidia-smi + /proc + the server's
+# own /props & /slots. Schema matches what applyStats() reads. HAS_VISION=1
+# makes the UI show its image-attach chip (an mmproj is loaded).
 set -u
-OUT="${1:?usage: stats_collector.sh OUT_JSON PORT [DRAFTER_KIND]}"
+OUT="${1:?usage: stats_collector.sh OUT_JSON PORT [DRAFTER_KIND] [HAS_VISION]}"
 PORT="${2:?}"
 KIND="${3:-none}"
+if [ "${4:-0}" = 1 ]; then VISION=true; else VISION=false; fi
 DIR="$(cd "$(dirname "$OUT")" 2>/dev/null && pwd)" || DIR="$(dirname "$OUT")"
 mkdir -p "$DIR"
 
@@ -45,7 +46,8 @@ while :; do
   kv_run="$(curl -sf --max-time 2 "http://127.0.0.1:${PORT}/slots" 2>/dev/null | grep -o '"is_processing":true' | wc -l || true)"
 
   tmp="$DIR/.stats.$$"
-  printf '{"model":"qwen4-35b-a3b","gpu":%s,"system":{"cpu_name":"%s","cpu_pct":%s,"ram_used_bytes":%s,"ram_total_bytes":%s,"swap_used_bytes":%s,"swap_total_bytes":%s},"kv":{"max_tokens":%s,"used_tokens":0,"format":"q8_0"},"queue":{"running":%s,"waiting":0},"drafter":{"kind":"%s"},"precision":"UD-IQ4_XS"}\n' \
+  printf '{"model":"qwen4-35b-a3b","has_vision":%s,"gpu":%s,"system":{"cpu_name":"%s","cpu_pct":%s,"ram_used_bytes":%s,"ram_total_bytes":%s,"swap_used_bytes":%s,"swap_total_bytes":%s},"kv":{"max_tokens":%s,"used_tokens":0,"format":"q8_0"},"queue":{"running":%s,"waiting":0},"drafter":{"kind":"%s"},"precision":"UD-IQ4_XS"}\n' \
+    "$VISION" \
     "$gpu_json" "$cpu_name" "${cpu_pct:-0}" \
     "$((mem_tot - mem_avail))" "$mem_tot" \
     "$((swap_tot - swap_free))" "$swap_tot" \

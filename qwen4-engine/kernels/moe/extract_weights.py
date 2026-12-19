@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../llama.cpp/gguf
 import numpy as np
 from gguf import GGUFReader
 
-GGUF = sys.argv[1] if len(sys.argv) > 1 else 'models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
+GGUF = sys.argv[1] if len(sys.argv) > 1 else '../models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf'
 OUT  = sys.argv[2] if len(sys.argv) > 2 else 'kernels/moe/weights'
 os.makedirs(OUT, exist_ok=True)
 

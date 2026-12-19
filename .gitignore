@@ -1,9 +1,17 @@
 # large/local
 /qwen4-engine/llama.cpp/
+/models/
 /qwen4-engine/models/
 /qwen4-engine/logs/
 /qwen4-engine/profiles/
 /tmp/
+
+# local infra state (drive/ keeps docs + scripts; runtime state stays out)
+/engines/seppia/build/
+/drive/incus/
+/drive/docker/bin/
+/drive/docker/state/
+/drive/docker/runtime/
 
 # python
 __pycache__/
