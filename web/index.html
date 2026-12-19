@@ -306,7 +306,8 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
 #host-panel.shown,#drive-panel.shown{transform:none}
 #rightnav{position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:45;display:flex;flex-direction:column;gap:2px;padding:6px 4px;background:var(--card);border:1px solid var(--edge);border-right:0;border-radius:10px 0 0 10px}
-body.drive-on #rightnav,body.host-on #rightnav{display:none}
+body.drive-on #rightnav{right:var(--drw,340px)}
+body.host-on #rightnav{right:var(--hrw,360px)}
 #rightnav button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 7px;font-size:9.5px;letter-spacing:.02em;color:var(--ink2);background:none;border:0;border-radius:7px;cursor:pointer}
 #rightnav button:hover{color:var(--ink);background:var(--card2)}
 .sheet{width:100%;max-width:560px;max-height:90dvh;overflow-y:auto;border:1px solid var(--edge2);border-radius:10px;background:var(--card);padding:16px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
@@ -2687,7 +2688,7 @@ async function sbLogs(name) {
     $('sb-log').textContent = (r && r.log) || '(empty)';
   } catch (e) { $('sb-status').textContent = 'logs failed: ' + ((e && e.message) || e); }
 }
-$('rn-sandboxes').addEventListener('click', () => setSandboxes(true));
+$('rn-sandboxes').addEventListener('click', () => setSandboxes($('sheet-sandboxes').classList.contains('hide')));
 $('sb-close').addEventListener('click', () => setSandboxes(false));
 $('sheet-sandboxes').addEventListener('click', (e) => { if (e.target === $('sheet-sandboxes')) setSandboxes(false); });
 $('sb-refresh').addEventListener('click', () => sbRefresh());
@@ -2947,7 +2948,7 @@ async function drLoadTree(p) {
     $('dr-status').textContent = u ? (name + ': ' + fmtGB(u.used) + ' / ' + fmtGB(u.total) + ' used') : '';
   } catch (e) { $('dr-status').textContent = 'drive: ' + ((e && e.message) || e); }
 }
-$('rn-drive').addEventListener('click', () => setDrive(true));
+$('rn-drive').addEventListener('click', () => setDrive(!document.body.classList.contains('drive-on')));
 $('dr-close').addEventListener('click', () => setDrive(false));
 $('dr-refresh').addEventListener('click', () => drLoadTree());
 $('dr-upload-btn').addEventListener('click', () => $('dr-upload-file').click());
@@ -3535,6 +3536,7 @@ function saveUi(patch) {
   Object.assign(st, patch);
   try { localStorage.setItem('sophia.ui', JSON.stringify(st)); } catch { /* private mode */ }
 }
+let hostSess = null;
 (function restoreUi() {
   let st = {};
   try { st = JSON.parse(localStorage.getItem('sophia.ui') || '{}'); } catch { st = {}; }
@@ -3582,7 +3584,6 @@ drResizer('dr-resizer', '--drw', 'sophia.drw', 260, 720);
 drResizer('hr-resizer', '--hrw', 'sophia.hrw', 280, 720);
 
 /* ---- hosting-panel composer (VS Code style dock) ---- */
-let hostSess = null;
 function hcompSend() {
   const ta = $('hcomp-in');
   const text = ta.value.trim();
@@ -3656,7 +3657,7 @@ function setHosting(open, noSave) {
   store.put('sophia.hostpanel', open ? '1' : '');
   if (open) { setDrive(false, true); drRenderBTabs(); drShowBottom(); drLoadWeb(); hostChatRender(); }
 }
-$('rn-hosting').addEventListener('click', () => setHosting(true));
+$('rn-hosting').addEventListener('click', () => setHosting(!document.body.classList.contains('host-on')));
 $('rn-chatws').addEventListener('click', () => drSetChatWorkspace(null));
 $('rn-term').addEventListener('click', () => drTermLaunch(null));
 $('host-close').addEventListener('click', () => setHosting(false));
