@@ -2640,6 +2640,9 @@ function drRow(name, drv, path, isDir, size, meta, depth) {
   const tri = document.createElement('span');
   tri.style.cssText = 'width:10px;flex:none;font-size:9px;color:var(--ink2)';
   tri.textContent = isDir ? '▸' : '';
+  const ico = document.createElement('span');
+  ico.style.cssText = 'flex:none;font-size:11px';
+  ico.textContent = isDir ? '📁' : '📄';
   const nm = document.createElement('span');
   nm.className = 'num';
   nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis';
@@ -2681,9 +2684,10 @@ function drRow(name, drv, path, isDir, size, meta, depth) {
     const isOpen = kids.style.display !== 'none';
     kids.style.display = isOpen ? 'none' : '';
     tri.textContent = isOpen ? '▸' : '▼';
+    if (isDir) ico.textContent = isOpen ? '📁' : '📂';
   };
   row.addEventListener('click', () => { if (isDir) open(); else drOpenFile(drv, path, name); });
-  row.append(tri, nm, sz);
+  row.append(tri, ico, nm, sz);
   wrap.append(row, kids);
   wrap._expand = open;
   return wrap;
