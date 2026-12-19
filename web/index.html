@@ -549,7 +549,10 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
     <div id="dr-split" title="Drag to resize"></div>
     <div id="dr-bottom" style="flex:1;min-height:90px;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:10px">
       <div id="dr-btabs" class="flex" style="gap:4px"></div>
-      <div id="dr-pane-details" class="num faint hide" style="font-size:10.5px;white-space:pre-wrap"></div>
+      <div id="dr-pane-details" class="hide" style="display:flex;flex-direction:column;gap:6px">
+        <div id="dr-det-meta" class="num faint" style="font-size:10.5px;white-space:pre-wrap"></div>
+        <div id="dr-det-prev" style="max-height:220px;overflow:auto;border:1px solid var(--edge);border-radius:8px;display:none"></div>
+      </div>
       <div id="dr-pane-websites" style="display:none;flex-direction:column;gap:2px"></div>
       <div id="dr-pane-projects" style="display:none;flex-direction:column;gap:2px"></div>
     </div>
@@ -2737,7 +2740,7 @@ function drRow(name, drv, path, isDir, size, depth) {
   };
   row.addEventListener('click', () => {
     drSelect(drv, path, name, isDir, size);
-    if (isDir) open(); else drOpenFile(drv, path, name);
+    if (isDir) open();
   });
   row.append(tri, ico, nm, sz);
   wrap.append(row, kids);
@@ -2844,17 +2847,68 @@ function drSelect(drv, path, name, isDir, size) {
   drRenderDetails();
   drShowBottom();
 }
+const DR_TEXTY = ['txt', 'md', 'log', 'json', 'env', 'yaml', 'yml', 'sh', 'py', 'js', 'html', 'css', 'csv', 'conf', 'ini', 'toml', ''];
+const DR_IMAGE = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp'];
+let drPrevToken = 0;
 function drRenderDetails() {
-  const el = $('dr-pane-details');
-  if (!drSelItem) { el.textContent = 'click a file or folder in the tree above'; return; }
+  const meta = $('dr-det-meta');
+  const prev = $('dr-det-prev');
+  const token = ++drPrevToken;
+  prev0(prev);
+  if (!drSelItem) {
+    meta0(meta, 'click a file or folder in the tree above');
+    return;
+  }
   const s = drSelItem;
-  el.textContent = [
+  meta0(meta, [
     'name:  ' + s.name + (s.isDir ? '/' : ''),
     'drive: ' + s.drv,
     'path:  ' + (s.path ? s.path + '/' + s.name : s.name),
     'type:  ' + (s.isDir ? 'directory' : 'file'),
     'size:  ' + (s.isDir ? '—' : fmtSize(s.size)),
-  ].join('\n');
+  ].join('\n'));
+  if (s.isDir) return;
+  const ext = s.name.includes('.') ? s.name.split('.').pop().toLowerCase() : '';
+  const url = drBase() + '/v1/fs/file?drive=' + s.drv + '&path=' +
+    encodeURIComponent((s.path ? s.path + '/' : '') + s.name) + '&inline=1';
+  if (DR_IMAGE.includes(ext0(s.name))) {
+    const img = document.createElement('img');
+    img.src = url;
+    img.style.cssText = 'max-width:100%;display:block';
+    img.addEventListener('error', () => { prev.style.display = 'none'; });
+    prev.append(img);
+    prev.style.display = 'block';
+    return;
+  }
+  if (DR_TEXTY.includes(ext0(s.name))) {
+    (async () => {
+      try {
+        const res = await fetch(url);
+        const text = await res.text();
+        if (token !== drPrevToken) return;
+        const pre = document.createElement('pre');
+        pre0(pre);
+        pre.textContent = text.length > 64000 ? text.slice(0, 64000) + '\n… truncated …' : text;
+        prev.append(pre);
+        prev.style.display = 'block';
+      } catch (e) { /* leave hidden */ }
+    })();
+    return;
+  }
+  const a = document.createElement('a');
+  a0(a, url);
+  prev.append(a);
+  prev.style.display = 'block';
+}
+function prev0(el) { el.style.display = 'none'; el.textContent = ''; }
+function meta0(el, text) { el.textContent = text; }
+function ext0(name) { return name.includes('.') ? name.split('.').pop().toLowerCase() : ''; }
+function pre0(el) { el.className = 'num faint'; el.style.cssText = 'margin:0;padding:8px;font-size:10.5px;white-space:pre-wrap'; }
+function a0(el, url) {
+  el.href = url;
+  el.textContent = 'no inline preview — open / download';
+  el.className = 'num faint';
+  el.style.fontSize = '10.5px';
 }
 function drHint(text) {
   const d = document.createElement('div');
