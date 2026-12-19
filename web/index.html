@@ -2640,12 +2640,12 @@ const DR_TABS = [
 ];
 let drTab = 'mycomputer';
 let drSel = { drv: 'mycomputer', path: '' };
-function setDrive(open) {
+function setDrive(open, noSave) {
   $('drive-panel').classList.toggle('shown', open);
   document.body.classList.toggle('drive-on', open);
-  saveUi({ panel: open ? 'drive' : '' });
+  if (!noSave) saveUi({ panel: open ? 'drive' : '' });
   if (open) {
-    setHosting(false);
+    setHosting(false, true);
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
     drLoadTree();
     drRenderBTabs();
@@ -3145,12 +3145,12 @@ drResizer('hr-resizer', '--hrw', 'sophia.hrw', 280, 720);
 })();
 
 /* ---- hosting panel (right drawer) ---- */
-function setHosting(open) {
+function setHosting(open, noSave) {
   $('host-panel').classList.toggle('shown', open);
   document.body.classList.toggle('host-on', open);
-  saveUi({ panel: open ? 'host' : '' });
+  if (!noSave) saveUi({ panel: open ? 'host' : '' });
   store.put('sophia.hostpanel', open ? '1' : '');
-  if (open) { setDrive(false); hostRefresh(); drRenderBTabs(); drShowBottom(); drLoadWeb(); }
+  if (open) { setDrive(false, true); hostRefresh(); drRenderBTabs(); drShowBottom(); drLoadWeb(); }
 }
 function hostRow(p) {
   const pct = p.total ? Math.round((p.used / p.total) * 100) : 0;
