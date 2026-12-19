@@ -544,17 +544,15 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
   </div>
   <div id="host-web-split" title="Drag to resize" style="display:none"></div>
   <div id="host-web-detail" style="display:none;position:relative;flex:0 0 auto;height:360px;max-height:60%;flex-direction:column;gap:0">
-        <button id="host-web-close" class="pane-full" title="Close preview" aria-label="Close preview" style="top:6px;right:30px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
-        <button id="host-web-min" class="pane-full" title="Minimize preview" aria-label="Minimize preview" style="top:6px;right:54px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 8.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
-        <button id="host-web-max" class="pane-full" title="Maximize preview" aria-label="Maximize preview" style="top:6px;right:78px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
+        <button id="host-web-close" class="pane-full" title="Close preview" aria-label="Close preview" style="top:6px;right:6px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+        <button id="host-web-min" class="pane-full" title="Minimize preview" aria-label="Minimize preview" style="top:6px;right:30px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 8.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+        <button id="host-web-max" class="pane-full" title="Maximize preview" aria-label="Maximize preview" style="top:6px;right:54px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
         <div id="host-web-code-wrap" style="flex:1 1 0;min-height:80px;position:relative">
           <div id="host-web-code" style="position:absolute;inset:0;overflow:auto"></div>
-          <button id="host-web-code-full" class="pane-full" title="Fullscreen code" aria-label="Fullscreen code" style="display:none"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M5 11H1V7M11 1L7.5 4.5M4.5 7.5L1 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
         <div id="host-web-csplit" title="Drag to resize"></div>
         <div id="host-web-view-wrap" style="flex:1;min-height:40px;position:relative">
           <div id="host-web-view" style="position:absolute;inset:0;overflow:auto"></div>
-          <button id="host-web-view-full" class="pane-full" title="Fullscreen preview" aria-label="Fullscreen preview" style="display:none"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M7 1L7.5 4.5M11 1L7.5 4.5M1 11V7M1 11h4M1 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         </div>
       </div>
   <div id="host-chat-split" title="Drag to resize" style="display:none"></div>
@@ -603,15 +601,16 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
       <div id="dr-pane-websites" style="display:none;flex:1;flex-direction:column;gap:0;min-height:0">
         <div id="dr-web-tree" style="flex:0 0 45%;overflow:auto;min-height:60px"></div>
         <div id="dr-web-split" title="Drag to resize" style="display:none"></div>
-        <div id="dr-web-detail" style="flex:1;min-height:0;display:none;flex-direction:column;gap:0;padding-top:8px">
+        <div id="dr-web-detail" style="position:relative;flex:1;min-height:0;display:none;flex-direction:column;gap:0;padding-top:8px">
+        <button id="dr-web-close" class="pane-full" title="Close preview" aria-label="Close preview" style="top:6px;right:6px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+        <button id="dr-web-min" class="pane-full" title="Minimize preview" aria-label="Minimize preview" style="top:6px;right:30px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M3 8.5h6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>
+        <button id="dr-web-max" class="pane-full" title="Maximize preview" aria-label="Maximize preview" style="top:6px;right:54px"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button>
           <div id="dr-web-code-wrap" style="flex:1 1 0;min-height:80px;position:relative">
             <div id="dr-web-code" style="position:absolute;inset:0;overflow:auto"></div>
-            <button id="dr-web-code-full" class="pane-full" title="Fullscreen code" aria-label="Fullscreen code" style="display:none"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M5 11H1V7M11 1L7.5 4.5M4.5 7.5L1 11" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
           <div id="dr-web-csplit" title="Drag to resize"></div>
           <div id="dr-web-view-wrap" style="flex:1;min-height:40px;position:relative">
             <div id="dr-web-view" style="position:absolute;inset:0;overflow:auto"></div>
-            <button id="dr-web-view-full" class="pane-full" title="Fullscreen preview" aria-label="Fullscreen preview" style="display:none"><svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true"><path d="M7 1h4v4M7 1L7.5 4.5M11 1L7.5 4.5M1 11V7M1 11h4M1 11l3.5-3.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
           </div>
         </div>
       </div>
@@ -3078,40 +3077,6 @@ function drTermLaunch(target) {
     : 'terminal: sophia TUI (host) — ' + ws.ct + ':' + ws.path + ' lives in the container';
 }
 /* fullscreen overlay for a pane's content (code or preview) */
-function drPaneFull(title, el) {
-  const ov = document.createElement('div');
-  ov.style.cssText = 'position:fixed;inset:0;z-index:300;background:var(--paper);display:flex;flex-direction:column';
-  const bar = document.createElement('div');
-  bar0(bar);
-  const nm = document.createElement('span');
-  nm.className = 'num faint';
-  nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
-  nm.textContent = title;
-  const close = document.createElement('button');
-  close0(close);
-  const body = document.createElement('div');
-  body.style.cssText = 'flex:1;min-height:0;display:flex;flex-direction:column;background:var(--code)';
-  const clone = el.cloneNode(true);
-  clone.style.cssText = 'flex:1;min-height:0;position:static;overflow:auto';
-  body.append(clone);
-  bar.append(nm, close);
-  ov.append(bar, body);
-  const shut = () => { document.removeEventListener('keydown', onKey); ov.remove(); };
-  const onKey = (e) => { if (e.key === 'Escape') shut(); };
-  close.addEventListener('click', shut);
-  document.addEventListener('keydown', onKey);
-  document.body.append(ov);
-}
-function drWirePaneFull(btnId, paneId, title) {
-  const b = $(btnId);
-  const p = $(paneId);
-  if (!b || !p) return;
-  b.addEventListener('click', () => drPaneFull(title, p));
-}
-drWirePaneFull('dr-web-code-full', 'dr-web-code', 'Code');
-drWirePaneFull('dr-web-view-full', 'dr-web-view', 'Preview');
-drWirePaneFull('host-web-code-full', 'host-web-code', 'Code');
-drWirePaneFull('host-web-view-full', 'host-web-view', 'Preview');
 const DR_TEXTY = ['txt', 'md', 'log', 'json', 'env', 'yaml', 'yml', 'sh', 'py', 'js', 'html', 'css', 'csv', 'conf', 'ini', 'toml', ''];
 const DR_IMAGE = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'ico', 'bmp'];
 let drPrevToken = 0;
@@ -3331,10 +3296,6 @@ async function drWebOpen(path, name, target) {
     const cs = $('host-chat-split');
     if (cs) cs.style.display = 'block';
   }
-  const cfB = $(pfx + 'code-full');
-  const vfB = $(pfx + 'view-full');
-  if (cfB) cfB.style.display = 'none';
-  if (vfB) vfB.style.display = 'none';
   saveUi({ webopen: { target: target || 'drive', path, name } });
   // keep the Details pane in sync (Enter Workspace etc.) without switching tabs
   drSelItem = { drv: 'www', path, name, isDir: false, size: null };
@@ -3347,7 +3308,6 @@ async function drWebOpen(path, name, target) {
       img.src = url;
       img.style.cssText = 'max-width:100%;display:block;border-radius:6px';
       view.append(img);
-      if (vfB) vfB.style.display = 'flex';
       return;
     }
     const res = await fetch(url);
@@ -3355,13 +3315,11 @@ async function drWebOpen(path, name, target) {
     const text = await res.text();
     const shown = text.length > 20000 ? text.slice(0, 20000) + '\n… truncated …' : text;
     code.append(drCodeView(shown, ext));
-    if (cfB) cfB.style.display = 'flex';
     if (ext === 'html' || ext === 'htm') {
       const fr = document.createElement('iframe');
       fr.src = url;
       fr.style.cssText = 'width:100%;height:100%;border:0;border-radius:6px;background:#fff';
       view.append(fr);
-      if (vfB) vfB.style.display = 'flex';
     }
   } catch (e) {
     code.append(drCodeView('preview failed: ' + ((e && e.message) || e), ''));
@@ -3640,36 +3598,54 @@ $('host-web-close').addEventListener('click', () => {
   const cs = $('host-chat-split');
   if (cs) cs.style.display = 'none';
 });
-$('host-web-min').addEventListener('click', () => {
-  const d = $('host-web-detail');
-  const mini = d.dataset.mini === '1';
-  const ids = ['host-web-code-wrap', 'host-web-csplit', 'host-web-view-wrap'];
-  if (mini) {
-    d.dataset.mini = '0';
-    d.style.height = '360px';
-    for (const id of ids) { const e = $(id); if (e) e.style.display = ''; }
-  } else {
-    d.dataset.mini = '1';
-    d.style.height = '30px';
-    for (const id of ids) { const e = $(id); if (e) e.style.display = 'none'; }
-  }
-});
-$('host-web-max').addEventListener('click', () => {
-  const d = $('host-web-detail');
-  const sc = $('host-webscroll');
-  const maxed = d.style.flex === '1 1 auto';
-  if (maxed) {
-    d.style.flex = '0 0 auto';
-    d.style.height = '360px';
-    d.style.minHeight = '';
-    if (sc) sc.style.flex = '1 1 auto';
-  } else {
-    d.style.flex = '1 1 auto';
-    d.style.height = 'auto';
-    d.style.minHeight = '200px';
-    if (sc) sc.style.flex = '0 0 90px';
-  }
-});
+function wireDetailControls(pfx) {
+  const d = $(pfx + 'detail');
+  if (!d) return;
+  const inner = [pfx + 'code-wrap', pfx + 'csplit', pfx + 'view-wrap'];
+  const sibId = pfx === 'host-web-' ? 'host-webscroll' : 'dr-web-tree';
+  const defH = pfx === 'host-web-' ? '360px' : '';
+  const defFlex = pfx === 'host-web-' ? '0 0 auto' : '';
+  const minB = $(pfx + 'min');
+  const maxB = $(pfx + 'max');
+  const closeB = $(pfx + 'close');
+  if (minB) minB.addEventListener('click', () => {
+    const mini = d.dataset.mini === '1';
+    if (mini) {
+      d.dataset.mini = '0';
+      d.style.height = defH;
+      if (defFlex) d.style.flex = defFlex;
+      for (const id of inner) { const e = $(id); if (e) e.style.display = ''; }
+    } else {
+      d.dataset.mini = '1';
+      d.style.height = '30px';
+      for (const id of inner) { const e = $(id); if (e) e.style.display = 'none'; }
+    }
+  });
+  if (maxB) maxB.addEventListener('click', () => {
+    const sib = $(sibId);
+    const maxed = d.style.flex === '1 1 auto';
+    if (maxed) {
+      d.style.flex = defFlex || '0 0 auto';
+      d.style.height = defH;
+      d.style.minHeight = '';
+      if (sib) sib.style.flex = pfx === 'host-web-' ? '1 1 auto' : '0 0 45%';
+    } else {
+      d.style.flex = '1 1 auto';
+      d.style.height = 'auto';
+      d.style.minHeight = '200px';
+      if (sib) sib.style.flex = '0 0 90px';
+    }
+  });
+  if (closeB) closeB.addEventListener('click', () => {
+    d.style.display = 'none';
+    const sp = $(pfx + 'split');
+    if (sp) sp.style.display = 'none';
+    const cs = pfx === 'host-web-' ? $('host-chat-split') : null;
+    if (cs) cs.style.display = 'none';
+  });
+}
+wireDetailControls('host-web-');
+wireDetailControls('dr-web-');
 $('hcomp-send').addEventListener('click', hcompSend);
 $('hcomp-in').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); hcompSend(); }
