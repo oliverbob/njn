@@ -465,7 +465,7 @@ body.drive-on #rightnav,body.host-on #rightnav{display:none}
       <div class="termhead">
         <span class="lbl">live terminal</span>
         <span class="faint cut num" id="term-cwd" style="font-size:10.5px;flex:1;min-width:0"></span>
-        <button class="mini" id="term-run" type="button" title="run sophia code (sophia) in this terminal">▶ sophia</button>
+        <button class="mini" id="term-run" type="button" title="run sophia code (sophia) on this terminal">▶ sophia</button>
         <input id="term-ssh" class="field" style="width:170px;height:26px;font-size:11px" placeholder="ssh user@host" spellcheck="false">
         <button class="mini" id="term-ssh-go" type="button">connect</button>
         <button class="mini" id="term-close" type="button">close</button>
@@ -3032,7 +3032,12 @@ function drSetChatWorkspace(target) {
   }
   const sess = activeSession();
   if (sess) { sess.workspace = ws.path; persist(); }
-  if (st) st.textContent = 'chat workspace: ' + ws.path;
+  // direct the open chat session at the folder: send the workspace-change
+  // directive as a user turn so the session (and agent) picks it up
+  const dir = 'change workdirectory to ' + ws.path;
+  const inbox = $('inbox');
+  if (inbox) { inbox.value = dir; submit(); }
+  if (st) st.textContent = sess ? 'directive sent: ' + dir : 'no open session — directive queued in a new one';
 }
 function drTermLaunch(target) {
   const s = target || drSelItem;
