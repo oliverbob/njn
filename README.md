@@ -191,10 +191,13 @@ OpenAI-compatible proxy on `$PORT`, forwarding to `HARNESS_UPSTREAM`
 GPU machine). Model weights on a GPU-less box are detected and left unused
 with a warning rather than crashing the engine.
 
+The first run provisions the machine automatically: it builds the clients if
+missing and bootstraps rustup when there is no Rust toolchain (opt out with
+`--no-install` or `SOPHIA_AUTOINSTALL=0`). `./run.sh install` does the same
+provisioning explicitly.
+
 ```bash
-./run.sh install    # provision a machine: builds sophia-rs + sophia-harness
-                    # into ~/.local/bin (add --with-rustup to bootstrap Rust
-                    # itself when cargo is missing; no GPU or weights needed)
+./run.sh            # first run: auto-installs the Rust toolchain + clients if needed
 HARNESS_UPSTREAM=http://gpu-box:8003/v1 ./run.sh   # serve the web against a remote engine
 ```
 

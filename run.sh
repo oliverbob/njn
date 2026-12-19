@@ -19,6 +19,11 @@
 # sophia web UI + /v1/agent on $PORT and proxies OpenAI traffic to
 # HARNESS_UPSTREAM (default: a local Ollama at 127.0.0.1:11434/v1).
 #
+# First run on a fresh machine auto-provisions: if the Rust clients are
+# missing it builds them, and bootstraps rustup when no Rust toolchain
+# exists (--no-install / SOPHIA_AUTOINSTALL=0 opts out; './run.sh install'
+# remains as the explicit path).
+#
 # NOTE: chat sessions served by the previous run may be lost on restart.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -98,6 +103,7 @@ while [ $# -gt 0 ]; do
       PROXY_PORT="$2"; shift 2 ;;
     --proxy=*) PROXY_PORT="${1#--proxy=}"; shift ;;
     --with-rustup|--rust) WITH_RUSTUP=1; shift ;;
+    --no-install) SOPHIA_AUTOINSTALL=0; export SOPHIA_AUTOINSTALL; shift ;;
     --sophia) echo "run.sh: '--sophia' is not a flag; did you mean --seppia?" >&2; exit 2 ;;
     --*) echo "run.sh: unknown flag '$1' (try --seppia, --proxy N, --with-rustup)" >&2; exit 2 ;;
     *) break ;;
@@ -265,9 +271,10 @@ case "$CMD" in
     ;;
   -h|--help|help)
     echo "usage: ./run.sh [--seppia] [--proxy N] [install|start|stats|stop|restart]   (tunables live in the settings block below)"
-    echo "  install = provision this machine (build + install sophia-rs/sophia-harness"
-    echo "            into ~/.local/bin); --with-rustup bootstraps Rust when cargo is"
-    echo "            missing. No GPU or weights needed."
+    echo "  install = provision this machine explicitly (build + install sophia-rs/"
+    echo "            sophia-harness into ~/.local/bin; --with-rustup bootstraps Rust)."
+    echo "            Usually unneeded: the first plain run auto-provisions the same"
+    echo "            way (opt out with --no-install / SOPHIA_AUTOINSTALL=0)."
     echo "  --seppia = run the repo seppia engine (engines/seppia) via seppia_run.sh"
     echo "             (repo build engines/seppia/build/sm89/seppia only; BUILD=1"
     echo "              builds it; SEPPIA_BIN overrides; serves on $PORT)"
@@ -356,16 +363,32 @@ DRAFTER_PATH="${DRAFTER_PATH:-$([ -f "$DRAFTER_LOCAL" ] && echo "$DRAFTER_LOCAL"
 # Ensure the Rust client (sophia-rs) and the Rust harness proxy are built and
 # installed so the Rust track is available from a shell after this script
 # runs. The C++ client is retired: rust/ is the only implementation.
+# First run on a fresh machine auto-provisions: bootstraps rustup when no
+# Rust toolchain exists (opt out: --no-install / SOPHIA_AUTOINSTALL=0), then
+# builds and installs both binaries into ~/.local/bin.
 ensure_rust_cli() {
   if command -v sophia-rs >/dev/null 2>&1 && command -v sophia-harness >/dev/null 2>&1; then
     return 0
   fi
   command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
   if ! command -v cargo >/dev/null 2>&1; then
-    echo "[run] NOTE: cargo not found — skipping Rust client install (rust/README.md)"
-    return 0
+    if [ "${SOPHIA_AUTOINSTALL:-1}" != 1 ]; then
+      echo "[run] NOTE: cargo not found — skipping Rust client install (--no-install set)"
+      return 0
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+      echo "[run] WARNING: cargo not found and curl missing — cannot bootstrap rustup; skipping Rust client install" >&2
+      return 0
+    fi
+    echo "[run] first run: no Rust toolchain found — installing rustup (minimal profile)..."
+    if ! curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable; then
+      echo "[run] WARNING: rustup bootstrap failed — skipping Rust client install" >&2
+      return 0
+    fi
+    export PATH="$HOME/.cargo/bin:$PATH"
   fi
-  if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness >/dev/null 2>&1); then
+  echo "[run] building Rust clients (first build can take a few minutes)..."
+  if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness); then
     echo "[run] WARNING: Rust client build failed" >&2
     return 0
   fi
@@ -426,7 +449,7 @@ if [ "$NEED_HARNESS" = 1 ]; then
   for cand in "$(command -v sophia-harness 2>/dev/null)" "$HOME/.local/bin/sophia-harness" "$HB"; do
     if [ -n "$cand" ] && [ -x "$cand" ]; then HB="$cand"; break; fi
   done
-  [ -x "$HB" ] || { echo "run.sh: ERROR: no sophia-harness binary found — run './run.sh install' (or cargo build -p sophia-harness)" >&2; exit 1; }
+  [ -x "$HB" ] || { echo "run.sh: ERROR: no sophia-harness binary — auto-provision was disabled or failed; run './run.sh install' (or cargo build -p sophia-harness)" >&2; exit 1; }
   export NJN_WEB_DIR="$ROOT/web"
   echo "[run] web UI:   http://${HOST}:${PORT}/ (served from $ROOT/web)"
   echo "[run] upstream: ${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1} — override with HARNESS_UPSTREAM=... ./run.sh"
