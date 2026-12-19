@@ -200,7 +200,8 @@ def _pool_info():
 def _fs_roots():
     """drive name -> root path; only "my" is writable."""
     roots = {"my": Path("/srv/pool"),
-             "mycomputer": Path(os.environ.get("SOPHIA_MYCOMPUTER_ROOT", str(Path.home())))}
+             "mycomputer": Path(os.environ.get("SOPHIA_MYCOMPUTER_ROOT", str(Path.home()))),
+             "sites": Path(os.environ.get("SOPHIA_SITES_ROOT", str(Path.home() / "sites")))}
     for info in _drive_profiles():
         root = info.get("data_root")
         if root:
@@ -370,6 +371,11 @@ class H(BaseHTTPRequestHandler):
                                 "entries": entries})
                 return
             root, full = _fs_resolve(drive, rel)
+            if drive == "sites" and full is not None and not full.exists():
+                try:
+                    full.mkdir(parents=True, exist_ok=True)
+                except OSError:
+                    pass
             if full is not None and full.is_dir():
                 entries = []
                 try:
@@ -443,7 +449,7 @@ class H(BaseHTTPRequestHandler):
             ok = _incus_write(_ct_for(drive), rel, data)
             return self._json({"ok": ok, "path": rel} if ok else {"error": "write failed"},
                               200 if ok else 500)
-        if drive not in ("my", "mycomputer"):
+        if drive not in ("my", "mycomputer", "sites"):
             return self._json({"error": "uploads only to My Drive"}, 403)
         root, d = _fs_resolve(drive, qs.get("path", [""])[0])
         if d is None or not d.is_dir():

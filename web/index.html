@@ -275,6 +275,8 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 #dr-tabs button{font-family:var(--sans);font-size:12.5px;padding:4px 12px;border-radius:6px;border:1px solid transparent;background:none;color:var(--ink2);cursor:pointer;display:flex;align-items:center;gap:6px}
 #dr-tabs button svg{flex:none;opacity:.85}
 #dr-tabs button:hover{color:var(--ink)}
+#dr-split{height:8px;margin:8px -12px 0;cursor:row-resize;flex:none;border-top:1px solid var(--edge);border-bottom:1px solid var(--edge)}
+#dr-split:hover{background:var(--card2)}
 #dr-tabs button.on{background:var(--card2);color:var(--ink);border-color:var(--edge)}
 #dr-resizer:hover,#hr-resizer:hover{background:rgb(255 255 255 / .08)}
 #host-panel.shown,#drive-panel.shown{transform:none}
@@ -509,6 +511,9 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
     <button class="btn plain" id="host-close" aria-label="Close hosting panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
   <div style="padding:12px;display:flex;flex-direction:column;gap:14px;overflow:auto">
+    <section><div class="lbl" style="margin-bottom:6px">My websites, projects, etc.</div>
+      <div id="host-sites" style="display:flex;flex-direction:column;gap:2px"></div>
+    </section>
     <section><div class="lbl" style="margin-bottom:6px">My drive</div>
       <div id="host-mine" class="num faint" style="font-size:11px;white-space:pre-wrap">…</div>
     </section>
@@ -527,18 +532,25 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
     <span class="lbl">My Drive</span>
     <button class="btn plain" id="dr-close" aria-label="Close drive panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
-  <div style="padding:12px;display:flex;flex-direction:column;gap:10px;overflow:auto">
-    <div id="dr-tabs" class="flex" style="gap:4px"></div>
-    <div id="dr-tree" style="max-height:52vh;overflow:auto;font-family:var(--mono)"></div>
-    <pre id="dr-preview" class="num faint hide" style="border:1px solid var(--edge);border-radius:8px;padding:8px;font-size:10.5px;white-space:pre-wrap;max-height:30vh;overflow:auto;margin:0"></pre>
-    <div class="flex" style="gap:6px;align-items:center">
-      <button class="btn" id="dr-refresh" title="Reload trees">Refresh</button>
-      <button class="btn" id="dr-upload-btn">Upload files</button>
-      <input type="file" id="dr-upload-file" multiple class="hide">
-      <span class="num faint" id="dr-status" style="font-size:10.5px"></span>
+  <div style="padding:12px;display:flex;flex-direction:column;overflow:hidden;flex:1;min-height:0">
+    <div id="dr-top" style="display:flex;flex-direction:column;gap:10px;overflow:auto;min-height:120px">
+      <div id="dr-tabs" class="flex" style="gap:4px"></div>
+      <div id="dr-tree" style="max-height:52vh;overflow:auto;font-family:var(--mono)"></div>
+      <pre id="dr-preview" class="num faint hide" style="border:1px solid var(--edge);border-radius:8px;padding:8px;font-size:10.5px;white-space:pre-wrap;max-height:30vh;overflow:auto;margin:0"></pre>
+      <div class="flex" style="gap:6px;align-items:center">
+        <button class="btn" id="dr-refresh" title="Reload tree">Refresh</button>
+        <button class="btn" id="dr-upload-btn">Upload files</button>
+        <input type="file" id="dr-upload-file" multiple class="hide">
+        <span class="num faint" id="dr-status" style="font-size:10.5px"></span>
+      </div>
+      <button class="btn plain" id="dr-howto" style="align-self:flex-start">How to use</button>
+      <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:30vh;overflow:auto;margin:0;white-space:pre-wrap"></pre>
     </div>
-    <button class="btn plain" id="dr-howto" style="align-self:flex-start">How to use</button>
-    <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:30vh;overflow:auto;margin:0;white-space:pre-wrap"></pre>
+    <div id="dr-split" title="Drag to resize"></div>
+    <div id="dr-bottom" style="flex:1;min-height:90px;overflow:auto;display:flex;flex-direction:column;gap:8px;margin-top:10px">
+      <div class="lbl">My websites, projects, etc.</div>
+      <div id="dr-sites" style="display:flex;flex-direction:column;gap:2px"></div>
+    </div>
   </div>
 </aside>
 </div>
@@ -2626,6 +2638,7 @@ function setDrive(open) {
     setHosting(false);
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
     drLoadTree();
+    drLoadSites();
   }
 }
 function drBase() { return $('sb-url').value.trim() || SB_DEFAULT; }
@@ -2780,6 +2793,87 @@ $('dr-howto').addEventListener('click', async () => {
     el.classList.remove('hide');
   } catch (e) { $('dr-status').textContent = 'instructions: ' + ((e && e.message) || e); }
 });
+/* ---- websites/projects section (drive "sites") + splitter ---- */
+let drSitesPath = '';
+async function drLoadSites() {
+  const targets = [$('dr-sites'), $('host-sites')].filter(Boolean);
+  for (const t of targets0(targets)) t.textContent = '';
+  try {
+    const res = await fetch(drBase() + '/v1/fs/list?drive=sites&path=' + encodeURIComponent(drSitesPath));
+    const data = await res.json();
+    if (data.error) throw new Error(data.error);
+    for (const el of targets) {
+      for (const e of (data.entries || [])) {
+        const row = document.createElement('div');
+        row0(row, e);
+        el.append(row);
+      }
+      if (!(data.entries || []).length) {
+        const d = document.createElement('div');
+        d0(d, 'no sites/projects yet — upload some, or point SOPHIA_SITES_ROOT at a folder');
+        el.append(d);
+      }
+    }
+  } catch (e) {
+    for (const el of targets) {
+      const d = document.createElement('div');
+      d0(d, 'sites: ' + ((e && e.message) || e));
+      el.append(d);
+    }
+  }
+}
+function targets0(x) { return x; }
+function row0(row, e) {
+  row.style.cssText = 'display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:6px;cursor:pointer;font-family:var(--mono)';
+  row.addEventListener('mouseenter', () => { row.style.background = 'var(--card2)'; });
+  row.addEventListener('mouseleave', () => { row.style.background = ''; });
+  const ico = document.createElement('span');
+  ico.textContent = e.dir ? '📁' : '📄';
+  ico.style.fontSize = '11px';
+  const nm = document.createElement('span');
+  nm.className = 'num';
+  nm.style.cssText = 'font-size:11px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap';
+  nm.textContent = e.name + (e.dir ? '/' : '');
+  const sz = document.createElement('span');
+  sz.className = 'num faint';
+  sz.style.fontSize = '10px';
+  sz.textContent = e.dir ? '' : fmtSize(e.size);
+  row.append(ico, nm, sz);
+  row.addEventListener('click', () => {
+    if (e.dir) { drSitesPath = drSitesPath ? drSitesPath + '/' + e.name : e.name; drLoadSites(); }
+    else drOpenFile('sites', drSitesPath, e.name);
+  });
+}
+function d0(el, text) {
+  el.className = 'num faint';
+  el.style.fontSize = '10px';
+  el.textContent = text;
+}
+function drSplitInit() {
+  const sp = $('dr-split');
+  const top = $('dr-top');
+  if (!sp || !top) return;
+  const saved = store.get('sophia.drtoph', 0);
+  if (saved) top.style.flex = '0 0 ' + saved + 'px';
+  sp.addEventListener('pointerdown', (ev) => {
+    ev.preventDefault();
+    sp.setPointerCapture(ev.pointerId);
+    const panel = sp.closest('aside');
+    const move = (e) => {
+      const rect = sp.closest('aside').getBoundingClientRect();
+      const h = Math.min(Math.max(120, e.clientY - rect.top - 44), rect.height - 150);
+      top.style.flex = '0 0 ' + h + 'px';
+      store.put('sophia.drtoph', h);
+    };
+    const up = () => {
+      sp.removeEventListener('pointermove', move);
+      sp.removeEventListener('pointerup', up);
+    };
+    sp.addEventListener('pointermove', move);
+    sp.addEventListener('pointerup', up);
+  });
+}
+drSplitInit();
 /* ---- resizable right panels ---- */
 function drResizer(handleId, varName, storeKey, min, max) {
   const el = $(handleId);
@@ -2816,7 +2910,7 @@ function setHosting(open) {
   $('host-panel').classList.toggle('shown', open);
   document.body.classList.toggle('host-on', open);
   store.put('sophia.hostpanel', open ? '1' : '');
-  if (open) { setDrive(false); hostRefresh(); }
+  if (open) { setDrive(false); hostRefresh(); drLoadSites(); }
 }
 function hostRow(p) {
   const pct = p.total ? Math.round((p.used / p.total) * 100) : 0;
