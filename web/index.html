@@ -2643,6 +2643,7 @@ let drSel = { drv: 'mycomputer', path: '' };
 function setDrive(open) {
   $('drive-panel').classList.toggle('shown', open);
   document.body.classList.toggle('drive-on', open);
+  saveUi({ panel: open ? 'drive' : '' });
   if (open) {
     setHosting(false);
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
@@ -2678,6 +2679,7 @@ function drRenderTabs() {
     b.lastChild.textContent = t.name;
     b.addEventListener('click', () => {
       drTab = t.id;
+      saveUi({ tab: t.id });
       drSel = { drv: t.id, path: '' };
       $('dr-preview').classList.add('hide');
       drRenderTabs();
@@ -2818,7 +2820,7 @@ function drRenderBTabs() {
     const b = document.createElement('button');
     b.className = (t.id === drBottom) ? 'on' : '';
     b.textContent = t.name;
-    b.addEventListener('click', () => { drBottom = t.id; drRenderBTabs(); drShowBottom(); });
+    b.addEventListener('click', () => { drBottom = t.id; saveUi({ bottom: t.id }); drRenderBTabs(); drShowBottom(); });
     el.append(b);
   }
 }
@@ -2836,7 +2838,7 @@ function drRenderBTabs() {
     const b = document.createElement('button');
     b.className = (t.id === drBottom) ? 'on' : '';
     b.textContent = t.name;
-    b.addEventListener('click', () => { drBottom = t.id; drRenderBTabs(); drShowBottom(); });
+    b.addEventListener('click', () => { drBottom = t.id; saveUi({ bottom: t.id }); drRenderBTabs(); drShowBottom(); });
     el.append(b);
   }
 }
@@ -3096,6 +3098,20 @@ function drSplitInit() {
 }
 function sp0(el) { return el && el.closest('aside'); }
 drSplitInit();
+function saveUi(patch) {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem('sophia.ui') || '{}'); } catch { st = {}; }
+  Object.assign(st, patch);
+  try { localStorage.setItem('sophia.ui', JSON.stringify(st)); } catch { /* private mode */ }
+}
+(function restoreUi() {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem('sophia.ui') || '{}'); } catch { st = {}; }
+  if (st.tab && DR_TABS.some((t) => t.id === st.tab)) drTab = st.tab;
+  if (st.bottom && DR_BTABS.some((t) => t.id === st.bottom)) drBottom = st.bottom;
+  if (st.panel === 'drive') setDrive(true);
+  else if (st.panel === 'host') setHosting(true);
+})();
 
 /* ---- resizable right panels ---- */
 function drResizer(handleId, varName, storeKey, min, max) {
@@ -3132,6 +3148,7 @@ drResizer('hr-resizer', '--hrw', 'sophia.hrw', 280, 720);
 function setHosting(open) {
   $('host-panel').classList.toggle('shown', open);
   document.body.classList.toggle('host-on', open);
+  saveUi({ panel: open ? 'host' : '' });
   store.put('sophia.hostpanel', open ? '1' : '');
   if (open) { setDrive(false); hostRefresh(); drRenderBTabs(); drShowBottom(); drLoadWeb(); }
 }
