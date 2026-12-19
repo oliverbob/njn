@@ -40,3 +40,24 @@ DOCKER_HOST=$PWD/runtime/docker.sock ./bin/docker ps
 - Version pinned at 29.10.2 (static bundle from download.docker.com, plus the
   `docker-ce-rootless-extras` scripts). To upgrade: swap `bin/` with a newer static
   bundle and re-copy the rootless scripts.
+
+## One-shot setup on any machine
+
+```sh
+./setup.sh
+```
+
+Idempotent provisioning, safe to re-run:
+
+1. copies the Docker binaries from the system when present, else fetches the pinned
+   static bundle into `bin/`;
+2. checks `rootlesskit` / `slirp4netns` / `newuidmap` / `newgidmap` and the
+   subuid/subgid entries (errors with the exact fix when missing);
+3. starts the daemon via `start.sh` (clears a stale socket first);
+4. ensures a base image: loads `images/base.tar` when present (bundled —
+   `alpine:3.20`), else pulls `BASE_IMAGE` and caches the tar for offline reuse;
+5. smoke-tests with `docker run --rm "$BASE_IMAGE" echo ok`.
+
+Override with `BASE_IMAGE=... DOCKER_VERSION=... ./setup.sh`. Afterwards use it as
+documented above (`. ./env.sh`), or point any client at
+`DOCKER_HOST=unix://$PWD/runtime/docker.sock`.
