@@ -269,6 +269,8 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
 .sheetwrap{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;padding:16px;background:rgb(0 0 0 / .55)}
 #host-panel{position:fixed;top:0;right:0;height:100%;width:340px;max-width:85vw;background:var(--card);border-left:1px solid var(--edge);z-index:60;display:flex;flex-direction:column;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
 #host-panel.hide{display:none}
+#drive-panel{position:fixed;top:0;right:0;bottom:0;width:340px;max-width:88vw;z-index:55;display:flex;flex-direction:column;background:var(--paper);border-left:1px solid var(--edge);transform:translateX(105%);transition:transform .18s ease;box-shadow:-8px 0 24px rgb(0 0 0 / .35)}
+#drive-panel.shown{transform:none}
 #rightnav{position:fixed;top:50%;right:0;transform:translateY(-50%);z-index:45;display:flex;flex-direction:column;gap:2px;padding:6px 4px;background:var(--card);border:1px solid var(--edge);border-right:0;border-radius:10px 0 0 10px}
 #rightnav button{display:flex;flex-direction:column;align-items:center;gap:3px;padding:8px 7px;font-size:9.5px;letter-spacing:.02em;color:var(--ink2);background:none;border:0;border-radius:7px;cursor:pointer}
 #rightnav button:hover{color:var(--ink);background:var(--card2)}
@@ -557,22 +559,20 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
     </div>
   </div>
 </div>
-<div class="sheetwrap hide" id="sheet-drive" role="dialog" aria-modal="true">
-  <div class="sheet">
-    <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
-      <span class="lbl">Drive</span>
-      <button class="btn plain" id="dr-close" aria-label="Close drive dialog"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-    </div>
-    <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
-      <div id="dr-list" style="display:flex;flex-direction:column;gap:8px"></div>
-      <div class="flex" style="gap:6px;align-items:center">
-        <button class="btn" id="dr-howto">how-to</button>
-        <span class="num faint" id="dr-status" style="font-size:11px"></span>
-      </div>
-      <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:240px;overflow:auto;margin:0;white-space:pre-wrap"></pre>
-    </div>
+<aside id="drive-panel" aria-label="Drive">
+  <div class="flex sp" style="padding:10px 12px;border-bottom:1px solid var(--edge)">
+    <span class="lbl">Drive</span>
+    <button class="btn plain" id="dr-close" aria-label="Close drive panel"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
   </div>
-</div>
+  <div style="padding:12px;display:flex;flex-direction:column;gap:12px;overflow:auto">
+    <div id="dr-list" style="display:flex;flex-direction:column;gap:8px"></div>
+    <div class="flex" style="gap:6px;align-items:center">
+      <button class="btn" id="dr-howto">how-to</button>
+      <span class="num faint" id="dr-status" style="font-size:11px"></span>
+    </div>
+    <pre id="dr-docs" class="num faint hide" style="font-size:11px;max-height:40vh;overflow:auto;margin:0;white-space:pre-wrap"></pre>
+  </div>
+</aside>
 <div class="sheetwrap hide" id="sheet-models" role="dialog" aria-modal="true">
   <div class="sheet">
     <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
@@ -2481,7 +2481,7 @@ document.addEventListener('keydown', (e) => {
     else if (!$('sheet-models').classList.contains('hide')) setModels(false);
     else if (!$('sheet-sandboxes').classList.contains('hide')) setSandboxes(false);
     else if (!$('host-panel').classList.contains('hide')) setHosting(false);
-    else if (!$('sheet-drive').classList.contains('hide')) setDrive(false);
+    else if ($('drive-panel').classList.contains('shown')) setDrive(false);
     else if (!$('logs-pop').classList.contains('hide')) setLogs(false);
     else if (!$('params-pop').classList.contains('hide')) openParams(false);
     else closeRail();
@@ -2587,13 +2587,19 @@ $('sb-create').addEventListener('click', async () => {
 
 /* ---- drive profiles (agentd /v1/drive) ---- */
 function setDrive(open) {
-  $('sheet-drive').classList.toggle('hide', !open);
+  $('drive-panel').classList.toggle('shown', open);
   if (open) {
+    $('host-panel').classList.add('hide');
+    store.put('sophia.hostpanel', '');
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
     drRefresh();
   }
 }
 function fmtGB(b) { return b == null ? '?' : (b / 1073741824).toFixed(1) + 'G'; }
+function dot0(el, running) {
+  el.style.cssText = 'margin-top:4px;width:8px;height:8px;border-radius:50%;flex:none;background:' +
+    (running ? '#7ed185' : 'var(--bad, #e94e2a)');
+}
 async function drRefresh() {
   const el = $('dr-list');
   el.textContent = '';
@@ -2603,11 +2609,14 @@ async function drRefresh() {
     const data = await res.json();
     for (const p of (data.profiles || [])) {
       const row = document.createElement('div');
+      row.style.cssText = 'border:1px solid var(--edge);border-radius:8px;padding:8px 10px;display:flex;gap:8px;align-items:flex-start';
+      const dot = document.createElement('span');
+      dot0(dot, p.running);
       const label = document.createElement('span');
-      label.className = 'num'; label.style.fontSize = '11px';
+      label.className = 'num'; label.style.fontSize = '11px'; label.style.whiteSpace = 'pre-wrap';
       const pct = p.total ? Math.round((p.used / p.total) * 100) : 0;
-      label.textContent = `${p.profile} · ${p.data_root} · ${p.running ? 'running' : 'stopped'} · ${fmtGB(p.used)}/${fmtGB(p.total)} used (${p.total ? Math.round(p.used / p.total * 100) : 0}%) · ${p.socket}`;
-      row.append(label);
+      label.textContent = `${p.profile} · ${p.running ? 'running' : 'stopped'}\n${p.data_root}\n${fmtGB(p.used)}/${fmtGB(p.total)} used (${pct}%) · ${p.socket}`;
+      row.append(dot, label);
       el.append(row);
     }
     $('dr-status').textContent = '';
@@ -2615,7 +2624,6 @@ async function drRefresh() {
 }
 $('rn-drive').addEventListener('click', () => setDrive(true));
 $('dr-close').addEventListener('click', () => setDrive(false));
-$('sheet-drive').addEventListener('click', (e) => { if (e.target === $('sheet-drive')) setDrive(false); });
 $('dr-howto').addEventListener('click', async () => {
   const el = $('dr-docs');
   if (!el.classList.contains('hide')) { el.classList.add('hide'); el.textContent = ''; return; }
@@ -2628,6 +2636,7 @@ $('dr-howto').addEventListener('click', async () => {
 });
 /* ---- hosting panel (right drawer) ---- */
 function setHosting(open) {
+  if (open) $('drive-panel').classList.remove('shown');
   $('host-panel').classList.toggle('hide', !open);
   store.put('sophia.hostpanel', open ? '1' : '');
   if (open) hostRefresh();
