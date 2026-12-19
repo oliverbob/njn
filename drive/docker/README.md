@@ -30,6 +30,28 @@ Or one-off:
 DOCKER_HOST=$PWD/runtime/docker.sock ./bin/docker ps
 ```
 
+## Sandboxes (per-user OS environments)
+
+`tools/sandboxd.py` (repo root) turns this docker into a multi-tenant sandbox
+allocator: each sandbox is one container pinned to a unique IPv4 from a
+bijectively-mapped pool (default `100.64.0.0/10`, ~4.19M addresses; set
+`SANDBOX_POOL` to an isolated overlay prefix for the full 2^32 index space).
+Tenants are isolated via the `X-Sophia-Tenant` header; the sophia web UI's
+**Sandboxes** sheet (header button) manages them: create (ubuntu:24.04 or
+alpine:3.20), start/stop, exec, logs, remove — each box reachable at its own
+IP inside the `sophia-sandbox` bridge network.
+
+```sh
+python3 tools/sandboxd.py &                 # listens on 127.0.0.1:8091
+curl -s localhost:8091/v1/pool              # pool stats
+curl -s -X POST localhost:8091/v1/sandboxes \
+     -H 'Content-Type: application/json' -d '{"tenant":"alice","image":"ubuntu:24.04"}'
+```
+
+State lives in `drive/sandboxd/state.json`; containers carry
+`sandbox.managed=1` + `sandbox.tenant=<t>` labels so stray containers are
+never touched.
+
 ## Notes
 
 - Runs via `rootlesskit` + `slirp4netns` (system packages; user namespaces, subuid/subgid

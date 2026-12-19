@@ -368,6 +368,7 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
       <span class="grow"></span>
       <button class="btn icon" id="btn-term" aria-pressed="false" title="Live terminal" aria-label="Live terminal"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 4l4.5 4L3 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 12.5h5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
       <button class="btn" id="btn-models"><span>Models</span></button>
+      <button class="btn" id="btn-sandboxes"><span>Sandboxes</span></button>
       <button class="btn" id="btn-connect"><span>Connect</span></button>
       <button class="btn" id="btn-logs"><span>Logs</span></button>
       <button class="btn" id="btn-params"><span>Params</span><span class="pip hide" id="params-pip"></span></button>
@@ -503,6 +504,32 @@ details.toolbox[open]>summary .car{transform:rotate(90deg)}
   </div>
 </div>
 
+<div class="sheetwrap hide" id="sheet-sandboxes" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
+      <span class="lbl">Sandboxes</span>
+      <button class="btn plain" id="sb-close" aria-label="Close sandboxes dialog"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+      <div class="flex" style="gap:6px">
+        <input id="sb-url" class="field grow" style="font-size:12px" placeholder="http://127.0.0.1:8091" spellcheck="false">
+        <input id="sb-tenant" class="field" style="font-size:12px;width:90px" placeholder="tenant" spellcheck="false">
+      </div>
+      <div class="flex" style="gap:6px">
+        <input id="sb-name" class="field grow" style="font-size:12px" placeholder="sandbox name (optional)" spellcheck="false">
+        <select id="sb-image" class="field" style="font-size:12px">
+          <option>ubuntu:24.04</option>
+          <option>alpine:3.20</option>
+        </select>
+        <button class="btn" id="sb-create">Create</button>
+        <button class="btn" id="sb-refresh">Refresh</button>
+      </div>
+      <div id="sb-list" style="display:flex;flex-direction:column;gap:6px"></div>
+      <span class="num faint" id="sb-status" style="font-size:11px"></span>
+      <pre id="sb-log" class="num faint hide" style="font-size:11px;max-height:160px;overflow:auto;margin:0"></pre>
+    </div>
+  </div>
+</div>
 <div class="sheetwrap hide" id="sheet-models" role="dialog" aria-modal="true">
   <div class="sheet">
     <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
@@ -2409,13 +2436,109 @@ document.addEventListener('keydown', (e) => {
     if (!$('lib-pop').classList.contains('hide')) toggleLib(false);
     else if (!$('sheet-connect').classList.contains('hide')) setConnect(false);
     else if (!$('sheet-models').classList.contains('hide')) setModels(false);
+    else if (!$('sheet-sandboxes').classList.contains('hide')) setSandboxes(false);
     else if (!$('logs-pop').classList.contains('hide')) setLogs(false);
     else if (!$('params-pop').classList.contains('hide')) openParams(false);
     else closeRail();
   }
 });
 
-/* ---- boot ---- */
+/* ---- sandboxes (tools/sandboxd.py) ---- */
+const SB_DEFAULT = 'http://127.0.0.1:8091';
+function setSandboxes(open) {
+  $('sheet-sandboxes').classList.toggle('hide', !open);
+  if (open) {
+    openParams(false); setLogs(false); setConnect(false); setModels(false);
+    $('sb-url').value = store.raw('sophia.sburl') || SB_DEFAULT;
+    $('sb-tenant').value = store.raw('sophia.sbtenant') || 'default';
+    sbRefresh();
+  }
+}
+async function sbApi(path, opts) {
+  const base = ($('sb-url').value.trim() || SB_DEFAULT).replace(/\/+$/, '');
+  const tenant = $('sb-tenant').value.trim() || 'default';
+  store.put('sophia.sburl', $('sb-url').value.trim());
+  store.put('sophia.sbtenant', tenant);
+  const headers = Object.assign({ 'X-Sophia-Tenant': tenant }, (opts || {}).headers);
+  const res = await fetch(base + path, Object.assign({}, opts, { headers }));
+  const body = await res.json().catch(() => null);
+  if (!res.ok) throw new Error((body && (body.error || body.message)) || ('HTTP ' + res.status));
+  return body;
+}
+async function sbRefresh() {
+  const el = $('sb-list');
+  el.textContent = '';
+  $('sb-status').textContent = '';
+  try {
+    const list = (await sbApi('/v1/sandboxes')).sandboxes || [];
+    if (!list.length) {
+      const d = document.createElement('div');
+      d.className = 'num faint'; d.style.fontSize = '11px';
+      d.textContent = 'no sandboxes for this tenant';
+      el.append(d);
+    }
+    for (const s of list) {
+      const row = document.createElement('div');
+      row.className = 'flex'; row.style.gap = '6px'; row.style.alignItems = 'center';
+      const label = document.createElement('span');
+      label.className = 'num'; label.style.fontSize = '11px'; label.style.flex = '1';
+      label.textContent = `${s.name} · ${s.ip} · ${s.image} · ${s.status}`;
+      const mk = (txt, fn) => {
+        const b = document.createElement('button');
+        b.className = 'btn'; b.textContent = txt;
+        b.addEventListener('click', fn);
+        return b;
+      };
+      row.append(label,
+        mk(s.status === 'running' ? 'stop' : 'start', () => sbAct(s.name, s.status === 'running' ? 'stop' : 'start')),
+        mk('exec', () => sbExec(s.name)),
+        mk('logs', () => sbLogs(s.name)),
+        mk('rm', () => sbAct(s.name, 'rm')));
+      el.append(row);
+    }
+  } catch (e) { $('sb-status').textContent = 'sandboxd: ' + ((e && e.message) || e); }
+}
+async function sbAct(name, verb) {
+  try {
+    const url = '/v1/sandboxes/' + encodeURIComponent(name);
+    if (verb === 'rm') await sbApi(url, { method: 'DELETE' });
+    else await sbApi(url + '/' + verb, { method: 'POST' });
+  } catch (e) { $('sb-status').textContent = verb + ' failed: ' + ((e && e.message) || e); }
+  sbRefresh();
+}
+async function sbExec(name) {
+  const cmd = prompt('command to run inside ' + name, 'uname -a');
+  if (!cmd) return;
+  try {
+    const r = await sbApi('/v1/sandboxes/' + encodeURIComponent(name) + '/exec', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cmd: ['sh', '-c', cmd] }),
+    });
+    $('sb-log').classList.remove('hide');
+    $('sb-log').textContent = (r.stdout || '') + (r.stderr || '') + (r.rc ? 'rc=' + r.rc : '');
+  } catch (e) { $('sb-status').textContent = 'exec failed: ' + ((e && e.message) || e); }
+}
+async function sbLogs(name) {
+  try {
+    const r = await sbApi('/v1/sandboxes/' + encodeURIComponent(name) + '/logs?tail=40');
+    $('sb-log').classList.remove('hide');
+    $('sb-log').textContent = (r && r.log) || '(empty)';
+  } catch (e) { $('sb-status').textContent = 'logs failed: ' + ((e && e.message) || e); }
+}
+$('btn-sandboxes').addEventListener('click', () => setSandboxes(true));
+$('sb-close').addEventListener('click', () => setSandboxes(false));
+$('sheet-sandboxes').addEventListener('click', (e) => { if (e.target === $('sheet-sandboxes')) setSandboxes(false); });
+$('sb-refresh').addEventListener('click', () => sbRefresh());
+$('sb-create').addEventListener('click', async () => {
+  try {
+    await sbApi('/v1/sandboxes', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: $('sb-name').value.trim(), image: $('sb-image').value }),
+    });
+    $('sb-name').value = '';
+    sbRefresh();
+  } catch (e) { $('sb-status').textContent = 'create failed: ' + ((e && e.message) || e); }
+});
 CFG.autoCompact = true;
 Object.assign(CFG, store.get(LS.cfg, {}));
 const loadedSessions = store.get(LS.sess, []);

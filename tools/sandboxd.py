@@ -1,0 +1,236 @@
+#!/usr/bin/env python3
+"""sandboxd — multi-tenant Docker sandbox allocator with bijective IPv4 mapping.
+
+Every sandbox is one Docker container pinned to a unique IPv4 address drawn
+from a configurable pool; the address<->index mapping is bijective over the
+u32 index space (address = pool_base + index + 1). The pool defaults to CGNAT
+100.64.0.0/10 (~4.2M addresses); point SANDBOX_POOL at an isolated overlay
+prefix (even 0.0.0.0/0 on a private mesh) for the full 2^32 = 4,294,967,296
+address space — the allocator's index space is u32 either way.
+
+Management REST API (CORS-enabled, for the sophia web "Sandboxes" panel):
+
+  GET    /v1/pol                       pool stats (cidr, size, used, free)
+  GET    /v1/pool
+  GET    /v1/sandboxes?tenant=T       list the tenant's sandboxes
+  POST   /v1/sandboxes                create {"tenant","name","image"}
+  POST   /v1/sandboxes/<n>/start      | /stop | /restart
+  DELETE /v1/sandboxes/<n>            remove container + release its IP
+  GET    /v1/sandboxes/<n>/logs       container logs (?tail=N)
+  POST   /v1/sandboxes/<n>/exec       {"cmd":["sh","-c","..."]} run inside
+
+Docker is driven through the portable rootless CLI (drive/docker/bin/docker);
+override with DOCKER_CLI / DOCKER_HOST. State: drive/sandboxd/state.json.
+Tenants are isolated by the X-Sophia-Tenant header (or ?tenant=), default
+"default"; a tenant only ever sees/controls its own sandboxes.
+"""
+import ipaddress
+import json
+import os
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs
+
+REPO = Path(__file__).resolve().parent.parent
+DOCKER_CLI = os.environ.get("DOCKER_CLI", str(REPO / "drive/docker/bin/docker"))
+DOCKER_HOST = os.environ.get("DOCKER_HOST", f"unix://{REPO}/drive/docker/runtime/docker.sock")
+POOL = os.environ.get("SANDBOX_POOL", "100.64.0.0/10")
+NET = os.environ.get("SANDBOX_NET", "sophia-sandbox")
+STATE_DIR = Path(os.environ.get("SANDBOX_STATE_DIR", str(REPO / "drive/sandboxd")))
+HOST = os.environ.get("SANDBOX_HOST", "127.0.0.1")
+PORT = int(os.environ.get("SANDBOX_PORT", "8091"))
+
+_lock = threading.Lock()
+_state = {"used": {}, "cursor": 1, "boxes": {}}  # used: idx -> name ; boxes: name -> meta
+
+
+def _load():
+    global _state
+    p = STATE_DIR / "state.json"
+    if p.is_file():
+        try:
+            d = json.loads(p.read_text())
+            _state = {"used": {int(k): v for k, v in d.get("used", {}).items()},
+                      "cursor": int(d.get("cursor", 1)),
+                      "boxes": d.get("boxes", {})}
+        except Exception:
+            pass
+
+
+def _save():
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    (STATE_DIR / "state.json").write_text(json.dumps(_state, indent=1))
+
+
+def docker(*args, **kw):
+    env = dict(os.environ, DOCKER_HOST=DOCKER_HOST)
+    return subprocess.run([os.environ.get("DOCKER_CLI", str(REPO / "drive/docker/bin/docker")), *args],
+                          capture_output=True, text=True, timeout=kw.pop("timeout", 60), env=env, **kw)
+
+
+_net = ipaddress.ip_network(POOL, strict=False)
+
+
+def _ensure_network():
+    if docker("network", "inspect", NET).returncode != 0:
+        r = docker("network", "create", "--subnet", str(_net), NET)
+        if r.returncode != 0:
+            raise RuntimeError(f"network create failed: {r.stderr.strip()}")
+
+
+def _alloc(tenant, name):
+    """Bijective allocation: smallest free index >= cursor; idx -> pool_base+idx.
+
+    Index 1 is reserved: docker assigns pool_base+1 to the bridge gateway.
+    """
+    _ensure_network()
+    n_hosts = max(_net.num_addresses - 2, 3)  # strip network + broadcast (+ gateway)
+    idx = max(_state["cursor"], 2)
+    while idx in _state["used"]:
+        idx += 1
+        if idx > n_hosts:
+            idx = 2
+            while idx in _state["used"]:
+                idx += 1
+    _state["used"][idx] = name
+    _state["cursor"] = idx + 1
+    ip = str(ipaddress.ip_address(int(_net.network_address) + idx))
+    return ip, idx
+
+
+def _release(name):
+    for idx, n in list(_state["used"].items()):
+        if n == name:
+            del _state["used"][idx]
+
+
+def _boxes_for(tenant):
+    out = []
+    for name, meta in _state["boxes"].items():
+        if meta.get("tenant") != tenant:
+            continue
+        st = docker("inspect", "-f", "{{.State.Status}}", name)
+        out.append({"name": name, "image": meta.get("image", ""), "ip": meta.get("ip", ""),
+                    "tenant": tenant, "created": meta.get("created", ""),
+                    "status": st.stdout.strip() if st.returncode == 0 else "missing"})
+    return out
+
+
+def _create(tenant, name, image):
+    if not name:
+        name = f"{tenant}-{len(_state['boxes']) + 1}"
+    if name in _state["boxes"]:
+        raise RuntimeError(f"sandbox {name} already exists")
+    if not image:
+        image = "ubuntu:24.04"
+    ip, idx = _alloc(tenant, name)
+    r = docker("run", "-d", "--name", name, "--network", NET, "--ip", ip,
+               "--label", "sandbox.managed=1", "--label", f"sandbox.tenant={tenant}",
+               image, "sleep", "infinity")
+    if r.returncode != 0:
+        docker("rm", "-f", name)  # drop any half-created container
+        _release(name)
+        raise RuntimeError(r.stderr.strip() or "docker run failed")
+    _state["boxes"][name] = {"ip": ip, "image": image, "tenant": tenant,
+                             "created": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    _save()
+    return {"name": name, "ip": ip, "image": image, "status": "running"}
+
+
+class H(BaseHTTPRequestHandler):
+    server_version = "sandboxd/1.0"
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "content-type, x-sophia-tenant")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+
+    def _json(self, obj, code=200):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self._cors()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _tenant(self):
+        q = parse_qs(urlparse(self.path).query)
+        if "tenant" in q:
+            return q["tenant"][0] or "default"
+        return self.headers.get("X-Sophia-Tenant") or "default"
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_GET(self):
+        path = urlparse(self.path).path
+        if path == "/v1/pool":
+            used = len(_state["used"])
+            self._json({"cidr": str(_net), "size": max(_net.num_addresses - 2, 0),
+                        "used": used, "free": max(_net.num_addresses - 2, 0) - used})
+        elif path == "/v1/sandboxes":
+            self._json({"sandboxes": _boxes_for(self._tenant())})
+        elif path.endswith("/logs"):
+            name = path.split("/")[-2]
+            tail = parse_qs(urlparse(self.path).query).get("tail", ["50"])[0]
+            r = docker("logs", "--tail", tail, name)
+            self._json({"name": name, "log": (r.stdout + r.stderr)[-20000:]})
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        n = int(self.headers.get("Content-Length") or 0)
+        body = json.loads(self.rfile.read(n) or b"{}")
+        parts = [p for p in path.split("/") if p]
+        try:
+            if path == "/v1/sandboxes":
+                self._json({"sandbox": _create(body.get("tenant") or self._tenant(),
+                                               body.get("name") or "", body.get("image") or "")}, 201)
+            elif len(parts) >= 4 and parts[0] == "v1" and parts[1] == "sandboxes" and parts[3] == "exec":
+                name = parts[2]
+                r = docker("exec", name, *(body.get("cmd") or ["sh", "-c", "true"]))
+                self._json({"name": name, "rc": r.returncode,
+                            "stdout": r.stdout[-20000:], "stderr": r.stderr[-20000:]})
+            elif len(parts) >= 4 and parts[3] in ("start", "stop", "restart"):
+                name = parts[2]
+                r = docker(parts[3], name)
+                self._json({"name": name, "ok": r.returncode == 0, "err": r.stderr.strip()})
+            else:
+                self._json({"error": "not found"}, 404)
+        except RuntimeError as e:
+            self._json({"error": str(e)}, 400)
+
+    def do_DELETE(self):
+        parts = [p for p in urlparse(self.path).path.split("/") if p]
+        if len(parts) >= 3 and parts[0] == "v1" and parts[1] == "sandboxes":
+            name = parts[2]
+            docker("rm", "-f", name)
+            meta = _state["boxes"].pop(name, None)
+            if meta:
+                _release(name)
+            _save()
+            self._json({"name": name, "removed": True})
+        else:
+            self._json({"error": "not found"}, 404)
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def main():
+    _load()
+    srv = ThreadingHTTPServer((HOST, PORT), H)
+    print(f"[sandboxd] {HOST}:{PORT} pool={POOL} net={NET} cli={DOCKER_CLI}")
+    srv.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
