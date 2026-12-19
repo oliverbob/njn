@@ -3002,7 +3002,7 @@ const DR_CTBASE = { www: '/var/www', local: '', production: '' };
 function shq(s) { return "'" + String(s).replace(/'/g, `'\\''`) + "'"; }
 function drWorkspaceOf(it) {
   const full = it.path || it.name;
-  const rel = it.isDir ? full0(it) : full.split('/').slice(0, -1).join('/');
+  const rel = it.isDir ? (it.path || '') : full.split('/').slice(0, -1).join('/');
   const root = drRoots[it.drv];
   if (!root) return null;
   if (root.startsWith('incus:')) {
@@ -3026,18 +3026,21 @@ function drSetChatWorkspace(target) {
   if (!s) { if (st) st.textContent = 'select a folder first'; return; }
   const ws = drWorkspaceOf(s);
   if (!ws) { if (st) st.textContent = 'no root known for this drive yet — open a folder on it first'; return; }
-  if (ws.kind !== 'host') {
-    if (st) st.textContent = 'that workspace lives inside ' + ws.ct + ' — the chat workspace stays on the host';
-    return;
-  }
   const sess = activeSession();
-  if (sess) { sess.workspace = ws.path; persist(); }
-  // direct the open chat session at the folder: send the workspace-change
-  // directive as a user turn so the session (and agent) picks it up
-  const dir = 'change workdirectory to ' + ws.path;
+  let prompt;
+  if (ws.kind === 'host') {
+    if (sess) { sess.workspace = ws.path; persist(); }
+    prompt = 'change workdirectory to ' + ws.path;
+  } else {
+    prompt = 'change workdirectory to ' + ws.path +
+      ' (inside incus container ' + ws.ct + '; use incus exec for file access there)';
+  }
   const inbox = $('inbox');
-  if (inbox) { inbox.value = dir; submit(); }
-  if (st) st.textContent = sess ? 'directive sent: ' + dir : 'no open session — directive queued in a new one';
+  if (inbox) {
+    inbox.value = prompt;
+    submit().catch((e) => { if (st) st.textContent = 'directive failed: ' + ((e && e.message) || e); });
+  }
+  if (st) st.textContent = 'directive sent: ' + prompt;
 }
 function drTermLaunch(target) {
   const s = target || drSelItem;
