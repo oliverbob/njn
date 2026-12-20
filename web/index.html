@@ -2829,6 +2829,14 @@ async function detectLocalApis() {
   const results = await Promise.all(cands.map((b) => probeBase(b)));
   return results.filter((r) => r.ok);
 }
+// The Models dialog's API KEY field, as a bearer for direct calls — exactly
+// what a gated base (the :2020 proxy, sophia.silverqueen.pro) expects. The
+// server-side fallback does NOT get it: that hop authenticates as the page.
+function keyHeader() {
+  const el = $('md-key');
+  const k = el ? el.value.trim() : '';
+  return k ? { Authorization: 'Bearer ' + k } : {};
+}
 async function fetchModels(quiet, preselect) {
   const base = effectiveBase().replace(/\/+$/, '');
   const sel = $('md-list');
@@ -2839,7 +2847,7 @@ async function fetchModels(quiet, preselect) {
   let list = null;
   let viaServer = false;
   try {
-    const res = await fetch(base.replace(/\/+$/, '') + '/models', { headers: authHeaders({}) });
+    const res = await fetch(base.replace(/\/+$/, '') + '/models', { headers: Object.assign(authHeaders({}), keyHeader()) });
     if (res.ok) list = (await res.json()).data;
   } catch { /* unreachable or CORS-blocked */ }
   // Browser-direct blocked (https page + http base, PNA, CORS)? Ask the
@@ -2946,7 +2954,7 @@ async function testUpstream() {
   try {
     const res = await fetch(base.replace(/\/+$/, '') + '/chat/completions', {
       method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({}), keyHeader()),
       body: JSON.stringify(body),
     });
     const j = await res.json().catch(() => null);

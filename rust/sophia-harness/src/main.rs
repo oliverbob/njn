@@ -1441,7 +1441,13 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         // upstream::resolve() routes inference to a real OpenAI-compatible API.
         // Only probe reachability when the base points somewhere else.
         if !self_reference {
-            let probe = reqwest_client().get(format!("{base}/models")).send().await;
+            let mut pr = reqwest_client().get(format!("{base}/models"));
+            // probe with the key the caller supplied, so a gated base (the
+            // :2020 proxy, sophia.silverqueen.pro) answers honestly
+            if let Some(k) = body.get("api_key").and_then(Value::as_str).filter(|k| !k.is_empty()) {
+                pr = pr.bearer_auth(k);
+            }
+            let probe = pr.send().await;
             if probe.is_err() {
                 return with_status(json!({"error": format!("upstream unreachable: {base}")}), 400);
             }
@@ -1901,7 +1907,7 @@ fn maybe_brotli(resp: Response<Chan>, want_br: bool, method: Method) -> Response
 fn cors_headers(resp: &mut Response<Chan>, origin: Option<&str>) {
     let h = resp.headers_mut();
     h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, PUT, DELETE, OPTIONS".parse().expect("static header"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type, authorization, x-sophia-token, x-sophia-local-key, x-sophia-tenant, x-sophia-access-key".parse().expect("static header"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type, authorization, x-sophia-token, x-sophia-api-key, x-sophia-local-key, x-sophia-tenant, x-sophia-access-key".parse().expect("static header"));
     // Echo the Origin only for loopback dev and silverqueen.pro pages; every
     // other origin gets no ACAO header at all, so cross-origin scripts from
     // random websites cannot read responses.
