@@ -472,6 +472,10 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
 /* live-mode login gate */
 #login-veil{position:fixed;inset:0;z-index:1000;background:rgb(0 0 0 / .5);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center}
 #login-veil.hide{display:none}
+/* SilverQueen embed (framed by the wallet composer): no admin chrome, no
+   account chip — the member arrived through a handoff, not a login. */
+html.sq-embed header.bar{display:none}
+html.sq-embed #userchip{display:none}
 #veil-card{width:min(340px,90vw);border:1px solid var(--edge2);border-radius:12px;padding:22px;background:var(--card);box-shadow:0 16px 48px rgb(0 0 0 / .4)}
 #veil-card .lbl{color:var(--ink2)}
 #veil-card .num.faint{color:var(--ink2)}
@@ -510,6 +514,17 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
 .um-sep{height:1px;background:var(--edge);margin:6px 4px}
 </style>
 <script>try{const t=localStorage.getItem('sophia.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
+<script>
+/* SilverQueen embed: the wallet/composer frames us with embed params and a
+   one-time handoff token in the hash. Decide the frame chrome before first
+   paint so the admin bar and account chip never flash inside the overlay. */
+(function(){try{
+  const sqQ=new URLSearchParams(location.search);
+  if(sqQ.get('embed')==='1'||sqQ.get('hide')==='nav')document.documentElement.classList.add('sq-embed');
+  const sqT=sqQ.get('theme');
+  if(sqT==='light'||sqT==='dark')document.documentElement.dataset.theme=sqT;
+}catch(e){}})();
+</script>
 </head>
 <body>
 <div id="login-veil" class="hide" role="dialog" aria-modal="true" aria-label="Sign in">
@@ -1158,7 +1173,58 @@ function applySessUi() {
   // live mode binds the sandbox tenant to the account — no tenant picker
   $('sb-tenant').style.display = SESS.live ? 'none' : '';
 }
+// ── SilverQueen embed handoff ─────────────────────────────────────────────
+// The composer opens Sophia framed with a one-time token minted from the
+// member's signed-in comchain session (URL hash: sophia_session +
+// parent_origin). The harness proves it against comchain and returns a
+// session for the member's linked account — created on first use. No
+// password, no 2FA, no login veil: the wallet session is the credential.
+// The hash is stripped before the call so a reload never replays a spent
+// token; on failure the normal session probe below decides what shows.
+async function embedHandoff() {
+  let hash;
+  try { hash = new URLSearchParams(location.hash.replace(/^#/, '')); } catch (e) { return; }
+  const token = (hash.get('sophia_session') || '').trim();
+  if (!token) return;
+  const parent = (hash.get('parent_origin') || '').trim();
+  // Spend the URL before the call: the token is single-use server-side, and
+  // a reload mid-flight must not retry with a spent one.
+  try { history.replaceState(null, '', location.pathname + location.search); } catch (e) { /* keep the hash; the call is still single-use */ }
+  try {
+    const r = await _fetch0('/v1/auth/embed', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ token, parent_origin: parent }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.token) return;
+    const prevUser = store.get('sophia.cacheuser', '');
+    if (prevUser && prevUser !== d.user) wipeUserCache();
+    store.put('sophia.cacheuser', d.user);
+    store.put('sophia.token', d.token);
+    SESS.user = d.user; SESS.admin = !!d.admin; SESS.live = !!d.live; SESS.token = d.token;
+  } catch (e) { /* fall through: the session probe below shows the login veil */ }
+}
+
+// The wallet re-broadcasts its theme while framed; mirror it. Only
+// silverqueen.pro pages and loopback dev origins may steer the frame.
+window.addEventListener('message', (ev) => {
+  const d = ev.data;
+  if (!d || d.type !== 'sq:theme') return;
+  if (d.theme !== 'light' && d.theme !== 'dark') return;
+  let ok = false;
+  try {
+    const host = new URL(ev.origin).hostname;
+    ok = host === 'localhost' || host === '127.0.0.1'
+      || host === 'silverqueen.pro' || host.endsWith('.silverqueen.pro');
+  } catch (e) { return; }
+  if (!ok) return;
+  document.documentElement.dataset.theme = d.theme;
+  try { localStorage.setItem('sophia.theme', d.theme); } catch (e) { /* private mode */ }
+});
+
 async function authBoot() {
+  await embedHandoff(); // SilverQueen embed: spend a one-time handoff token if the hash carries one
   let s = null;
   let status = 0;
   // wrapped fetch: carries the stored session token so a reload stays logged in

@@ -426,6 +426,21 @@ impl Auth {
         self.issue(user, admin)
     }
 
+    /// Issue a session for an account whose identity was already proven by an
+    /// external authority: the SilverQueen embed handoff spends a one-time
+    /// comchain token against /internal/music/authorize before calling this.
+    /// No password and no 2FA are checked — the wallet session *is* the
+    /// credential. The account must already exist (the handoff creates it on
+    /// first use with a random password nobody types).
+    pub fn issue_for(&self, user: &str) -> Option<(String, Session)> {
+        let env = current_env();
+        if !env.accounts.iter().any(|(u, _, _)| u == user) {
+            return None;
+        }
+        let admin = env.admins.iter().any(|a| a == user);
+        self.issue(user, admin)
+    }
+
     fn issue(&self, user: &str, admin: bool) -> Option<(String, Session)> {
         let token = random_hex(24)?;
         let sess = Session {
@@ -575,6 +590,60 @@ fn url_host(url: &str) -> &str {
 /// An Origin/Referer value whose host is under silverqueen.pro?
 pub fn origin_url_ok(url: &str) -> bool {
     host_under_silverqueen(url_host(url))
+}
+
+/// May `parent` frame Sophia for the SilverQueen embed? The handoff token
+/// alone is not enough: the origin that opened the frame must be a wallet
+/// surface we own. Loopback dev origins (any port) always pass; the
+/// production list is extendable with SOPHIA_EMBED_ORIGINS (comma-separated,
+/// exact origins).
+pub fn embed_parent_ok(parent: &str) -> bool {
+    let p = parent.trim().trim_end_matches('/').to_ascii_lowercase();
+    if parent.trim().is_empty() {
+        return false;
+    }
+    for host in ["http://localhost", "http://127.0.0.1"] {
+        if p == host {
+            return true;
+        }
+        if let Some(rest) = p.strip_prefix(&format!("{host}:")) {
+            if !rest.is_empty() && rest.chars().all(|c| c.is_ascii_digit()) {
+                return true;
+            }
+        }
+    }
+    let mut allowed = vec![
+        "https://sq.silverqueen.pro".to_string(),
+        "https://comchain.silverqueen.pro".to_string(),
+        "https://bc.silverqueen.pro".to_string(),
+    ];
+    if let Ok(list) = std::env::var("SOPHIA_EMBED_ORIGINS") {
+        for item in list.split(',') {
+            let o = item.trim().trim_end_matches('/').to_ascii_lowercase();
+            if !o.is_empty() && !allowed.contains(&o) {
+                allowed.push(o);
+            }
+        }
+    }
+    allowed.iter().any(|a| *a == p)
+}
+
+/// A stable Sophia account name for a federated wallet member. The external
+/// id is the wallet uuid — 36 chars with hyphens, 32 hex without — which
+/// fits the account-name rule exactly. Anything unexpected is hashed
+/// deterministically so the mapping stays stable and within bounds.
+pub fn wallet_username(external_id: &str) -> Option<String> {
+    let compact: String = external_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect();
+    if !compact.is_empty() && compact.len() <= 32 {
+        return Some(compact.to_ascii_lowercase());
+    }
+    let mut hasher = Sha1::new();
+    hasher.update(external_id.as_bytes());
+    let hex = sha1_hex(hasher.finalize().as_slice());
+    Some(format!("w{}", &hex[..31]))
 }
 
 /// Non-loopback requests must come from a silverqueen.pro page: the Origin

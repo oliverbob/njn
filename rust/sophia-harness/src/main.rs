@@ -900,6 +900,85 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
         };
     }
+    // SilverQueen embed handoff: a one-time `gmt_music_` token minted by the
+    // member's signed-in comchain session, carried in the framed Sophia's URL
+    // hash. Prove it against comchain — single-use, 10-minute TTL, issuer-
+    // pinned — and hand back a session for the member's linked Sophia
+    // account, created on first use with a random password nobody ever
+    // types. No login wall, no 2FA on this path: the wallet session *is* the
+    // credential, and only wallet origins may open this door.
+    if method == Method::POST && path == "/v1/auth/embed" {
+        let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        let token = b.get("token").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let parent = b.get("parent_origin").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        if !auth::embed_parent_ok(&parent) {
+            return with_status(json!({"error": "this frame is not allowed to open Sophia"}), 403);
+        }
+        if !token.starts_with("gmt_music_") || token.len() > 100 {
+            return with_status(json!({"error": "invalid handoff credential"}), 401);
+        }
+        // Server-side call: the browser keeps no credential beyond the
+        // handoff itself, and comchain's endpoint is the single-use gate.
+        let base = std::env::var("SOPHIA_COMCHAIN_URL")
+            .unwrap_or_else(|_| "https://comchain.silverqueen.pro".to_string());
+        let url = format!("{}/api/v1/internal/music/authorize", base.trim_end_matches('/'));
+        let want_issuer = std::env::var("SOPHIA_EMBED_ISSUER").unwrap_or_else(|_| "silverqueen".to_string());
+        let external = tokio::time::timeout(std::time::Duration::from_secs(8), async {
+            let client = reqwest::Client::builder().build().ok()?;
+            let res = client.post(url.as_str()).json(&json!({"token": token})).send().await.ok()?;
+            if !res.status().is_success() {
+                return None;
+            }
+            let v: Value = res.json().await.ok()?;
+            let data = v.get("data")?;
+            if data.get("active").and_then(Value::as_bool) != Some(true) {
+                return None;
+            }
+            if !want_issuer.is_empty()
+                && data.get("issuer").and_then(Value::as_str).unwrap_or("") != want_issuer.as_str()
+            {
+                return None;
+            }
+            let ext = data.get("external_id").and_then(Value::as_str).unwrap_or("");
+            if ext.is_empty() || ext.len() > 128 {
+                return None;
+            }
+            Some(ext.to_string())
+        })
+        .await
+        .ok()
+        .flatten();
+        let Some(external) = external else {
+            return with_status(json!({"error": "invalid or inactive handoff credential"}), 401);
+        };
+        let Some(user) = auth::wallet_username(&external) else {
+            return with_status(json!({"error": "invalid handoff credential"}), 401);
+        };
+        // First use for this member: create the linked account. The password
+        // is random and kept nowhere — the account is entered through this
+        // handshake or the admin console, never by typing it.
+        if !auth::current_env().accounts.iter().any(|(u, _, _)| *u == user) {
+            let Some(pass) = auth::random_hex(32) else {
+                return with_status(json!({"error": "server error"}), 500);
+            };
+            if let Err(e) = auth::create_account(&user, &pass, false) {
+                // A concurrent first embed may have created it a moment ago.
+                if !auth::current_env().accounts.iter().any(|(u, _, _)| *u == user) {
+                    return with_status(json!({"error": format!("cannot create account: {e}")}), 500);
+                }
+            }
+        }
+        return match st.auth.issue_for(&user) {
+            Some((tok, sess)) => json_res(json!({
+                "token": tok,
+                "user": sess.user,
+                "admin": sess.admin,
+                "live": true,
+                "embedded": true,
+            })),
+            None => with_status(json!({"error": "cannot open a session for this account"}), 500),
+        };
+    }
     if method == Method::POST && path == "/v1/auth/logout" {
         if let Some(t) = auth::token_from_headers(&parts.headers) {
             st.auth.revoke(&t);
