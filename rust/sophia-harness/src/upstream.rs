@@ -160,6 +160,13 @@ pub async fn stream_chat(
             return json_res_with_status(serde_json::json!({"error": "no OpenAI-compatible backend found (upstream points at this server)"}), 502)
         }
     };
+    // say where the chat actually goes — misrouted upstreams were undebuggable
+    // without this line (cfg.base vs resolved base can differ via resolve())
+    eprintln!(
+        "[harness] chat -> {base} (cfg.base {}, model {})",
+        cfg.base,
+        body.get("model").and_then(serde_json::Value::as_str).unwrap_or("?")
+    );
     let mut req = client(0).post(format!("{}/chat/completions", base)).json(&body);
     if !key.is_empty() {
         req = req.bearer_auth(key);
@@ -168,6 +175,9 @@ pub async fn stream_chat(
         Ok(res) => res,
         Err(_) => return json_res_with_status(serde_json::json!({"error": "upstream spawn failed"}), 502),
     };
+    if !res.status().is_success() {
+        eprintln!("[harness] chat upstream {base} returned {}", res.status());
+    }
     let (tx, rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(64);
     st.active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let is_stream = body.get("stream").and_then(serde_json::Value::as_bool).unwrap_or(false);

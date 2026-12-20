@@ -372,8 +372,8 @@ ensure_rust_cli() {
   fi
   echo "[run] building Rust clients (first build can take a few minutes)..."
   if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness); then
-    echo "[run] WARNING: Rust client build failed" >&2
-    return 0
+    echo "[run] ERROR: Rust client build failed — refusing to run a stale binary" >&2
+    exit 1
   fi
   mkdir -p "$HOME/.local/bin"
   cp -f rust/target/release/sophia-rs "$HOME/.local/bin/sophia-rs"
