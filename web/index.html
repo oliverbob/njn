@@ -1072,6 +1072,15 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
 'use strict';
 const LS = { sess: 'sophia.sessions.v1', cfg: 'sophia.settings.v1', theme: 'sophia.theme', key: 'sophia.apiKey', prov: 'sophia.providers.v1', base: 'sophia.base', model: 'sophia.model' };
 const $ = (id) => document.getElementById(id);
+// Hardware identity is shown only on the engine's home surface (loopback
+// :8003). Production surfaces (2020, sq.pro) and LAN viewers get none of it.
+const ENGINE_HOME =
+  /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) &&
+  (location.port === '' || location.port === '8003');
+// Production surfaces must not advertise the raw engine model id either:
+// display-only alias — wire payloads always carry the real id.
+const MODEL_ALIASES = { 'qwen4-dflash': 'Sophia Frontier' };
+const showModel = (id) => (ENGINE_HOME ? id : MODEL_ALIASES[id] || id);
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 const S = {
@@ -2634,7 +2643,7 @@ function meter(rowId, barId, valId, pct, label) {
 }
 function applyStats(st) {
   S.stats = st;
-  if (st.model) { S.model = st.model; $('bar-model').textContent = st.model; }
+  if (st.model) { S.model = st.model; $('bar-model').textContent = showModel(st.model); }
   S.vision = Boolean(st.has_vision);
   if (st.terminal_ws) S.termWsPort = st.terminal_ws;
   const hadAgent = Boolean(S.agent);
@@ -2646,11 +2655,6 @@ function applyStats(st) {
   setPhase(busy ? 'busy' : 'ready', busy ? 'generating' : 'ready');
   $('tel-queue').textContent = run || wait ? `${run} run · ${wait} wait` : 'idle';
 
-  // Hardware identity is shown only on the engine's home surface (loopback
-  // :8003). Production surfaces (2020, sq.pro) and LAN viewers get none of it.
-  const ENGINE_HOME =
-    /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) &&
-    (location.port === '' || location.port === '8003');
   const gpuName = st.gpu?.name || '';
   const shortGpu = trimBrand(gpuName, /^(NVIDIA\s+(GeForce\s+)?|AMD\s+Radeon\s+)/i);
   const vUsed = Number(st.gpu?.vram_used_bytes || 0), vTot = Number(st.gpu?.vram_total_bytes || 0);
@@ -2705,7 +2709,7 @@ function applyStats(st) {
   if (hero)
     hero.textContent = (ENGINE_HOME
       ? [S.model, shortGpu !== '—' && shortGpu, kMax > 0 && num(kMax) + ' ctx', S.vision && 'vision']
-      : [S.model, 'Sophia Frontier Intelligence', S.vision && 'multimodal']
+      : [showModel(S.model), 'Sophia Frontier Intelligence', S.vision && 'multimodal']
     )
       .filter(Boolean)
       .join(' · ');
@@ -2812,7 +2816,7 @@ let cnTab = 'pi';
 function paintConnect() {
   const base = location.origin + '/v1';
   $('cn-url').textContent = base;
-  $('cn-model').textContent = S.model;
+  $('cn-model').textContent = showModel(S.model);
   for (const id of ['cn-copy-url', 'cn-copy-model', 'cn-copy-snip']) $(id).textContent = 'copy';
   const tabs = $('cn-tabs');
   tabs.textContent = '';
@@ -2930,7 +2934,7 @@ async function fetchModels(quiet, preselect) {
       }
     } catch { /* engine origin: no server proxy route */ }
   }
-  for (const m of Array.isArray(list) ? list : []) sel.add(new Option(m.id || m.name, m.id));
+  for (const m of Array.isArray(list) ? list : []) sel.add(new Option(showModel(m.id || m.name), m.id));
   if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
   $('md-status').textContent = quiet ? '' : (Array.isArray(list) ? list.length + ' models' + (viaServer ? ' (via server)' : '') : 'fetch failed — server unreachable or CORS-blocked');
 }
@@ -2972,7 +2976,7 @@ async function autoConnect() {
     S.model = hits[0].models[0];
     store.put(LS.model, S.model);
     const bar = $('bar-model');
-    if (bar) bar.textContent = S.model;
+    if (bar) bar.textContent = showModel(S.model);
   }
 }
 // Provider-select label for a base url: ollama on its port, 'sophia' when
@@ -2999,7 +3003,7 @@ async function updateActiveLine() {
       }
     } catch { /* gated or absent */ }
   }
-  $('md-active').textContent = (base || location.origin + '/v1') + (S.model ? ' · ' + S.model : '');
+  $('md-active').textContent = (base || location.origin + '/v1') + (S.model ? ' · ' + showModel(S.model) : '');
 }
 async function applyModel() {
   const base = effectiveBase(), model = $('md-list').value;
@@ -3054,7 +3058,7 @@ async function applyModel() {
   store.put(LS.base, S.base);
   store.put(LS.model, S.model);
   const bar = $('bar-model');
-  if (bar) bar.textContent = S.model;
+  if (bar) bar.textContent = showModel(S.model);
   updateActiveLine();
   $('md-status').textContent = serverOk ? 'applied (server-side)' : 'applied (browser)';
   loadModelsSheet();
