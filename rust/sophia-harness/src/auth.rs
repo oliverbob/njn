@@ -580,13 +580,22 @@ pub fn origin_allowed(headers: &hyper::header::HeaderMap) -> bool {
     header.and_then(|v| v.to_str().ok()).map(origin_url_ok).unwrap_or(false)
 }
 
-/// CORS echo policy: loopback dev origins and silverqueen.pro pages get their
-/// Origin echoed back; anything else gets no ACAO header at all, so a random
-/// website cannot read responses.
+/// CORS echo policy: loopback dev origins, same-network (private-range)
+/// origins, and silverqueen.pro pages get their Origin echoed back; anything
+/// else gets no ACAO header at all, so a random website cannot read
+/// responses.
 pub fn cors_origin_allowed(origin: &str) -> bool {
     let host = url_host(origin);
     let host = host.to_ascii_lowercase();
-    matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") || host_under_silverqueen(&host)
+    if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") {
+        return true;
+    }
+    if host_under_silverqueen(&host) {
+        return true;
+    }
+    // Pages served from a private network address are the owner's own
+    // machines — a LAN server answers them.
+    host.parse::<std::net::IpAddr>().map(crate::private_ip).unwrap_or(false)
 }
 
 /// Constant-time comparison for the access key (both sides are secrets).

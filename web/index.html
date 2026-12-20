@@ -2837,13 +2837,26 @@ async function fetchModels(quiet, preselect) {
   if (!quiet) $('md-status').textContent = 'fetching…';
   // Direct OpenAI call, exactly like any ollama-style client — no server proxy.
   let list = null;
+  let viaServer = false;
   try {
     const res = await fetch(base.replace(/\/+$/, '') + '/models', { headers: authHeaders({}) });
     if (res.ok) list = (await res.json()).data;
   } catch { /* unreachable or CORS-blocked */ }
+  // Browser-direct blocked (https page + http base, PNA, CORS)? Ask the
+  // serving harness to fetch the list server-side instead — a same-origin
+  // call with no browser network policy in the way.
+  if (!Array.isArray(list)) {
+    try {
+      const res = await fetch('/v1/upstream/models?base=' + encodeURIComponent(base), { headers: authHeaders({}) });
+      if (res.ok) {
+        const j = await res.json();
+        if (Array.isArray(j.data)) { list = j.data; viaServer = true; }
+      }
+    } catch { /* engine origin: no server proxy route */ }
+  }
   for (const m of Array.isArray(list) ? list : []) sel.add(new Option(m.id || m.name, m.id));
   if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
-  $('md-status').textContent = quiet ? '' : (Array.isArray(list) ? list.length + ' models' : 'fetch failed — server unreachable or CORS-blocked');
+  $('md-status').textContent = quiet ? '' : (Array.isArray(list) ? list.length + ' models' + (viaServer ? ' (via server)' : '') : 'fetch failed — server unreachable or CORS-blocked');
 }
 async function loadModelsSheet() {
   fillProviders();
@@ -2883,14 +2896,19 @@ async function applyModel() {
   const key = $('md-key').value.trim();
   // Self-proxy guard: pointing the server-side upstream at this very origin
   // makes the serving server forward every request to itself in a loop.
-  try {
-    const u = new URL(base, location.href);
-    if (u.origin === location.origin) {
-      $('md-status').textContent =
-        'base url points at this server itself — enter the engine address (e.g. http://127.0.0.1:8003/v1)';
-      return;
-    }
-  } catch { /* unparseable base falls through to the fetch error path */ }
+  // Engine-origin pages are the exception: the engine serves the UI and the
+  // models on one port with nothing forwarding in between — pointing the
+  // model source at it is exactly right, not a loop.
+  if (!SB_ENGINE_ORIGIN) {
+    try {
+      const u = new URL(base, location.href);
+      if (u.origin === location.origin) {
+        $('md-status').textContent =
+          'base url points at this server itself — enter the engine address (e.g. http://127.0.0.1:8003/v1)';
+        return;
+      }
+    } catch { /* unparseable base falls through to the fetch error path */ }
+  }
   // Prefer configuring the serving server (harness/agentd): it probes the
   // upstream server-side (no CORS) and its agent loop + chat forwarding then
   // use it too, from any machine. Fall back to browser-direct when the page

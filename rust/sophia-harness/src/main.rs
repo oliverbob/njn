@@ -124,6 +124,34 @@ fn bind_is_loopback(host: &str) -> bool {
     }
 }
 
+/// Ports whose surface stays fully gated even for same-network peers — the
+/// exposed proxy. Comma-separated via SOPHIA_GATED_PORTS; default 2020.
+fn gated_port(port: u16) -> bool {
+    std::env::var("SOPHIA_GATED_PORTS")
+        .unwrap_or_else(|_| "2020".to_string())
+        .split(',')
+        .filter_map(|p| p.trim().parse::<u16>().ok())
+        .any(|p| p == port)
+}
+
+/// Private-network address (RFC1918, link-local, IPv6 ULA/link-local) — the
+/// "same network" check behind same-network trust.
+pub(crate) fn private_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v) => {
+            let o = v.octets();
+            o[0] == 10
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 169 && o[1] == 254)
+        }
+        IpAddr::V6(v) => {
+            let s = v.segments();
+            (s[0] & 0xfe00) == 0xfc00 || (s[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Host-header check for "this request is for the local machine": loopback
 /// names with an optional :port. An empty/missing Host counts as local (the
 /// peer-address check still applies on top of it).
@@ -629,6 +657,17 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
     let peer: Option<SocketAddr> = parts.extensions.get::<SocketAddr>().copied();
     let host_hdr = parts.headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     let local = peer.map(|p| p.ip().is_loopback()).unwrap_or(false) && host_header_is_loopback(host_hdr);
+    // Same-network trust: peers on a private network (the owner's other
+    // machines) are our own — no origin/access-key wall between them. Two
+    // surfaces stay gated regardless: the proxy port (SOPHIA_GATED_PORTS,
+    // default 2020) and anything hosted under silverqueen.pro — the public
+    // domain keeps its login/access-key wall even for LAN peers. (Strip the
+    // port from Host before the domain check: "foo.silverqueen.pro:8360"
+    // must not slip past the suffix match.)
+    let host_name = host_hdr.split(':').next().unwrap_or("");
+    let lan_ok = peer.map(|p| private_ip(p.ip())).unwrap_or(false)
+        && !auth::host_under_silverqueen(host_name)
+        && !gated_port(st.port);
     let access_ok = auth::access_key_ok(&parts.headers, &parts.uri);
     // A registered session passes the external gate regardless of origin: the
     // origin/key check exists to stop anonymous external callers, not logged-in
@@ -638,7 +677,8 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         .or_else(|| auth::token_from_query(&parts.uri))
         .and_then(|t| st.auth.verify(&t))
         .is_some();
-    if !local && !access_ok && !has_session && !auth::origin_allowed(&parts.headers) && !public_surface(&method, path) {
+    if !local && !lan_ok && !access_ok && !has_session && !auth::origin_allowed(&parts.headers) && !public_surface(&method, path) {
+        eprintln!("[gate-debug] peer={peer:?} host={host_hdr:?} local={local} lan_ok={lan_ok} port={}", st.port);
         return with_status(json!({"error": "origin not allowed"}), 403);
     }
 
@@ -669,11 +709,12 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
                 .or_else(|| auth::token_from_query(&parts.uri));
             match token.as_deref().and_then(|t| st.auth.verify(&t)) {
                 Some(sess) => session = Some(sess),
-                // Loopback trust: this machine's own requests (peer AND Host
-                // header both loopback) get the local superadmin identity —
-                // the same token-less path sandboxd serves for the :8003 UI.
-                // Remote callers keep the login gate below.
-                None if local => session = Some(auth::Session {
+                // Loopback + same-network trust: this machine's own requests
+                // and the owner's other machines (peer AND Host both
+                // non-public — see lan_ok) get the local superadmin identity
+                // — the same token-less path sandboxd serves for the :8003
+                // UI. Remote callers keep the login gate below.
+                None if local || lan_ok => session = Some(auth::Session {
                     user: "local".into(),
                     admin: true,
                     expires: u64::MAX,
@@ -691,12 +732,13 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         }
     }
 
-    // Loopback trust: a request that arrived on this machine's loopback (peer
-    // AND Host header) with no session gets the local superadmin identity —
-    // the same token-less path sandboxd already serves for the local :8003 UI
-    // (directory-backed drives, no LOCAL_KEY prompt). Remote callers — LAN,
-    // tunnel, the exposed :2020 proxy — keep the login gate untouched.
-    if live && local && session.is_none() {
+    // Loopback + same-network trust: a request that arrived on this machine
+    // or from the owner's network with no session gets the local superadmin
+    // identity — the same token-less path sandboxd already serves for the
+    // local :8003 UI (directory-backed drives, no LOCAL_KEY prompt). The
+    // gated proxy port and silverqueen.pro hosts never reach this (see
+    // lan_ok above).
+    if live && (local || lan_ok) && session.is_none() {
         session = Some(auth::Session { user: "local".into(), admin: true, expires: u64::MAX });
     }
 
@@ -808,7 +850,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         let totp_required = !auth::current_env().totp_secret.is_empty();
         return match sess {
             Some(sess) => json_res(json!({"user": sess.user, "admin": sess.admin, "live": live, "totp_required": totp_required, "totp_enrolled": st.auth.has_user_totp(&sess.user)})),
-            None if live && local => json_res(json!({"user": "local", "admin": true, "live": live, "totp_required": false, "totp_enrolled": false})),
+            None if live && (local || lan_ok) => json_res(json!({"user": "local", "admin": true, "live": live, "totp_required": false, "totp_enrolled": false})),
             None if live => with_status(json!({"error": "login required", "live": true, "totp_required": totp_required}), 401),
             None => json_res(json!({"user": Value::Null, "admin": false, "live": false, "totp_required": false})),
         };
