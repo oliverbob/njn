@@ -510,7 +510,25 @@ pub async fn run(
     // an old session, a stray client, an escape attempt — is refused outright:
     // never clamped, never executed somewhere else.
     let ws: Option<PathBuf> = match &exec {
-        Exec::Host => canon(&expand(ws_req)),
+        Exec::Host => {
+            // requested workspace if it is a directory, else the last one
+            // this server ran with, else the server's own directory — so a
+            // fresh client (no workspace knowledge yet) still gets an agent
+            // instead of a hard error. Sandboxed turns never reach this arm.
+            let mut cand = canon(&expand(ws_req)).filter(|p| p.is_dir());
+            if cand.is_none() {
+                cand = st
+                    .workspace
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone()
+                    .filter(|p| p.is_dir());
+            }
+            if cand.is_none() {
+                cand = std::env::current_dir().ok().filter(|p| p.is_dir());
+            }
+            cand
+        }
         Exec::Box { .. } => {
             if ws_req.trim().is_empty() || ws_req == "." {
                 Some(PathBuf::from(BOX_ROOT))
