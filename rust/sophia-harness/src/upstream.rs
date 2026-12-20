@@ -186,9 +186,10 @@ pub async fn chat_once(base: &str, key: &str, body: &serde_json::Value, prompt_t
             req = req.bearer_auth(key);
         }
         if let Ok(res) = req.send().await {
-            if let Ok(value) = res.json::<serde_json::Value>().await {
+            if let Ok(mut value) = res.json::<serde_json::Value>().await {
                 if value.is_object() {
                     note_usage(&value, prompt_tokens);
+                    echo_public_model(&mut value);
                     return Some(value);
                 }
             }
@@ -261,14 +262,28 @@ pub async fn stream_chat(
             if first_ms < 0.0 {
                 first_ms = started.elapsed().as_secs_f64() * 1000.0;
             }
-            // Non-stream bodies are small; keep them for usage extraction
-            // (SSE streams carry usage in their chunks via scan_usage).
+            // Non-stream bodies are small: keep them for usage extraction and
+            // send once at the end so the model echo can carry the public name.
+            // (SSE streams carry usage in their chunks via scan_usage.)
             if !is_stream {
                 acc.extend_from_slice(&chunk);
+                continue;
             }
             scan_usage(&mut usage, &chunk);
             if tx.send(chunk).await.is_err() {
                 break;
+            }
+        }
+        if !is_stream {
+            let mut out = acc.clone();
+            if let Ok(mut v) = serde_json::from_slice::<serde_json::Value>(&acc) {
+                echo_public_model(&mut v);
+                if let Ok(b) = serde_json::to_vec(&mut v) {
+                    out = b;
+                }
+            }
+            if tx.send(bytes::Bytes::from(out)).await.is_err() {
+                return;
             }
         }
         // Meter this completion against the caller's API key, if any.
@@ -293,6 +308,16 @@ pub async fn stream_chat(
         st.active.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
     });
     sse_res(rx)
+}
+
+/// When the public alias is configured, a response naming the internal model
+/// names the public one instead — clients never see the raw engine id.
+fn echo_public_model(value: &mut serde_json::Value) {
+    let Some((pub_name, internal)) = public_model() else { return };
+    let cur = value.get("model").and_then(serde_json::Value::as_str).unwrap_or("");
+    if cur == internal {
+        value["model"] = serde_json::Value::String(pub_name);
+    }
 }
 
 /// Keep the last embedded `usage` object seen in an SSE chunk.
