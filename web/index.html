@@ -476,6 +476,10 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
    account chip — the member arrived through a handoff, not a login. */
 html.sq-embed header.bar{display:none}
 html.sq-embed #userchip{display:none}
+/* mode=chat: conversation history only — the stack-panel dock (sandboxes,
+   drive, hosting, workspace chat, terminal) belongs to the full studio,
+   reached by Build with AI. The session rail stays: it is the history. */
+html.sq-mode-chat #rightnav{display:none}
 #veil-card{width:min(340px,90vw);border:1px solid var(--edge2);border-radius:12px;padding:22px;background:var(--card);box-shadow:0 16px 48px rgb(0 0 0 / .4)}
 #veil-card .lbl{color:var(--ink2)}
 #veil-card .num.faint{color:var(--ink2)}
@@ -521,6 +525,7 @@ html.sq-embed #userchip{display:none}
 (function(){try{
   const sqQ=new URLSearchParams(location.search);
   if(sqQ.get('embed')==='1'||sqQ.get('hide')==='nav')document.documentElement.classList.add('sq-embed');
+  if(sqQ.get('mode')==='chat')document.documentElement.classList.add('sq-mode-chat');
   const sqT=sqQ.get('theme');
   if(sqT==='light'||sqT==='dark')document.documentElement.dataset.theme=sqT;
 }catch(e){}})();
