@@ -321,7 +321,28 @@ install_cmd() {
     fi
     case ":$PATH:" in
         *":$HOME/.local/bin:"*) ;;
-        *) echo "[install] NOTE: $HOME/.local/bin is not on PATH — add it to your shell rc" ;;
+        *)
+            # Terminal tabs are NON-LOGIN shells: they read ~/.bashrc /
+            # ~/.zshrc, never ~/.profile — so without this, 'sophia' is
+            # invisible in a normal terminal even though it is installed.
+            # Append a guarded, idempotent block to the user's shell rc.
+            rc=""
+            case "${SHELL:-}" in
+                *zsh) rc="$HOME/.zshrc" ;;
+                *)    rc="$HOME/.bashrc" ;;
+            esac
+            if ! grep -qF 'sophia: ensure ~/.local/bin' "$rc" 2>/dev/null; then
+                {
+                    echo ''
+                    echo '# sophia: ensure ~/.local/bin is on PATH (non-login shells skip ~/.profile)'
+                    echo 'case ":$PATH:" in'
+                    echo '  *":$HOME/.local/bin:"*) ;;'
+                    echo '  *) PATH="$HOME/.local/bin:$PATH"; export PATH ;;'
+                    echo 'esac'
+                } >> "$rc" 2>/dev/null \
+                    && echo "[install] added ~/.local/bin to PATH in ~/${rc##*/} — open a NEW terminal (or: source ~/${rc##*/})"
+            fi
+            ;;
     esac
     if command -v python3 >/dev/null 2>&1; then
         echo "[install] python3 found (agentd gateway available for GPU-mode serving)"
