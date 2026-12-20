@@ -1334,7 +1334,12 @@ async function httpErr(res) {
   if (res.status === 401) e.needsKey = true;
   return e;
 }
-const failText = (e) => e instanceof TypeError ? 'Cannot reach server at ' + location.origin + ' (stopped, restarting, or tunnel closed)' : String(e?.message || e);
+const failText = (e) => {
+  const s = e instanceof TypeError
+    ? 'Cannot reach server at ' + location.origin + ' (stopped, restarting, or tunnel closed)'
+    : String(e?.message || e);
+  return s && s.trim() ? s : 'unknown error (raw cause in the browser console)';
+};
 
 /* ---- markdown + code tinting (own implementation) ---- */
 const KEYWORDS = 'const let var function return if else for while do switch case break continue class struct enum namespace template typename using typedef auto static inline constexpr noexcept override virtual public private protected new delete try catch throw import export from default async await yield def lambda pass with as in not and or is null nullptr undefined fn pub mut impl trait match loop mod crate ref move where type interface package go defer chan select range map func int float double void bool char byte string str size_t bool_ i32 u32 i64 u64 f32 f64 __global__ __device__ __shared__ __host__ cudaError_t cudaStream_t SELECT FROM WHERE JOIN ORDER GROUP BY LIMIT INSERT UPDATE';
@@ -2113,6 +2118,7 @@ async function runChat(s, afterShrink) {
         if (await shrink(s)) { retry = true; await runChat(s, true); return; }
       }
       m.error = failText(e);
+      console.error('sophia: chat error', e);
       p.err.textContent = m.error;
       if (e?.needsKey) {
         const link = document.createElement('button');
@@ -2539,6 +2545,7 @@ async function runAgent(s, uiArg) {
     else {
       m.agent.status = 'error';
       m.agent.error = failText(e);
+      console.error('sophia: agent error', e);
       if (e?.needsKey) openParams(true);
     }
   } finally {
