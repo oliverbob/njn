@@ -1125,14 +1125,18 @@ async function authBoot() {
   } catch (e) {
     return;
   }
+  // Engine origin: the server has no auth surface at all (404 in the engine's
+  // error shape) — that is the legacy open mode, not a login wall. Detect it
+  // BEFORE the veil check: an error object there would otherwise read as
+  // "login required" and demand credentials this server cannot verify.
+  SB_ENGINE_ORIGIN = !!(s && s.error && s.error.type === 'not_found_error');
   // A dead/revoked token must surface as the login screen, not a zombie UI
   // stuck on "connecting" whose every later fetch silently 401s.
-  if (status === 401 || (s && s.error && !s.user && s.live !== false)) {
+  if (!SB_ENGINE_ORIGIN && (status === 401 || (s && s.error && !s.user && s.live !== false))) {
     showLogin(true);
     return;
   }
   SESS.live = !!s.live;
-  SB_ENGINE_ORIGIN = !!(s && s.error && s.error.type === 'not_found_error');
   if (SB_ENGINE_ORIGIN) {
     // engine port: no sandbox surface — this box serves the local drive only
     const sbBtn = document.getElementById('rn-sandboxes');

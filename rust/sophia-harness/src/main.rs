@@ -669,6 +669,15 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
                 .or_else(|| auth::token_from_query(&parts.uri));
             match token.as_deref().and_then(|t| st.auth.verify(&t)) {
                 Some(sess) => session = Some(sess),
+                // Loopback trust: this machine's own requests (peer AND Host
+                // header both loopback) get the local superadmin identity —
+                // the same token-less path sandboxd serves for the :8003 UI.
+                // Remote callers keep the login gate below.
+                None if local => session = Some(auth::Session {
+                    user: "local".into(),
+                    admin: true,
+                    expires: u64::MAX,
+                }),
                 // machine caller presenting the access key: allowed without a
                 // session (drive/sandbox APIs still require a real session —
                 // see the sandboxd guard below)
@@ -680,6 +689,15 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if setup_path && !first_run && session.as_ref().map(|s| s.admin) != Some(true) {
             return with_status(json!({"error": "admin only"}), 403);
         }
+    }
+
+    // Loopback trust: a request that arrived on this machine's loopback (peer
+    // AND Host header) with no session gets the local superadmin identity —
+    // the same token-less path sandboxd already serves for the local :8003 UI
+    // (directory-backed drives, no LOCAL_KEY prompt). Remote callers — LAN,
+    // tunnel, the exposed :2020 proxy — keep the login gate untouched.
+    if live && local && session.is_none() {
+        session = Some(auth::Session { user: "local".into(), admin: true, expires: u64::MAX });
     }
 
     // The caller's raw session token — forwarded to sandboxd on the user's
@@ -790,6 +808,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         let totp_required = !auth::current_env().totp_secret.is_empty();
         return match sess {
             Some(sess) => json_res(json!({"user": sess.user, "admin": sess.admin, "live": live, "totp_required": totp_required, "totp_enrolled": st.auth.has_user_totp(&sess.user)})),
+            None if live && local => json_res(json!({"user": "local", "admin": true, "live": live, "totp_required": false, "totp_enrolled": false})),
             None if live => with_status(json!({"error": "login required", "live": true, "totp_required": totp_required}), 401),
             None => json_res(json!({"user": Value::Null, "admin": false, "live": false, "totp_required": false})),
         };
