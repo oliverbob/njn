@@ -120,7 +120,7 @@ const api = async (path, init) => {
 };
 const fmtN = (n) => (n || 0).toLocaleString('en-US');
 const fmtT = (ts) => ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
-function modal(title, body, buttons) {
+function modal(title, body, buttons, onValue) {
   return new Promise((resolve) => {
     $('m-t').textContent = title;
     $('m-b').textContent = body;
@@ -132,12 +132,36 @@ function modal(title, body, buttons) {
       el.textContent = b.label;
       el.addEventListener('click', () => {
         $('overlay').classList.add('hide');
+        // synchronous, inside the click gesture — clipboard writes need it
+        if (onValue) onValue(b.value);
         resolve(b.value);
       });
       row.appendChild(el);
     }
     $('overlay').classList.remove('hide');
   });
+}
+/* Clipboard without a secure context: http://0.0.0.0:2020 has no
+   navigator.clipboard at all, so fall back to a hidden textarea +
+   execCommand, which works everywhere. */
+function legacyCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  ta.remove();
+  return ok;
+}
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).then(() => true, () => legacyCopy(text));
+  }
+  return Promise.resolve(legacyCopy(text));
 }
 const askConfirm = (msg, label) => modal('confirm', msg, [
   { label: 'cancel', value: false },
@@ -148,8 +172,12 @@ function notifyKey(key) {
   return modal('key issued — shown once', key, [
     { label: 'copy', value: 'copy' },
     { label: 'close', value: true },
-  ]).then((v) => {
-    if (v === 'copy' && navigator.clipboard) navigator.clipboard.writeText(key);
+  ], (v) => {
+    if (v !== 'copy') return;
+    copyText(key).then((ok) => {
+      if (ok) notify('key copied to clipboard', 'sophia');
+      else modal('copy failed', 'select the key and copy it manually:\n\n' + key, [{ label: 'close', value: true }]);
+    });
   });
 }
 
