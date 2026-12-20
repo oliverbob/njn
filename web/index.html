@@ -2913,7 +2913,7 @@ async function fetchModels(quiet, preselect) {
 }
 async function loadModelsSheet() {
   fillProviders();
-  $('md-active').textContent = (S.base || location.origin + '/v1') + (S.model ? ' · ' + S.model : '');
+  updateActiveLine();
   $('md-base').value = S.base || location.origin + '/v1';
   $('md-provider').value = S.base ? provLabel(S.base) : 'sophia';
   if (!S.base) {
@@ -2953,6 +2953,22 @@ function provLabel(b) {
   } catch { /* unparseable */ }
   return 'custom';
 }
+// The active line must say where traffic really goes: S.base when the
+// browser calls the base directly, otherwise the serving server's configured
+// upstream (server-side mode), otherwise this origin.
+async function updateActiveLine() {
+  let base = S.base;
+  if (!base) {
+    try {
+      const r = await fetch('/v1/upstream', { headers: authHeaders({}) });
+      if (r.ok) {
+        const j = await r.json();
+        if (j.upstream) base = j.upstream + ' (via server)';
+      }
+    } catch { /* gated or absent */ }
+  }
+  $('md-active').textContent = (base || location.origin + '/v1') + (S.model ? ' · ' + S.model : '');
+}
 async function applyModel() {
   const base = effectiveBase(), model = $('md-list').value;
   if (!base || !model) { $('md-status').textContent = 'base url and model required'; return; }
@@ -2977,6 +2993,7 @@ async function applyModel() {
   // use it too, from any machine. Fall back to browser-direct when the page
   // is served by something without the endpoint (e.g. seppia itself).
   let serverOk = false;
+  let serverMsg = '';
   try {
     const res = await fetch('/v1/upstream', {
       method: 'POST',
@@ -2984,16 +3001,26 @@ async function applyModel() {
       body: JSON.stringify({ upstream: base, model, api_key: key }),
     });
     serverOk = res.ok;
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      serverMsg = j.error || ('HTTP ' + res.status);
+    }
   } catch { /* no server-side endpoint */ }
   // Server-side upstream configured: keep chat same-origin so the server
   // forwards it (no CORS anywhere). Otherwise become a direct OpenAI client.
   S.base = serverOk ? '' : base;
   S.model = model;
+  $('md-status').textContent = serverOk
+    ? 'applied server-side — chat routes through this server to ' + base
+    : (serverMsg
+        ? 'server-side apply failed: ' + serverMsg + ' — using browser-direct instead'
+        : 'applied browser-direct');
   if (key) store.put(LS.key, key);
   store.put(LS.base, S.base);
   store.put(LS.model, S.model);
   const bar = $('bar-model');
   if (bar) bar.textContent = S.model;
+  updateActiveLine();
   $('md-status').textContent = serverOk ? 'applied (server-side)' : 'applied (browser)';
   loadModelsSheet();
   refreshStats();
