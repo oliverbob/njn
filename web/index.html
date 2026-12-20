@@ -954,6 +954,18 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
         </div>
         <div class="num faint hide" id="st-lk-out" style="font-size:11px;margin-top:8px;word-break:break-all"></div>
       </div>
+      <div>
+        <div class="lbl" style="margin-bottom:6px">API keys — metered access</div>
+        <div class="num faint" id="st-keys-state" style="font-size:11px;margin-bottom:8px">checking…</div>
+        <div id="st-keys-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+        <div class="flex" style="gap:6px;flex-wrap:wrap">
+          <input id="st-key-name" class="field" style="font-size:12px;width:130px" placeholder="name (who gets it)">
+          <input id="st-key-cap" class="field num" style="font-size:12px;width:96px" placeholder="cap (tokens)" inputmode="numeric">
+          <input id="st-key-days" class="field num" style="font-size:12px;width:56px" placeholder="days" inputmode="numeric">
+          <button class="btn" id="st-key-create">create key</button>
+        </div>
+        <div class="num faint hide" id="st-keys-out" style="font-size:11px;margin-top:8px;word-break:break-all;cursor:pointer" title="click to copy"></div>
+      </div>
       <span class="num faint" id="st-status" style="font-size:11px"></span>
     </div>
   </div>
@@ -3490,7 +3502,7 @@ function setSettings(open) {
   $('sheet-settings').classList.toggle('hide', !open);
   if (open) {
     openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
-    stLoad();
+    stLoad(); stKeysLoad();
   }
 }
 async function stLoad() {
@@ -3508,6 +3520,78 @@ async function stLoad() {
       : 'LOCAL_KEY is empty — the Local drive is locked for everyone';
   } catch (e) { $('st-status').textContent = 'settings: ' + ((e && e.message) || e); }
 }
+/* ---- API keys card: mint / meter / revoke (admin) ---- */
+let stLastKey = '';
+async function stKeysLoad() {
+  const list = $('st-keys-list'), state = $('st-keys-state');
+  try {
+    const r = await fetch('/v1/keys', { headers: authHeaders({}) });
+    if (r.status === 404) {
+      $('st-keys-state').textContent = 'metering is off — set METERING=true in .env to issue keys';
+      $('st-keys-list').innerHTML = '';
+      return;
+    }
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    const keys = d.keys || [];
+    const n = (x) => (x || 0).toLocaleString('en-US');
+    $('st-keys-state').textContent = d.keys.length + (d.keys.length === 1 ? ' key' : ' keys') + ' — mint one per user you want on the API';
+    const list = $('st-keys-list');
+    list.innerHTML = '';
+    for (const k of d.keys) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;justify-content:space-between;gap:6px;align-items:center;border:1px solid var(--edge);border-radius:6px;padding:6px 8px';
+      const expired = k.expires && k.expires * 1000 < Date.now();
+      const stateTxt = k.revoked ? 'revoked' : (k.expires && expired ? 'expired' : 'active');
+      const cap = k.token_limit ? n(k.total_tokens) + ' / ' + n(k.token_limit) + ' tokens' : n(k.total_tokens) + ' tokens';
+      const used = k.last_used ? ' · last ' + new Date(k.last_used * 1000).toISOString().slice(0, 16).replace('T', ' ') : '';
+      row.innerHTML = '<div style="min-width:0"><div class="num" style="font-size:12px">' + esc(k.name) +
+        ' <span class="faint">· ' + k.id + ' · ' + stateTxt + '</span></div>' +
+        '<div class="num faint" style="font-size:10.5px">' + n(k.requests) + ' requests · ' + cap + used + '</div></div>';
+      if (!k.revoked && !expired) {
+        const b = document.createElement('button');
+        b.className = 'btn'; b.style.fontSize = '10.5px'; b.textContent = 'revoke';
+        b.addEventListener('click', async () => {
+          const rr = await fetch('/v1/keys/revoke', {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+            body: JSON.stringify({ id: k.id }),
+          });
+          toast(rr.ok ? 'revoked ' + k.name : 'revoke failed');
+          stKeysLoad();
+        });
+        row.appendChild(b);
+      }
+      list.appendChild(row);
+    }
+  } catch (e) { $('st-keys-state').textContent = 'keys: ' + ((e && e.message) || e); }
+}
+$('st-key-create').addEventListener('click', async () => {
+  const name = $('st-key-name').value.trim();
+  const out = $('st-keys-out');
+  out.classList.remove('hide');
+  if (!name) { out.textContent = 'name required'; return; }
+  const body = { name };
+  const cap = parseInt($('st-key-cap').value, 10);
+  if (cap > 0) body.token_limit = cap;
+  const days = parseInt($('st-key-days').value, 10);
+  if (days > 0) body.expires_days = days;
+  const r = await fetch('/v1/keys', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+    body: JSON.stringify(body),
+  });
+  const d = await r.json().catch(() => ({}));
+  if (d.key) {
+    stLastKey = d.key;
+    out.textContent = 'key (shown once — click to copy): ' + d.key;
+    $('st-key-name').value = ''; $('st-key-cap').value = ''; $('st-key-days').value = '';
+    stKeysLoad();
+  } else {
+    out.textContent = 'create failed: ' + (d.error || ('HTTP ' + r.status));
+  }
+});
+$('st-keys-out').addEventListener('click', () => { if (stLastKey) navigator.clipboard && navigator.clipboard.writeText(stLastKey); });
 $('btn-settings').addEventListener('click', () => setSettings($('sheet-settings').classList.contains('hide')));
 $('btn-live').addEventListener('click', () => window.open('/live', '_blank'));
 
