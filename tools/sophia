@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# sophia — launch the Sophia TUI on this machine.
+#
+# Installed by run.sh as ~/.local/bin/sophia (a symlink to this file in the
+# repo). If nothing is serving the TUI's port yet, it starts the server
+# (harness mode — no GPU required), then hands the terminal to sophia-rs.
+# The model list the TUI offers is the server's list: whatever sits in the
+# repo's models/ dir plus whatever the configured upstream serves — the
+# same models the web UI shows.
+set -u
+
+PORT="${SOPHIA_PORT:-${PORT:-8003}}"
+
+# ── locate the repo ─────────────────────────────────────────────────────────
+REPO=""
+if [ -n "${SOPHIA_REPO:-}" ] && [ -f "$SOPHIA_REPO/run.sh" ]; then
+  REPO="$SOPHIA_REPO"
+else
+  # installed as a symlink: resolve back to <repo>/tools/sophia
+  src="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+  cand="$(dirname "$(dirname "$src")")"
+  if [ -f "$cand/run.sh" ]; then REPO="$cand"; fi
+fi
+if [ -z "$REPO" ]; then
+  # walk up from the current directory
+  d="$PWD"
+  while [ "$d" != "/" ]; do
+    if [ -f "$d/run.sh" ] && [ -d "$d/rust" ]; then REPO="$d"; break; fi
+    d="$(dirname "$d")"
+  done
+fi
+
+# ── find the TUI ─────────────────────────────────────────────────────────────
+SR=""
+for c in "$(command -v sophia-rs 2>/dev/null)" "$HOME/.local/bin/sophia-rs" "${REPO:+$REPO/rust/target/release/sophia-rs}"; do
+  if [ -n "$c" ] && [ -x "$c" ]; then SR="$c"; break; fi
+done
+if [ -z "$SR" ]; then
+  echo "sophia: sophia-rs not found — run './run.sh install' in the sophia repo first" >&2
+  exit 1
+fi
+
+port_open() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
+
+# ── make sure a server is listening ─────────────────────────────────────────
+if ! port_open; then
+  if [ -z "$REPO" ]; then
+    echo "sophia: nothing on 127.0.0.1:$PORT and no sophia repo found — set SOPHIA_REPO or run ./run.sh in one" >&2
+    exit 1
+  fi
+  # A GPU machine serves its engine, not the harness: never auto-start that.
+  if [ -f "$REPO/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" ] \
+     && command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+    echo "sophia: nothing on :$PORT but this machine serves the GPU engine — start it first: $REPO/run.sh start" >&2
+    exit 1
+  fi
+  # .env (if the owner put one there) carries HARNESS_UPSTREAM & friends
+  if [ -f "$REPO/.env" ]; then
+    set -a
+    . "$REPO/.env"
+    set +a
+  fi
+  HB=""
+  for c in "$(command -v sophia-harness 2>/dev/null)" "$HOME/.local/bin/sophia-harness" "$REPO/rust/target/release/sophia-harness"; do
+    if [ -n "$c" ] && [ -x "$c" ]; then HB="$c"; break; fi
+  done
+  if [ -z "$HB" ]; then
+    echo "sophia: sophia-harness not found — run './run.sh install' in the repo first" >&2
+    exit 1
+  fi
+  # .env (if the owner put one there) carries HARNESS_UPSTREAM & friends
+  if [ -f "$REPO/.env" ]; then
+    set -a
+    . "$REPO/.env"
+    set +a
+  fi
+  mkdir -p "$REPO/logs"
+  echo "sophia: nothing on :$PORT — starting the server (log: $REPO/logs/sophia.log)"
+  (
+    cd "$REPO" || exit 1
+    NJN_WEB_DIR="$REPO/web" nohup "$HB" --host 127.0.0.1 --port "$PORT" \
+      --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}" \
+      >> "$REPO/logs/sophia.log" 2>&1 &
+  )
+  for _ in $(seq 1 15); do
+    port_open && break
+    sleep 1
+  done
+  if ! port_open; then
+    echo "sophia: the server did not come up — see $REPO/logs/sophia.log" >&2
+    exit 1
+  fi
+fi
+
+export SOPHIA_URL="${SOPHIA_URL:-http://127.0.0.1:$PORT}"
+exec "$SR"

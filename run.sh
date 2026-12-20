@@ -303,6 +303,9 @@ install_cmd() {
     }
     mkdir -p "$HOME/.local/bin"
     cp -f rust/target/release/sophia-rs rust/target/release/sophia-harness "$HOME/.local/bin/"
+    if [ -f "$ROOT/tools/sophia" ]; then
+      ln -sf "$ROOT/tools/sophia" "$HOME/.local/bin/sophia"
+    fi
     if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
         ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null || true
         ln -s "$HOME/.local/bin/sophia-harness" /usr/local/bin/sophia-harness 2>/dev/null || true
@@ -332,6 +335,12 @@ install_cmd() {
 # Rust toolchain exists (opt out: --no-install / SOPHIA_AUTOINSTALL=0), then
 # builds and installs both binaries into ~/.local/bin.
 ensure_rust_cli() {
+  # the `sophia` command: TUI launcher, installed even when the binaries
+  # already exist (it lives in the repo; ~/.local/bin/sophia symlinks it)
+  if [ -f "$ROOT/tools/sophia" ]; then
+    mkdir -p "$HOME/.local/bin"
+    ln -sf "$ROOT/tools/sophia" "$HOME/.local/bin/sophia"
+  fi
   if command -v sophia-rs >/dev/null 2>&1 && command -v sophia-harness >/dev/null 2>&1; then
     return 0
   fi
@@ -449,7 +458,8 @@ case "$CMD" in
     echo "             stop/restart tear it down; log in logs/proxy.N.log)"
     echo "  tui = launch the sophia-rs terminal UI against :$PORT — auto-starts the"
     echo "        harness here when nothing serves the port; its model list is the"
-    echo "        upstream's plus everything in models/"
+    echo "        upstream's plus everything in models/. The same thing is available"
+    echo "        from any shell afterwards via the installed 'sophia' command"
     echo "  SLOTS=N  = N concurrent connections on one VRAM-resident model (default 4 = multi-user"
     echo "             chat, ~8K ctx per connection at CTX=32768; SLOTS=1 for single-session"
     echo "             long-context; qwen4-engine: --parallel N; seppia: --max-batch N on v0.8.0+;"
@@ -587,7 +597,7 @@ if [ "$NEED_HARNESS" = 1 ]; then
   export NJN_WEB_DIR="$ROOT/web"
   echo "[run] web UI:   http://${HOST}:${PORT}/ (served from $ROOT/web)"
   echo "[run] upstream: ${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1} — override with HARNESS_UPSTREAM=... ./run.sh"
-  echo "[run] TUI:      sophia-rs in another terminal (or ./run.sh tui) — same server, model list = upstream + models/"
+  echo "[run] TUI:      'sophia' in any shell (or ./run.sh tui) — starts the server if needed, model list = upstream + models/"
   HB_ARGS=(--host "$HOST" --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}"
            --port "${PORT:-8003}")
   [ -n "${HARNESS_MODEL:-}" ] && HB_ARGS+=(--model "$HARNESS_MODEL")
