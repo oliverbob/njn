@@ -648,6 +648,7 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
       <button class="btn" id="btn-logs"><span>Logs</span></button>
       <button class="btn" id="btn-params"><span>Params</span><span class="pip hide" id="params-pip"></span></button>
       <button class="btn hide" id="btn-settings"><span>Settings</span></button>
+      <button class="btn hide" id="btn-users"><span>Users</span></button>
       <button class="btn hide" id="btn-live" title="Open the live setup console"><span>Live</span></button>
       <button class="btn icon" id="btn-theme" aria-label="Toggle theme" title="Toggle dark/light"></button>
     </header>
@@ -959,7 +960,7 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
         <div class="num faint" id="st-keys-state" style="font-size:11px;margin-bottom:8px">checking…</div>
         <div id="st-keys-list" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
         <div class="flex" style="gap:6px;flex-wrap:wrap">
-          <input id="st-key-name" class="field" style="font-size:12px;width:130px" placeholder="name (who gets it)">
+          <input id="st-key-name" class="field" list="dl-users" style="font-size:12px;width:130px" placeholder="user (who gets it)">
           <input id="st-key-cap" class="field num" style="font-size:12px;width:96px" placeholder="cap (tokens)" inputmode="numeric">
           <input id="st-key-days" class="field num" style="font-size:12px;width:56px" placeholder="days" inputmode="numeric">
           <button class="btn" id="st-key-create">create key</button>
@@ -970,6 +971,29 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
     </div>
   </div>
 </div>
+<div class="sheetwrap hide" id="sheet-users" role="dialog" aria-modal="true">
+  <div class="sheet">
+    <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
+      <span class="lbl">Users</span>
+      <button class="btn plain" id="us-close" aria-label="Close users"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
+      <input id="us-search" class="field" style="font-size:12px" placeholder="search users…" spellcheck="false">
+      <div id="us-list" style="display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow-y:auto"></div>
+      <div>
+        <div class="lbl" style="margin-bottom:6px">add user</div>
+        <div class="flex" style="gap:6px;flex-wrap:wrap">
+          <input id="us-new-name" class="field" style="font-size:12px;width:110px" placeholder="username" spellcheck="false">
+          <input id="us-new-pass" class="field" type="password" style="font-size:12px;width:110px" placeholder="password" autocomplete="new-password">
+          <label class="num faint" style="font-size:11px;display:flex;align-items:center;gap:4px"><input id="us-new-admin" type="checkbox"> admin</label>
+          <button class="btn" id="us-new-add">add user</button>
+        </div>
+      </div>
+      <div class="num faint hide" id="us-out" style="font-size:11px;word-break:break-all"></div>
+    </div>
+  </div>
+</div>
+<datalist id="dl-users"></datalist>
 <div class="sheetwrap hide" id="sheet-models" role="dialog" aria-modal="true">
   <div class="sheet">
     <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
@@ -1108,6 +1132,7 @@ function applySessUi() {
   const logged = !!(SESS.live && SESS.user);
   $('userchip').classList.toggle('hide', !logged);
   $('btn-settings').classList.toggle('hide', !(SESS.live && SESS.admin));
+  $('btn-users').classList.toggle('hide', !(SESS.live && SESS.admin));
   $('btn-live').classList.toggle('hide', !(SESS.live && SESS.admin));
   if (logged) {
     const initial = (SESS.user[0] || '?').toUpperCase();
@@ -2991,7 +3016,7 @@ function saveProvider() {
 function setModels(open) {
   rememberPanel('models', open);
   $('sheet-models').classList.toggle('hide', !open);
-  if (open) { openParams(false); setLogs(false); setConnect(false); loadModelsSheet(); }
+  if (open) { openParams(false); setLogs(false); setConnect(false); setUsers(false); loadModelsSheet(); }
 }
 
 /* ---- global wiring (delegated) ---- */
@@ -3501,7 +3526,7 @@ $('sb-create').addEventListener('click', async () => {
 function setSettings(open) {
   $('sheet-settings').classList.toggle('hide', !open);
   if (open) {
-    openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
+    openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false); setUsers(false);
     stLoad(); stKeysLoad();
   }
 }
@@ -3592,6 +3617,167 @@ $('st-key-create').addEventListener('click', async () => {
   }
 });
 $('st-keys-out').addEventListener('click', () => { if (stLastKey) navigator.clipboard && navigator.clipboard.writeText(stLastKey); });
+/* ---- users sheet (admin): accounts, per-user keys, autocomplete ---- */
+let usUsers = [];
+let usKeys = [];
+let usLastKey = '';
+async function usLoad() {
+  try {
+    const [ru, rk] = await Promise.all([
+      fetch('/v1/admin/users', { headers: authHeaders({}) }),
+      fetch('/v1/keys', { headers: authHeaders({}) }),
+    ]);
+    usUsers = ru.ok ? ((await ru.json()).users || []) : [];
+    usKeys = rk.ok ? ((await rk.json()).keys || []) : [];
+  } catch (e) {
+    usUsers = [];
+    usKeys = [];
+  }
+  $('dl-users').innerHTML = usUsers.map((x) => '<option value="' + esc(x.user) + '">').join('');
+  usRender();
+}
+function usRender() {
+  const q = ($('us-search').value || '').trim().toLowerCase();
+  const list = $('us-list');
+  list.innerHTML = '';
+  for (const u of usUsers) {
+    if (q && !u.user.toLowerCase().includes(q)) continue;
+    const keys = usKeys.filter((k) => k.user === u.user);
+    const active = keys.filter((k) => !k.revoked).length;
+    const row = document.createElement('div');
+    row.style.cssText = 'border:1px solid var(--edge);border-radius:8px;padding:8px 10px';
+    const head = document.createElement('div');
+    head.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center';
+    head.innerHTML =
+      '<div style="min-width:0"><span class="num" style="font-size:12.5px">' + esc(u.user) + '</span>' +
+      (u.admin ? '<span class="lbl" style="font-size:9.5px"> admin</span>' : '') +
+      '<div class="num faint" style="font-size:10.5px">' + active + ' active key' + (active === 1 ? '' : 's') +
+      ' · ' + keys.reduce((s, k) => s + (k.total_tokens || 0), 0).toLocaleString('en-US') + ' tokens metered</div></div>';
+    const btns = document.createElement('div');
+    btns.style.cssText = 'display:flex;gap:6px';
+    const bKey = document.createElement('button');
+    bKey.className = 'btn';
+    bKey.style.fontSize = '10.5px';
+    bKey.textContent = 'key';
+    const bRm = document.createElement('button');
+    bRm.className = 'btn';
+    bRm.style.fontSize = '10.5px';
+    bRm.textContent = 'remove';
+    btns.append(bKey, bRm);
+    head.appendChild(btns);
+    const body = document.createElement('div');
+    body.className = 'hide';
+    body.style.cssText = 'margin-top:8px;display:flex;flex-direction:column;gap:6px';
+    for (const k of keys) {
+      const line = document.createElement('div');
+      line.className = 'num faint';
+      line.style.cssText = 'font-size:10.5px;display:flex;justify-content:space-between;gap:6px';
+      const capTxt = k.token_limit ? ' / ' + k.token_limit.toLocaleString('en-US') : '';
+      line.innerHTML = '<span>' + k.id + ' · ' + (k.revoked ? 'revoked' : 'active') + ' · ' +
+        (k.total_tokens || 0).toLocaleString('en-US') + (k.token_limit ? ' / ' + k.token_limit.toLocaleString('en-US') : '') + ' tok</span>';
+      if (!k.revoked) {
+        const rv = document.createElement('button');
+        rv.className = 'btn';
+        rv.style.cssText = 'font-size:9.5px;padding:0 6px';
+        rv.textContent = 'revoke';
+        rv.addEventListener('click', async () => {
+          await fetch('/v1/keys/revoke', {
+            method: 'POST',
+            headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+            body: JSON.stringify({ id: k.id }),
+          });
+          toast('revoked ' + k.id);
+          usLoad();
+        });
+        line.appendChild(rv);
+      }
+      body.appendChild(line);
+    }
+    const form = document.createElement('div');
+    form.style.cssText = 'display:flex;gap:6px';
+    const capIn = document.createElement('input');
+    capIn.className = 'field num';
+    capIn.style.cssText = 'font-size:11px;width:96px';
+    capIn.placeholder = 'cap (tokens)';
+    capIn.inputMode = 'numeric';
+    const daysIn = document.createElement('input');
+    daysIn.className = 'field num';
+    daysIn.style.cssText = 'font-size:11px;width:52px';
+    daysIn.placeholder = 'days';
+    daysIn.inputMode = 'numeric';
+    const go = document.createElement('button');
+    go.className = 'btn';
+    go.style.fontSize = '10.5px';
+    go.textContent = 'create key';
+    form.append(capIn, daysIn, go);
+    body.appendChild(form);
+    bKey.addEventListener('click', () => body.classList.toggle('hide'));
+    go.addEventListener('click', async () => {
+      const payload = { user: u.user };
+      const cap = parseInt(capIn.value, 10);
+      const days = parseInt(daysIn.value, 10);
+      if (cap > 0) payload.token_limit = cap;
+      if (days > 0) payload.expires_days = days;
+      const r = await fetch('/v1/keys', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+        body: JSON.stringify(payload),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (d.key) {
+        usOut('key for ' + u.user + ' (shown once — click to copy): ' + d.key, d.key);
+        usLoad();
+      } else {
+        usOut('create failed: ' + (d.error || 'HTTP ' + r.status), '');
+      }
+    });
+    bRm.addEventListener('click', async () => {
+      if (!confirm('remove ' + u.user + '? their keys stop working immediately.')) return;
+      const r = await fetch('/v1/admin/users/remove', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+        body: JSON.stringify({ user: u.user }),
+      });
+      const d = await r.json().catch(() => ({}));
+      usOut(r.ok ? 'removed ' + u.user : 'remove failed: ' + (d.error || 'HTTP ' + r.status), '');
+      if (r.ok) usLoad();
+    });
+    row.append(head, body);
+    list.appendChild(row);
+  }
+}
+function usOut(msg, keyString) {
+  const el = $('us-out');
+  el.classList.remove('hide');
+  el.textContent = msg;
+  el.style.cursor = keyString ? 'pointer' : '';
+  usLastKey = keyString || '';
+}
+$('us-search').addEventListener('input', usRender);
+$('us-close').addEventListener('click', () => setUsers(false));
+$('sheet-users').addEventListener('click', (e) => { if (e.target === $('sheet-users')) setUsers(false); });
+$('btn-users').addEventListener('click', () => setUsers($('sheet-users').classList.contains('hide')));
+$('us-out').addEventListener('click', () => { if (usLastKey) navigator.clipboard && navigator.clipboard.writeText(usLastKey); });
+$('us-new-add').addEventListener('click', async () => {
+  const name = $('us-new-name').value.trim();
+  const pass = $('us-new-pass').value;
+  if (!name || !pass) { usOut('username and password required', ''); return; }
+  const r = await fetch('/v1/admin/users', {
+    method: 'POST',
+    headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+    body: JSON.stringify({ user: name, password: pass, admin: $('us-new-admin').checked }),
+  });
+  const d = await r.json().catch(() => ({}));
+  usOut(r.ok ? 'added ' + name : 'add failed: ' + (d.error || 'HTTP ' + r.status), '');
+  if (r.ok) { $('us-new-name').value = ''; $('us-new-pass').value = ''; usLoad(); }
+});
+function setUsers(open) {
+  $('sheet-users').classList.toggle('hide', !open);
+  if (open) {
+    openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false); setSettings(false);
+    usLoad();
+  }
+}
 $('btn-settings').addEventListener('click', () => setSettings($('sheet-settings').classList.contains('hide')));
 $('btn-live').addEventListener('click', () => window.open('/live', '_blank'));
 

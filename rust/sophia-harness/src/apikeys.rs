@@ -30,7 +30,7 @@ const PREFIX: &str = "sk-sophia-";
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS api_keys (
   id                TEXT PRIMARY KEY,
-  name              TEXT NOT NULL,
+  user              TEXT NOT NULL,
   hash              TEXT NOT NULL UNIQUE,
   created           INTEGER NOT NULL,
   expires           INTEGER,
@@ -59,7 +59,7 @@ fn now() -> u64 {
 
 /// Column list shared by every SELECT over api_keys.
 const COLS: &str =
-    "id, name, created, expires, revoked, token_limit, requests, prompt_tokens, completion_tokens, total_tokens, last_used";
+    "id, user, created, expires, revoked, token_limit, requests, prompt_tokens, completion_tokens, total_tokens, last_used";
 
 fn sha256_hex(data: &str) -> String {
     let d = Sha256::digest(data.as_bytes());
@@ -76,7 +76,7 @@ pub struct Ident {
 /// A stored key, as exposed by the management endpoints (no hash).
 pub struct KeyView {
     pub id: String,
-    pub name: String,
+    pub user: String,
     pub created: u64,
     pub expires: Option<u64>,
     pub revoked: bool,
@@ -91,7 +91,7 @@ pub struct KeyView {
 impl KeyView {
     pub fn json(&self) -> Value {
         json!({
-            "id": self.id, "name": self.name, "created": self.created,
+            "id": self.id, "user": self.user, "created": self.created,
             "expires": self.expires, "revoked": self.revoked,
             "token_limit": self.token_limit, "requests": self.requests,
             "prompt_tokens": self.prompt_tokens,
@@ -131,6 +131,8 @@ impl ApiKeyStore {
         let conn = Connection::open(&path)
             .unwrap_or_else(|e| panic!("cannot open api-keys database {}: {e}", path.display()));
         conn.execute_batch(SCHEMA).expect("api-keys schema");
+        // older databases stored the subject under `name`
+        let _ = conn.execute("ALTER TABLE api_keys RENAME COLUMN name TO user", []);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -142,7 +144,7 @@ impl ApiKeyStore {
     fn row_to_view(row: &rusqlite::Row) -> rusqlite::Result<KeyView> {
         Ok(KeyView {
             id: row.get("id")?,
-            name: row.get("name")?,
+            user: row.get("user")?,
             created: row.get("created")?,
             expires: row.get("expires")?,
             revoked: row.get::<_, i64>("revoked")? != 0,
@@ -155,22 +157,21 @@ impl ApiKeyStore {
         })
     }
 
-    const COLS: &str = "id, name, created, expires, revoked, token_limit, requests, prompt_tokens, completion_tokens, total_tokens, last_used";
-
-    /// Mint a key. Returns the stored record and the plaintext (shown once).
-    pub fn generate(&self, name: &str, token_limit: Option<u64>, expires_days: Option<u64>) -> Result<(KeyView, String), String> {
-        let name = name.trim();
-        if name.is_empty() || name.len() > 64 {
-            return Err("name: 1-64 characters".into());
+    /// Mint a key for a user account. Returns the stored record and the
+    /// plaintext (shown once).
+    pub fn generate(&self, user: &str, token_limit: Option<u64>, expires_days: Option<u64>) -> Result<(KeyView, String), String> {
+        let user = user.trim();
+        if user.is_empty() || user.len() > 64 {
+            return Err("user: 1-64 characters".into());
         }
         let plaintext = format!("{PREFIX}{}", random_hex(24).ok_or("no rng")?);
         let id = random_hex(4).ok_or("no rng")?;
         let hash = sha256_hex(&plaintext);
         let expires = expires_days_to_ts(expires_days);
         let conn = self.conn.lock().expect("api keys lock");
-        conn.prepare("INSERT INTO api_keys (id, name, hash, created, expires, token_limit) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+        conn.prepare("INSERT INTO api_keys (id, user, hash, created, expires, token_limit) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
             .and_then(|mut st| {
-                st.execute(params![id, name, hash, now() as i64, expires.map(|e| e as i64), token_limit.map(|t| t as i64)])?;
+                st.execute(params![id, user, hash, now() as i64, expires.map(|e| e as i64), token_limit.map(|t| t as i64)])?;
                 Ok(())
             })
             .map_err(|e| format!("cannot store key: {e}"))?;
@@ -215,7 +216,7 @@ impl ApiKeyStore {
                 Self::row_to_view,
             )
             .ok()?;
-        Some(Ident { id: row.id, name: row.name })
+        Some(Ident { id: row.id, name: row.user })
     }
 
     /// True once the key's lifetime token cap is spent.

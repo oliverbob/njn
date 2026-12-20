@@ -1479,12 +1479,18 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             return with_status(json!({"error": "admin only"}), 403);
         }
         let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
-        let name = b.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let name = b
+            .get("user")
+            .or_else(|| b.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
         let token_limit = b.get("token_limit").and_then(Value::as_u64);
         let expires_days = b.get("expires_days").and_then(Value::as_u64);
         return match st.api_keys.generate(&name, token_limit, expires_days) {
             Ok((key, plaintext)) => json_res(json!({
-                "id": key.id, "name": key.name, "token_limit": key.token_limit,
+                "id": key.id, "user": key.user, "token_limit": key.token_limit,
                 "expires": key.expires, "key": plaintext,
                 "note": "the key is shown once — store it now",
             })),

@@ -6,7 +6,7 @@ use, and `run.sh install` provisions it. This CLI is the management surface
 outside the HTTP API (/v1/keys):
 
   init                                   create the database + schema (idempotent)
-  add <name> [--token-limit N] [--days N]   mint a key (plaintext shown once)
+  add <user> [--token-limit N] [--days N]   mint a key for a user (shown once)
   list                                 show keys + meters
   revoke <id>
   usage <id> [--recent N]              one key's meter + recent completions
@@ -35,7 +35,7 @@ LEGACY_DB = Path("drive/api-keys.db")  # pre-move location; migrated once
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS api_keys (
   id                TEXT PRIMARY KEY,
-  name              TEXT NOT NULL,
+  user              TEXT NOT NULL,
   hash              TEXT NOT NULL UNIQUE,
   created           INTEGER NOT NULL,
   expires           INTEGER,
@@ -89,12 +89,12 @@ def cmd_add(args):
     digest = hashlib.sha256(plaintext.encode()).hexdigest()
     expires = int(time.time()) + args.days * 86400 if args.days else None
     conn.execute(
-        "INSERT INTO api_keys (id, name, hash, created, expires, token_limit) VALUES (?,?,?,?,?,?)",
+        "INSERT INTO api_keys (id, user, hash, created, expires, token_limit) VALUES (?,?,?,?,?,?)",
         (key_id, args.name, digest, int(time.time()), expires, args.token_limit),
     )
     conn.commit()
     print(f"id:          {key_id}")
-    print(f"name:        {args.name}")
+    print(f"user:        {args.name}")
     if args.token_limit:
         print(f"cap:         {args.token_limit} tokens (lifetime)")
     if expires:
@@ -106,18 +106,18 @@ def cmd_add(args):
 def cmd_list(_args):
     conn = connect()
     rows = conn.execute(
-        "SELECT id, name, created, revoked, token_limit, requests, total_tokens, last_used "
+        "SELECT id, user, created, revoked, token_limit, requests, total_tokens, last_used "
         "FROM api_keys ORDER BY created"
     ).fetchall()
     if not rows:
         print("(no keys)")
         return
-    print(f"{'id':<10} {'name':<20} {'requests':>8} {'tokens':>10} {'cap':>10}  {'state':<8} last_used")
-    for (kid, name, created, revoked, cap, reqs, total, last) in rows:
+    print(f"{'id':<10} {'user':<20} {'requests':>8} {'tokens':>10} {'cap':>10}  {'state':<8} last_used")
+    for (kid, user, created, revoked, cap, reqs, total, last) in rows:
         state = "revoked" if revoked else ("expired" if _expired(created) else "active")
         last_s = time.strftime("%Y-%m-%d %H:%M", time.localtime(last)) if last else "—"
         cap_s = str(cap) if cap else "—"
-        print(f"{kid:<10} {name:<20} {reqs:>8} {total:>10} {cap_s:>10}  {state:<8} {last_s}")
+        print(f"{kid:<10} {user:<20} {reqs:>8} {total:>10} {cap_s:>10}  {state:<8} {last_s}")
 
 
 def _expired(_created):
@@ -140,15 +140,15 @@ def cmd_revoke(args):
 def cmd_usage(args):
     conn = connect()
     row = conn.execute(
-        "SELECT id, name, requests, prompt_tokens, completion_tokens, total_tokens, last_used "
+        "SELECT id, user, requests, prompt_tokens, completion_tokens, total_tokens, last_used "
         "FROM api_keys WHERE id = ?",
         (args.id,),
     ).fetchone()
     if not row:
         print(f"no such key: {args.id}", file=sys.stderr)
         sys.exit(1)
-    kid, name, reqs, pt, ct, total, last = row
-    print(f"key {kid} ({name})")
+    kid, user, reqs, pt, ct, total, last = row
+    print(f"key {kid} ({user})")
     print(f"  requests:        {reqs}")
     print(f"  prompt tokens:   {pt}")
     print(f"  completion tokens: {ct}")
