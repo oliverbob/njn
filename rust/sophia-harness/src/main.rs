@@ -896,7 +896,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         let sess = auth::token_from_headers(&parts.headers).and_then(|t| st.auth.verify(&t));
         let totp_required = !auth::current_env().totp_secret.is_empty();
         return match sess {
-            Some(sess) => json_res(json!({"user": sess.user, "admin": sess.admin, "live": live, "totp_required": totp_required, "totp_enrolled": st.auth.has_user_totp(&sess.user)})),
+            Some(sess) => json_res(json!({"user": sess.user, "admin": sess.admin, "live": live, "totp_required": totp_required, "totp_enrolled": st.auth.has_user_totp(&sess.user) || (sess.admin && totp_required)})),
             None if api_caller.is_some() => json_res(json!({
                 "user": format!("api:{}", api_caller.as_ref().map(|a| a.name.as_str()).unwrap_or("")),
                 "admin": false, "live": live, "api": true,
@@ -1214,6 +1214,15 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             return json_res(json!({"ok": true, "user": user, "had_2fa": had}));
         }
         if method == Method::POST && path == "/v1/admin/totp/enroll" {
+            // 2FA belongs to a real account: the ambient local/LAN identity
+            // has no password and nothing to bind a secret to — enrolling
+            // from it would create an authenticator entry login never uses.
+            if !env.accounts.iter().any(|(u, _, _)| *u == sess.user) {
+                return with_status(
+                    json!({"error": "log in as an account first — the ambient local identity cannot enroll 2FA"}),
+                    400,
+                );
+            }
             let Some(bytes) = auth::random_bytes(20) else {
                 return with_status(json!({"error": "no rng"}), 500);
             };
