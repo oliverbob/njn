@@ -30,6 +30,8 @@ enum Evt {
     Error(String),
     Notice(String),
     Models(Vec<String>),
+    /// Startup fetch: adopt/announce, never opens the picker.
+    ModelList(Vec<String>),
     Compact(String),
     Title(String),
     Transcript(String),
@@ -1085,6 +1087,18 @@ impl App {
                     sel: 0,
                 });
             }
+            Evt::ModelList(ids) => {
+                if self.cfg.model.is_empty() {
+                    self.cfg.model = ids[0].clone();
+                    self.info(&format!("model: {} (auto — /models to switch)", self.cfg.model));
+                } else if !ids.iter().any(|m| m == &self.cfg.model) {
+                    self.info(&format!(
+                        "note: '{}' is not in the server's list ({} offered)",
+                        self.cfg.model,
+                        ids.len()
+                    ));
+                }
+            }
             Evt::Compact(summary) => {
                 self.history = vec![json!({
                     "role": "user",
@@ -1573,7 +1587,32 @@ pub async fn run(cfg: Config) -> Result<()> {
             }
         }
     }
+    let boot_tx = evt_tx.clone();
     let mut app = App::new(cfg, evt_tx, initial_history)?;
+    // One startup models fetch: a fresh download has no model configured —
+    // adopt the first one the server advertises so chat works immediately.
+    // An explicitly configured model is left alone (only flagged if the
+    // server no longer offers it).
+    {
+        let client = app.client.clone();
+        tokio::spawn(async move {
+            let ids: Vec<String> = match client.get_json("/v1/models").await {
+                Ok(v) => v
+                    .get("data")
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|m| m.get("id").and_then(Value::as_str).map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                Err(_) => Vec::new(),
+            };
+            if !ids.is_empty() {
+                let _ = boot_tx.send(Evt::ModelList(ids));
+            }
+        });
+    }
     let mut terminal = ratatui::init();
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableMouseCapture)?;
     crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste)?;
