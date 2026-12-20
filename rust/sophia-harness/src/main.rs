@@ -1528,6 +1528,15 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         }
         let (up_port, up_host) = split_host_port(base);
         let self_reference = up_port == Some(st.port) && up_host.as_deref().is_some_and(|h| st.own_ips.iter().any(|ip| ip == h));
+        // A self-reference only makes sense while resolve() can still route
+        // inference somewhere real; saving it with nowhere to go would leave
+        // every chat dead-ended, so refuse and say why.
+        if self_reference && upstream::resolve(&base).await.is_none() {
+            return with_status(
+                json!({"error": "this server is the only endpoint reachable — point the base at a model server (or set HARNESS_UPSTREAM on the server); saving this would leave chat with nowhere to route"}),
+                400,
+            );
+        }
         // Self-as-upstream is allowed: it is the default configuration, and
         // upstream::resolve() routes inference to a real OpenAI-compatible API.
         // Only probe reachability when the base points somewhere else.

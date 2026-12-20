@@ -1324,7 +1324,7 @@ async function api(url, init, prompt401) {
   if (res.status === 401 && prompt401) { $('p-keyrow').classList.remove('hide'); $('p-keyhint').classList.remove('hide'); openParams(true); $('p-key').focus(); }
   return res;
 }
-async function errText(res) {
+async function httpErr(res) {
   let msg = 'HTTP ' + res.status;
   try {
     const raw = await res.text();
@@ -2046,7 +2046,7 @@ async function runChat(s, afterShrink) {
 
   try {
     const res = await api(wire('/v1/chat/completions'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: S.abort.signal }, true);
-    if (!res.ok) throw await errText(res);
+    if (!res.ok) throw await httpErr(res);
     for await (const { json: obj } of sse(res)) {
       if (obj.error?.message) throw new Error(obj.error.message);
       if (obj.usage) usage = obj.usage;
@@ -2524,7 +2524,7 @@ async function runAgent(s, uiArg) {
       const payload = { task: lastUser?.content || '', ...(pics.length ? { images: pics } : {}), ...(history.length ? { history } : {}), ...(s.workspace ? { workspace: s.workspace } : {}), ...(sysP ? { system: sysP } : {}), ...(CFG.effort ? { effort: CFG.effort } : {}), ...(ui.mode ? { mode: ui.mode } : {}) };
       res = await api('/v1/agent', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), signal: ctrl.signal }, true);
     }
-    if (!res.ok) throw await errText(res);
+    if (!res.ok) throw await httpErr(res);
     for await (const { event, json } of sse(res)) {
       if (viaChat) chatChunk(json);
       else handle(event, json);
@@ -2915,14 +2915,14 @@ async function loadModelsSheet() {
   fillProviders();
   $('md-active').textContent = (S.base || location.origin + '/v1') + (S.model ? ' · ' + S.model : '');
   $('md-base').value = S.base || location.origin + '/v1';
-  $('md-provider').value = S.base ? (S.base.includes(':11434') ? 'ollama' : 'custom') : 'sophia';
+  $('md-provider').value = S.base ? provLabel(S.base) : 'sophia';
   if (!S.base) {
     // Nothing configured yet: probe local endpoints so the dialog opens
     // pointed at whatever is actually running on this machine.
     const hits = await detectLocalApis();
     if (hits.length) {
       $('md-base').value = hits[0].base;
-      $('md-provider').value = hits[0].base.includes(':11434') ? 'ollama' : 'custom';
+      $('md-provider').value = provLabel(hits[0].base);
       $('md-status').textContent = `detected ${hits[0].base.replace(/^https?:\/\//, '')} · ${hits[0].models.length} models`;
     }
   }
@@ -2942,6 +2942,16 @@ async function autoConnect() {
     const bar = $('bar-model');
     if (bar) bar.textContent = S.model;
   }
+}
+// Provider-select label for a base url: ollama on its port, 'sophia' when
+// the base is this very server (unless the server is the engine itself,
+// where pointing at home is the normal setup), 'custom' otherwise.
+function provLabel(b) {
+  if (b.includes(':11434')) return 'ollama';
+  try {
+    if (new URL(b, location.href).origin === location.origin && !SB_ENGINE_ORIGIN) return 'sophia';
+  } catch { /* unparseable */ }
+  return 'custom';
 }
 async function applyModel() {
   const base = effectiveBase(), model = $('md-list').value;
