@@ -445,6 +445,11 @@ elif ! have_nvidia; then
 fi
 if [ "$NEED_HARNESS" = 1 ]; then
   echo "[run] ${HARNESS_WHY:-no local weights found} — starting harness mode (OpenAI-compatible proxy + web UI)"
+  if [ ! -f "$ROOT/.env" ]; then
+    echo "[run] no .env present — open local mode: the web UI needs no login"
+    echo "[run]       (login is opt-in: copy .env.example to .env and set LIVE=true,"
+    echo "[run]        or use the /live setup console on a running server)"
+  fi
   HB="rust/target/release/sophia-harness"
   for cand in "$(command -v sophia-harness 2>/dev/null)" "$HOME/.local/bin/sophia-harness" "$HB"; do
     if [ -n "$cand" ] && [ -x "$cand" ]; then HB="$cand"; break; fi
