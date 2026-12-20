@@ -2699,10 +2699,13 @@ function applyStats(st) {
   $('d-reuse').textContent = lr.reuse && lr.reuse !== 'none' ? `${lr.reuse} (${num(lr.reused_tokens || 0)})` : 'none';
   $('d-vision').textContent = ENGINE_HOME ? (S.vision ? 'enabled' : 'off') : '—';
   const hero = $('hero-sub');
+  // Home surface advertises its hardware; production surfaces carry the
+  // brand line instead (no RTX, no vision claim — "multimodal" only when
+  // the upstream model really accepts images).
   if (hero)
     hero.textContent = (ENGINE_HOME
       ? [S.model, shortGpu !== '—' && shortGpu, kMax > 0 && num(kMax) + ' ctx', S.vision && 'vision']
-      : [S.model]
+      : [S.model, 'Sophia Frontier Intelligence', S.vision && 'multimodal']
     )
       .filter(Boolean)
       .join(' · ');
