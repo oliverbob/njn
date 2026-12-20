@@ -275,6 +275,13 @@ impl ApiKeyStore {
             .unwrap_or(false)
     }
 
+    /// Revoke every key belonging to a user (called when the account goes).
+    pub fn revoke_user(&self, user: &str) -> usize {
+        let conn = self.conn.lock().expect("api keys lock");
+        conn.execute("UPDATE api_keys SET revoked = 1 WHERE user = ?1 AND revoked = 0", params![user])
+            .unwrap_or(0)
+    }
+
     pub fn list(&self) -> Vec<KeyView> {
         let conn = self.conn.lock().expect("api keys lock");
         let mut stmt = match conn.prepare(&format!("SELECT {COLS} FROM api_keys ORDER BY created")) {

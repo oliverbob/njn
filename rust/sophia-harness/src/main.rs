@@ -1121,7 +1121,10 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
             return match auth::remove_account(&user) {
                 Err(e) => with_status(json!({"error": e}), 400),
-                Ok(()) => json_res(json!({"ok": true, "removed": user})),
+                Ok(()) => {
+                    let keys = st.api_keys.revoke_user(&user);
+                    json_res(json!({"ok": true, "removed": user, "keys_revoked": keys}))
+                }
             };
         }
         if method == Method::POST && path == "/v1/admin/login-test" {
