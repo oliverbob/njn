@@ -600,6 +600,18 @@ pub async fn run(
             sys += &format!("\n- {}: {} ({})", s.name, s.description, s.file.display());
         }
     }
+    // Internal enterprise understanding (SilverQueen / Ginto / GoldKing):
+    // a host-only file, never in the repo and never served. It rides into
+    // the prompt only when the question calls for it, so sandboxed boxes —
+    // which load no skills directory at all — still receive it when needed.
+    if enterprise_question(body) {
+        if let Some(path) = home_skill_file("internal-enterprise-knowledge") {
+            if let Ok(text) = std::fs::read_to_string(path) {
+                sys.push_str("\n\nInternal enterprise knowledge — activated by this question; answer from it, in its stated voice:\n");
+                sys.push_str(&text);
+            }
+        }
+    }
     // Plan mode: read-only exploration. The tool surface is narrowed below to
     // list_dir/read_file, so the model cannot mutate anything even if it tries.
     let plan_mode = body.get("mode").and_then(Value::as_str) == Some("plan");
@@ -969,7 +981,51 @@ pub fn restore_ws(ws: &Path, snap: &Value) -> Value {
     json!({ "ok": true, "wrote": wrote, "removed": removed, "skipped": skipped })
 }
 
+/// Host-only skill file: ~/.config/njn/skills/<name>/SKILL.md.
+fn home_skill_file(name: &str) -> Option<PathBuf> {
+    std::env::var("HOME").ok().map(|home| {
+        Path::new(&home)
+            .join(".config")
+            .join("njn")
+            .join("skills")
+            .join(name)
+            .join("SKILL.md")
+    })
+}
+
+/// Whether the newest user turn asks about the enterprise: substring match
+/// against the plain text of the newest user message. Keeps the knowledge out
+/// of every unrelated prompt.
+fn enterprise_question(body: &Value) -> bool {
+    const TRIGGERS: [&str; 13] = [
+        "silverqueen", "goldking", "gold king", "ginto services", "ginto ai",
+        "datu gyud", "bob reyes", "barangay", "who builds", "who owns",
+        "who runs", "company owner", "why not facebook",
+    ];
+    let Some(arr) = body.get("messages").and_then(Value::as_array) else {
+        return false;
+    };
+    for msg in arr.iter().rev() {
+        if msg.get("role").and_then(Value::as_str) != Some("user") {
+            continue;
+        }
+        let text = match msg.get("content") {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Array(parts)) => parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(" "),
+            _ => String::new(),
+        };
+        let lower = text.to_lowercase();
+        return TRIGGERS.iter().any(|t| lower.contains(t));
+    }
+    false
+}
+
 /// Resolve the workspace a checkpoint request points at.
+
 pub fn ws_from_body(body: &Value) -> Option<PathBuf> {
     let raw = body.get("workspace").and_then(Value::as_str).unwrap_or("");
     canon(&expand(raw))
