@@ -2646,11 +2646,18 @@ function applyStats(st) {
   setPhase(busy ? 'busy' : 'ready', busy ? 'generating' : 'ready');
   $('tel-queue').textContent = run || wait ? `${run} run · ${wait} wait` : 'idle';
 
+  // Hardware identity is shown only on the engine's home surface (loopback
+  // :8003). Production surfaces (2020, sq.pro) and LAN viewers get none of it.
+  const ENGINE_HOME =
+    /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) &&
+    (location.port === '' || location.port === '8003');
   const gpuName = st.gpu?.name || '';
   const shortGpu = trimBrand(gpuName, /^(NVIDIA\s+(GeForce\s+)?|AMD\s+Radeon\s+)/i);
   const vUsed = Number(st.gpu?.vram_used_bytes || 0), vTot = Number(st.gpu?.vram_total_bytes || 0);
-  $('tel-gpu').textContent = [shortGpu !== '—' && shortGpu, vTot > 0 ? Math.round(vTot / 2**30) + 'GB' : ''].filter(Boolean).join(' ') || '—';
-  $('tel-gpu').title = gpuName || '—';
+  $('tel-gpu').textContent = ENGINE_HOME
+    ? ([shortGpu !== '—' && shortGpu, vTot > 0 ? Math.round(vTot / 2 ** 30) + 'GB' : ''].filter(Boolean).join(' ') || '—')
+    : '—';
+  $('tel-gpu').title = ENGINE_HOME ? gpuName || '—' : '—';
   meter('row-util', 'bar-util', 'val-util', st.gpu?.util_pct ?? null, `${Math.round(st.gpu?.util_pct ?? 0)}%`);
   meter(null, 'bar-vram', 'val-vram', vTot > 0 ? (vUsed / vTot) * 100 : 0, vTot > 0 ? pair(vUsed, vTot) : '—');
   const pow = st.gpu?.power_w, lim = st.gpu?.power_limit_w;
@@ -2690,9 +2697,15 @@ function applyStats(st) {
   $('d-prefill').textContent = lr.prefill_tok_s > 0 ? lr.prefill_tok_s.toFixed(0) + ' tok/s' : '—';
   $('d-spec').textContent = dk !== 'none' ? (lr.spec_rounds > 0 ? `${dk} · ${(lr.spec_tokens_per_round || 0).toFixed(2)}/rnd` : dk) : 'off';
   $('d-reuse').textContent = lr.reuse && lr.reuse !== 'none' ? `${lr.reuse} (${num(lr.reused_tokens || 0)})` : 'none';
-  $('d-vision').textContent = S.vision ? 'enabled' : 'off';
+  $('d-vision').textContent = ENGINE_HOME ? (S.vision ? 'enabled' : 'off') : '—';
   const hero = $('hero-sub');
-  if (hero) hero.textContent = [S.model, shortGpu !== '—' && shortGpu, kMax > 0 && num(kMax) + ' ctx', S.vision && 'vision'].filter(Boolean).join(' · ');
+  if (hero)
+    hero.textContent = (ENGINE_HOME
+      ? [S.model, shortGpu !== '—' && shortGpu, kMax > 0 && num(kMax) + ' ctx', S.vision && 'vision']
+      : [S.model]
+    )
+      .filter(Boolean)
+      .join(' · ');
   if (!$('sheet-connect').classList.contains('hide')) paintConnect();
 }
 async function refreshStats() {

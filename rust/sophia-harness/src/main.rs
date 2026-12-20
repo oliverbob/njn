@@ -369,6 +369,11 @@ async fn build_stats(st: Shared) -> serde_json::Value {
             "queue": {"running": st.active.load(Ordering::Relaxed), "waiting": 0},
             "terminal_ws": st.ws_port,
         });
+        // The harness IS the production surface: never advertise the GPU's
+        // identity there (the engine's own UI on :8003 keeps the full name).
+        if let Some(g) = out.get_mut("gpu").and_then(|g| g.as_object_mut()) {
+            g.insert("name".to_string(), serde_json::Value::String(String::new()));
+        }
         // Vision capability comes from the engine's model metadata (the
         // engine exposes no /stats route to merge it from). Resolve past
         // self-reference first: the configured base may point at us.
