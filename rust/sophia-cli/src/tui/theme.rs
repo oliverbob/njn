@@ -22,6 +22,8 @@ pub const GREEN: Color = Color::Rgb(127, 216, 143); // #7fd88f success
 pub const PANEL_BG: Color = Color::Rgb(37, 37, 37); // #252525 panel
 pub const SIDEBAR_BG: Color = Color::Rgb(30, 30, 30); // #1e1e1e sidebar (a step darker than panel)
 pub const SHADOW_BG: Color = Color::Rgb(58, 58, 56); // #3a3a38 logo shadow
+pub const BASE_BG: Color = Color::Rgb(27, 28, 30); // #1b1c1e screen base (web --paper)
+pub const ON_COLOR: Color = Color::Rgb(18, 18, 18); // dark ink on colored chips/selections
 
 // ── SOPHIA wordmark (4 rows, two-tone; left dim / right bold) ───────────────
 // Shadow markers: '_' shadowed space, '^' block-over-shadow, '~' shadow-fg

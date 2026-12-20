@@ -1,6 +1,7 @@
 // Markdown-lite rendering: inline bold/italic/code, fenced code blocks with
 // basic syntax coloring. Deliberately small — full CommonMark is out of scope.
 
+use super::theme;
 use ratatui::{
     style::{Color, Modifier, Style},
     text::Span,
@@ -40,7 +41,7 @@ pub fn code_line(line: &str) -> Vec<Span<'static>> {
         if c == '#' || (c == '/' && i + 1 < chars.len() && chars[i + 1] == '/') {
             flush(&mut plain, &mut spans);
             let rest: String = chars[i..].iter().collect();
-            spans.push(Span::styled(rest, Style::default().fg(Color::DarkGray)));
+            spans.push(Span::styled(rest, Style::default().fg(theme::MUTED)));
             break;
         }
         if c == '"' || c == '\'' {
@@ -60,7 +61,7 @@ pub fn code_line(line: &str) -> Vec<Span<'static>> {
                 }
                 i += 1;
             }
-            spans.push(Span::styled(lit, Style::default().fg(Color::Green)));
+            spans.push(Span::styled(lit, Style::default().fg(theme::GREEN)));
             continue;
         }
         if c.is_ascii_digit() && (i == 0 || !is_ident(chars[i - 1])) {
@@ -75,7 +76,7 @@ pub fn code_line(line: &str) -> Vec<Span<'static>> {
                 num.push(chars[i]);
                 i += 1;
             }
-            spans.push(Span::styled(num, Style::default().fg(Color::LightMagenta)));
+            spans.push(Span::styled(num, Style::default().fg(theme::ACCENT)));
             continue;
         }
         if is_ident(c) {
@@ -88,7 +89,7 @@ pub fn code_line(line: &str) -> Vec<Span<'static>> {
                 flush(&mut plain, &mut spans);
                 spans.push(Span::styled(
                     word,
-                    Style::default().fg(Color::LightBlue).add_modifier(Modifier::BOLD),
+                    Style::default().fg(theme::SECONDARY).add_modifier(Modifier::BOLD),
                 ));
             } else {
                 plain.push_str(&word);

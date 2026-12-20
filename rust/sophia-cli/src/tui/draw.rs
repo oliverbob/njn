@@ -174,8 +174,8 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                             .map(|f| f.to_string_lossy().to_string())
                                             .unwrap_or_else(|| p.to_string())
                                     ),
-                                    Color::Black,
-                                    Color::Cyan,
+                                    theme::ON_COLOR,
+                                    theme::SECONDARY,
                                 )
                             } else if let Some(p) = a.strip_prefix("file:") {
                                 (
@@ -183,8 +183,8 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                         .file_name()
                                         .map(|f| f.to_string_lossy().to_string())
                                         .unwrap_or_else(|| p.to_string()),
-                                    Color::Black,
-                                    Color::Cyan,
+                                    theme::ON_COLOR,
+                                    theme::SECONDARY,
                                 )
                             } else if let Some(c) = a.strip_prefix("clip:") {
                                 let lines = c.matches('\n').count() + 1;
@@ -198,7 +198,7 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                     Color::Rgb(92, 156, 245),
                                 )
                             } else {
-                                (a.clone(), Color::Black, Color::Cyan)
+                                (a.clone(), theme::ON_COLOR, theme::SECONDARY)
                             };
                         let start = col;
                         spans.push(Span::styled(
@@ -303,7 +303,7 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                     "  ⌘ {lang}{}",
                                     if collapsed { "  (collapsed — click)" } else { "" }
                                 ),
-                                Style::default().fg(Color::DarkGray),
+                                Style::default().fg(theme::DIM),
                             )));
                             code_hits.push((row, hash));
                             if !collapsed {
@@ -409,7 +409,7 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                 lines.push(Line::from(Span::styled(
                                     format!("    {mark} subagent · {desc}"),
                                     hilite(
-                                        Style::default().fg(Color::Magenta),
+                                        Style::default().fg(theme::ACCENT),
                                         app.sel == Some(SelId::Tool(ei, ti)),
                                     ),
                                 )));
@@ -453,7 +453,7 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                                 Span::styled(
                                     format!("    {mark} {} ", tool.name),
                                     hilite(
-                                        Style::default().fg(Color::Cyan),
+                                        Style::default().fg(theme::SECONDARY),
                                         app.sel == Some(SelId::Tool(ei, ti)),
                                     ),
                                 ),
@@ -512,7 +512,7 @@ pub fn render_lines(app: &App, width: usize) -> Render {
                 for w in wrap_owned(&entry.text, width) {
                     lines.push(Line::from(Span::styled(
                         w,
-                        Style::default().fg(Color::Yellow),
+                        Style::default().fg(theme::PRIMARY),
                     )));
                 }
             }
@@ -994,6 +994,14 @@ fn text_line(text: &str) -> (Line<'static>, Vec<String>) {
 pub fn draw(f: &mut Frame, app: &mut App) {
     let area = f.area();
 
+    // Own the whole screen: paint the brand base first so the terminal's own
+    // palette (Ubuntu's aubergine default, etc.) never leaks through the
+    // gaps — every machine gets the identical look.
+    f.render_widget(
+        ratatui::widgets::Block::new().style(Style::default().bg(theme::BASE_BG)),
+        area,
+    );
+
     // Tab bar (top row, always shown): one raised/recessed tile per tab with a
     // × close button, plus a trailing + to add one — matching the C++ client.
     let tabbar = Rect::new(area.x, area.y, area.width, 1);
@@ -1083,15 +1091,15 @@ pub fn draw(f: &mut Frame, app: &mut App) {
         let w = (fw * 60 / 100).max(20);
         let h = (fh * 50 / 100).max(8);
         let area = ratatui::layout::Rect::new((fw - w) / 2, (fh - h) / 2, w, h);
-        f.render_widget(ratatui::widgets::Clear, area);
+        f.render_widget(ratatui::widgets::Block::new().style(Style::default().bg(theme::BASE_BG)), area);
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
             " models — type to filter, Enter selects, Esc cancels",
-            Style::default().fg(Color::Yellow),
+            Style::default().fg(theme::PRIMARY),
         )));
         for (i, (_, id)) in p.filtered().iter().enumerate().take(14) {
             let style = if i == p.sel {
-                Style::default().fg(Color::Black).bg(Color::Cyan)
+                Style::default().fg(theme::ON_COLOR).bg(theme::SECONDARY)
             } else {
                 Style::default()
             };
@@ -1428,7 +1436,7 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
         input.push(Span::styled(
             " ",
             if app.blink {
-                Style::default().bg(Color::Gray).fg(Color::Black)
+                Style::default().bg(theme::TEXT).fg(theme::BASE_BG)
             } else {
                 Style::default().bg(bg)
             },
@@ -1455,7 +1463,7 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect) {
         input.push(Span::styled(
             " ",
             if app.blink {
-                Style::default().bg(Color::Gray).fg(Color::Black)
+                Style::default().bg(theme::TEXT).fg(theme::BASE_BG)
             } else {
                 Style::default().bg(bg)
             },
@@ -1676,7 +1684,7 @@ fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
             Span::styled(
                 " ",
                 if app.blink {
-                    Style::default().bg(Color::Gray).fg(Color::Black)
+                    Style::default().bg(theme::TEXT).fg(theme::BASE_BG)
                 } else {
                     panel()
                 },
@@ -1702,7 +1710,7 @@ fn draw_welcome(f: &mut Frame, app: &mut App, area: Rect) {
         row_spans.push(Span::styled(
             " ",
             if app.blink {
-                Style::default().bg(Color::Gray).fg(Color::Black)
+                Style::default().bg(theme::TEXT).fg(theme::BASE_BG)
             } else {
                 Style::default().bg(theme::PANEL_BG)
             },
@@ -1875,15 +1883,15 @@ pub fn draw_mention_menu(f: &mut Frame, app: &App) {
         44.min(f.area().width.saturating_sub(2)),
         h,
     );
-    f.render_widget(ratatui::widgets::Clear, area);
+    f.render_widget(ratatui::widgets::Block::new().style(Style::default().bg(theme::BASE_BG)), area);
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
         " mentions (Enter inserts, Esc dismisses) ",
-        Style::default().fg(Color::Yellow),
+        Style::default().fg(theme::PRIMARY),
     )));
     for (i, c) in app.mention_cands.iter().take(n).enumerate() {
         let style = if i == app.mention_sel {
-            Style::default().fg(Color::Black).bg(Color::Cyan)
+            Style::default().fg(theme::ON_COLOR).bg(theme::SECONDARY)
         } else {
             Style::default()
         };
@@ -1903,11 +1911,11 @@ pub fn draw_settings(f: &mut Frame, app: &App) {
         w,
         h,
     );
-    f.render_widget(ratatui::widgets::Clear, area);
+    f.render_widget(ratatui::widgets::Block::new().style(Style::default().bg(theme::BASE_BG)), area);
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
         " Sophia settings ",
-        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        Style::default().fg(theme::PRIMARY).add_modifier(Modifier::BOLD),
     )));
     let verbosity = if app.cfg.verbosity.is_empty() {
         "off".to_string()
@@ -1924,7 +1932,7 @@ pub fn draw_settings(f: &mut Frame, app: &App) {
     ];
     for (i, r) in rows.iter().enumerate() {
         let style = if i == app.settings_sel {
-            Style::default().fg(Color::Black).bg(Color::Cyan)
+            Style::default().fg(theme::ON_COLOR).bg(theme::SECONDARY)
         } else {
             Style::default()
         };
@@ -1932,14 +1940,14 @@ pub fn draw_settings(f: &mut Frame, app: &App) {
     }
     lines.push(Line::from(Span::styled(
         format!(" Contexts ({}):", ctx_count),
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(theme::DIM),
     )));
     if let Some(t) = app.tabs.get(app.active) {
         for (i, c) in t.contexts.iter().enumerate() {
             let row_idx = 3 + i;
             let label: String = c.lines().next().unwrap_or("").chars().take(40).collect();
             let style = if row_idx == app.settings_sel {
-                Style::default().fg(Color::Black).bg(Color::Cyan)
+                Style::default().fg(theme::ON_COLOR).bg(theme::SECONDARY)
             } else {
                 Style::default()
             };
@@ -1956,14 +1964,14 @@ pub fn draw_settings(f: &mut Frame, app: &App) {
         "  + add context   (Enter) ".to_string()
     };
     let style = if add_row == app.settings_sel {
-        Style::default().fg(Color::Black).bg(Color::Cyan)
+        Style::default().fg(theme::ON_COLOR).bg(theme::SECONDARY)
     } else {
         Style::default()
     };
     lines.push(Line::from(Span::styled(format!(" {add_label}"), style)));
     lines.push(Line::from(Span::styled(
         "  Esc close",
-        Style::default().fg(Color::DarkGray),
+        Style::default().fg(theme::DIM),
     )));
     f.render_widget(
         Paragraph::new(lines).block(Block::bordered().title(" settings ")),
