@@ -208,6 +208,9 @@ function renderDetail() {
       (k.revoked ? '' : '<button class="btn" data-rev="' + k.id + '" style="height:22px;font-size:10px">revoke</button>') +
       '</div><div class="num faint" style="font-size:10px;margin-top:2px">' + (k.requests || 0) + ' requests · ' +
       fmtN(k.total_tokens) + (k.token_limit ? ' / ' + fmtN(k.token_limit) : '') + ' tokens</div>' +
+      '<div class="num dim" style="font-size:10px;margin-top:2px">' +
+      (k.token_limit ? 'capped' : 'no cap — metered, never cut off') + ' · ' +
+      (k.expires ? 'expires ' + fmtT(k.expires) : 'never expires') + '</div>' +
       (k.token_limit ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') + '</div>';
   }
   if (!ks.length) h += '<div class="num faint" style="font-size:10.5px;margin-top:8px">no keys for this user</div>';
