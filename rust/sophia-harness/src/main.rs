@@ -1335,9 +1335,22 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if rel.is_empty() || rel.contains("..") || rel.contains('\\') {
             return with_status(json!({"error": "bad asset path"}), 400);
         }
-        let file = std::path::Path::new("web").join("assets").join(rel);
-        return match std::fs::read(&file) {
-            Ok(bytes) => {
+        // NJN_WEB_DIR first (run.sh / the sophia launcher set it), then the
+        // repo-relative default — a harness started from any cwd still serves.
+        let mut roots: Vec<std::path::PathBuf> = Vec::new();
+        if let Ok(dir) = std::env::var("NJN_WEB_DIR") {
+            roots.push(std::path::Path::new(&dir).join("assets"));
+        }
+        roots.push(std::path::Path::new("web").join("assets"));
+        let mut found = None;
+        for root in roots {
+            if let Ok(b) = std::fs::read(root.join(rel)) {
+                found = Some(b);
+                break;
+            }
+        }
+        return match found {
+            Some(bytes) => {
                 let etag = etag_of(&bytes);
                 if client_has(&parts.headers, &etag) {
                     return Response::builder()
@@ -1353,7 +1366,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
                     .body(crate::body::from_bytes(Bytes::from(bytes)))
                     .expect("static response")
             }
-            Err(_) => with_status(json!({"error": format!("no asset {path}")}), 404),
+            None => with_status(json!({"error": format!("no asset {path}")}), 404),
         }
     } else if method == Method::GET && path == "/" {
         let ui = load_web_ui();
