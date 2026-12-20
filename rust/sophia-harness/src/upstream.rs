@@ -54,7 +54,9 @@ pub fn is_self(base: &str) -> bool {
     host_is_local(base)
 }
 
-/// Is `base`'s host this machine (loopback or one of our own addresses)?
+/// Is `base`'s host this machine (loopback, one of our own addresses, or a
+/// name that resolves to either)? Hostname bases that point at us still count
+/// as self — otherwise a self-referencing base would loop forever.
 fn host_is_local(base: &str) -> bool {
     let rest = base.split_once("://").map(|(_, r)| r).unwrap_or(base);
     let hostport = rest.split(['/', '?', '#']).next().unwrap_or("");
@@ -64,10 +66,16 @@ fn host_is_local(base: &str) -> bool {
         _ => hostport,
     };
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    if matches!(host, "" | "localhost" | "127.0.0.1" | "::1") {
+    if matches!(host, "" | "localhost") {
         return true;
     }
-    crate::own_ips().iter().any(|ip| ip == host)
+    let own: Vec<std::net::IpAddr> = crate::own_ips().iter().filter_map(|s| s.parse().ok()).collect();
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return own.contains(&ip) || ip.is_loopback();
+    }
+    std::net::ToSocketAddrs::to_socket_addrs(&(host, 0u16))
+        .map(|mut addrs| addrs.any(|a| own.contains(&a.ip()) || a.ip().is_loopback()))
+        .unwrap_or(false)
 }
 
 /// Ordered OpenAI-compatible endpoints to try when the configured upstream is
@@ -263,4 +271,56 @@ fn scan_usage(usage: &mut serde_json::Value, chunk: &[u8]) {
 
 fn json_res_with_status(value: serde_json::Value, status: u16) -> hyper::Response<crate::body::Chan> {
     crate::state::with_status(value, status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // SELF_PORT is a global; serialize the tests that mutate it.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn with_port(port: u16, f: impl FnOnce()) {
+        let _g = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        set_self_port(port);
+        f();
+        set_self_port(0);
+    }
+
+    #[test]
+    fn same_port_different_ip_is_not_self() {
+        // The exact regression: a harness on :8003 must NOT treat a remote
+        // engine that also uses :8003 as itself. TEST-NET-3 is never a real
+        // interface address, so host_is_local is deterministically false.
+        with_port(8003, || {
+            assert!(!is_self("http://203.0.113.7:8003/v1"));
+            assert!(!is_self("http://198.51.100.9:8003/v1"));
+        });
+    }
+
+    #[test]
+    fn same_port_loopback_is_self() {
+        with_port(8003, || {
+            assert!(is_self("http://127.0.0.1:8003/v1"));
+            assert!(is_self("http://localhost:8003/v1"));
+        });
+    }
+
+    #[test]
+    fn different_port_is_not_self() {
+        with_port(2020, || {
+            // proxy on :2020, engine on :8003 -> forward, not a loop
+            assert!(!is_self("http://127.0.0.1:8003/v1"));
+        });
+        with_port(8003, || {
+            assert!(!is_self("http://127.0.0.1:9999/v1"));
+        });
+    }
+
+    #[test]
+    fn remote_ip_any_port_is_not_self() {
+        with_port(8003, || {
+            assert!(!is_self("http://203.0.113.7:9999/v1"));
+        });
+    }
 }
