@@ -222,6 +222,20 @@ pub async fn stream_chat(
     };
     let key = auth.filter(|a| !a.is_empty()).unwrap_or(cfg.key.clone());
     let mut body = body;
+    // Production surfaces serve only the allow-listed models: anything else
+    // is a 404, not a silent fuzzy-match onto whatever the GPU happens to
+    // hold. Local harnesses (no alias configured) serve everything.
+    if let Some(list) = crate::show_models() {
+        let m0 = body.get("model").and_then(serde_json::Value::as_str).unwrap_or("");
+        let internal = crate::upstream::public_model().map(|(_, i)| i).unwrap_or_default();
+        let allowed = list.iter().any(|n| n == m0) || (!internal.is_empty() && m0 == internal);
+        if !allowed {
+            return json_res_with_status(
+                serde_json::json!({"error": {"message": format!("model '{m0}' not available on this endpoint"), "type": "not_found_error"}}),
+                404,
+            );
+        }
+    }
     rewrite_public_model(&mut body, &cfg.model);
     let base = match resolve(&cfg.base).await {
         Some(b) => b,

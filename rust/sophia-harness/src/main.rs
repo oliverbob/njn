@@ -1421,6 +1421,16 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
             return json_res(json!({"upstream": cfg.base, "model": cfg.model, "key_set": !cfg.key.is_empty()}));
         }
+        // Production surfaces list exactly the allow-list — nothing else, not
+        // the models/ stand-ins nor extra upstream entries. Local harnesses
+        // (no alias configured) keep the merge behavior below.
+        if let Some(list) = show_models() {
+            let data: Vec<Value> = list
+                .into_iter()
+                .map(|id| json!({"id": id, "object": "model", "created": 0, "owned_by": "sophia"}))
+                .collect();
+            return json_res(json!({"object": "list", "data": data}));
+        }
         // Models dropped into the repo's models/ dir are always offered: they
         // stand in when the upstream does not answer, and merge into the
         // answer when it does. An explicit ?base= asks about that server
@@ -1757,6 +1767,28 @@ fn html_resp(parts: &hyper::header::HeaderMap, html: String) -> hyper::Response<
         .header("content-type", "text/html; charset=utf-8")
         .body(crate::body::one_shot(html))
         .expect("static response")
+}
+
+/// The production show-list: which model names this surface may list and
+/// serve. None when no production alias is configured (local harnesses keep
+/// the raw engine list plus models/ stand-ins). SOPHIA_SHOW_MODELS overrides
+/// the default (the public alias alone); it is server config — there is no
+/// user-facing way to widen it.
+pub(crate) fn show_models() -> Option<Vec<String>> {
+    let pub_name = crate::upstream::public_model().map(|(p, _)| p);
+    let explicit = std::env::var("SOPHIA_SHOW_MODELS")
+        .ok()
+        .map(|v| {
+            v.split(',')
+                .map(|p| p.trim().to_string())
+                .filter(|p| !p.is_empty())
+                .collect::<Vec<String>>()
+        })
+        .filter(|v| !v.is_empty());
+    if let Some(v) = explicit {
+        return Some(v);
+    }
+    pub_name.map(|p| vec![p])
 }
 
 /// Rename the engine's model to its public alias in a /models listing, so
