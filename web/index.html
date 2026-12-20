@@ -3402,6 +3402,14 @@ $('btn-theme').addEventListener('click', () => {
   document.documentElement.dataset.theme = next;
   store.put(LS.theme, next);
   syncThemeIcon();
+  // Framed, the chrome around us follows this toggle the way it follows the
+  // wallet's re-broadcast. parent_origin rides in the hash the embedder gave.
+  try {
+    if (window.parent !== window) {
+      const po = new URLSearchParams(location.hash.slice(1)).get('parent_origin');
+      if (po) window.parent.postMessage({ type: 'sq:theme', theme: next }, po);
+    }
+  } catch (e) { /* standalone */ }
 });
 $('btn-connect').addEventListener('click', () => setConnect(true));
 $('cn-close').addEventListener('click', () => setConnect(false));
