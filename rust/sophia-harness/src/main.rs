@@ -669,6 +669,14 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
     let lan_ok = peer.map(|p| private_ip(p.ip())).unwrap_or(false)
         && !auth::host_under_silverqueen(host_name)
         && !gated_port(st.port);
+    // Client opt-out of the ambient local/LAN admin identity ("sign out of
+    // local admin"): with the header, this request is treated as anonymous.
+    let no_local = parts
+        .headers
+        .get("x-sophia-no-local")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v == "1")
+        .unwrap_or(false);
     let access_ok = auth::access_key_ok(&parts.headers, &parts.uri);
     // A registered session passes the external gate regardless of origin: the
     // origin/key check exists to stop anonymous external callers, not logged-in
@@ -733,7 +741,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
                 // non-public — see lan_ok) get the local superadmin identity
                 // — the same token-less path sandboxd serves for the :8003
                 // UI. Remote callers keep the login gate below.
-                None if local || lan_ok => session = Some(auth::Session {
+                None if (local || lan_ok) && !no_local => session = Some(auth::Session {
                     user: "local".into(),
                     admin: true,
                     expires: u64::MAX,
@@ -758,7 +766,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
     // local :8003 UI (directory-backed drives, no LOCAL_KEY prompt). The
     // gated proxy port and silverqueen.pro hosts never reach this (see
     // lan_ok above).
-    if live && (local || lan_ok) && session.is_none() {
+    if live && (local || lan_ok) && !no_local && session.is_none() {
         session = Some(auth::Session {
             user: "local".into(),
             admin: true,
@@ -894,7 +902,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
                 "admin": false, "live": live, "api": true,
                 "totp_required": false, "totp_enrolled": false,
             })),
-            None if live && (local || lan_ok) => json_res(json!({"user": "local", "admin": true, "live": live, "totp_required": false, "totp_enrolled": false})),
+            None if live && (local || lan_ok) && !no_local => json_res(json!({"user": "local", "admin": true, "live": live, "totp_required": false, "totp_enrolled": false})),
             None if live => with_status(json!({"error": "login required", "live": true, "totp_required": totp_required}), 401),
             None => json_res(json!({"user": Value::Null, "admin": false, "live": false, "totp_required": false})),
         };

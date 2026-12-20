@@ -536,6 +536,7 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
       <button class="btn" id="reg-go" type="submit" style="width:100%">create account</button>
       <div class="num faint hide" id="reg-err" style="font-size:11px;margin-top:10px"></div>
     </form>
+    <button class="btn hide" id="veil-local" style="width:100%;margin-top:10px">continue as local admin</button>
   </div>
 </div>
 <div class="shell">
@@ -1047,7 +1048,8 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
     </div>
     <div style="display:flex;flex-direction:column;gap:14px;margin-top:12px">
       <div class="num" id="ac-who" style="font-size:11.5px">—</div>
-      <div>
+      <button class="btn hide" id="ac-leave">sign out of local admin</button>
+      <div id="ac-totp-block">
         <div class="lbl" style="margin-bottom:6px">2FA — Google Authenticator</div>
         <div class="num faint" id="ac-totp-state" style="font-size:11px;margin-bottom:8px">checking…</div>
         <div id="ac-totp-enroll" style="display:none;flex-direction:column;gap:8px">
@@ -1126,8 +1128,14 @@ window.fetch = function (input, init) {
 
 function showLogin(show) {
   $('login-veil').classList.toggle('hide', !show);
+  // the local-admin escape hatch only makes sense while opted out of it
+  $('veil-local').classList.toggle('hide', !store.raw('sophia.no-local'));
   if (show) veilTab('login'); // always open on the default tab
 }
+$('veil-local').addEventListener('click', () => {
+  store.put('sophia.no-local', '');
+  location.replace(location.href + '?v=' + Date.now());
+});
 function applySessUi() {
   const logged = !!(SESS.live && SESS.user);
   $('userchip').classList.toggle('hide', !logged);
@@ -1307,6 +1315,7 @@ function authHeaders(extra) {
   const h = Object.assign({}, extra);
   const k = store.raw(LS.key);
   if (k) h.Authorization = 'Bearer ' + k;
+  if (store.raw('sophia.no-local')) h['X-Sophia-No-Local'] = '1';
   return h;
 }
 // OpenAI wire path: prefixed with the configured base (Models dialog) when set.
@@ -3815,7 +3824,17 @@ function wipeUserCache() {
     }
   } catch (e) { /* private mode */ }
 }
+$('ac-leave').addEventListener('click', () => {
+  store.put('sophia.no-local', '1');
+  location.replace(location.href + '?v=' + Date.now());
+});
 $('um-logout').addEventListener('click', async () => {
+  // ambient local admin has no token to revoke — opt out of the identity
+  if (!store.raw('sophia.token') && SESS.user === 'local') {
+    store.put('sophia.no-local', '1');
+    location.replace(location.href + '?v=' + Date.now());
+    return;
+  }
   // the wrapped fetch attaches the session token; revoke it server-side first
   try { await fetch('/v1/auth/logout', { method: 'POST' }); } catch (e) { /* server gone */ }
   wipeUserCache();
@@ -3877,6 +3896,11 @@ function acErr(msg) {
 }
 function acRender() {
   const on = !!SESS.totp;
+  // the ambient local/LAN admin identity has no account behind it: no 2FA
+  // block, and an explicit way out instead of a logout that does nothing
+  const ambientLocal = SESS.user === 'local' && !store.raw('sophia.token');
+  $('ac-leave').classList.toggle('hide', !ambientLocal);
+  $('ac-totp-block').classList.toggle('hide', ambientLocal);
   $('ac-who').textContent = 'signed in as ' + (SESS.user || '?') + (SESS.admin ? ' · admin' : '');
   $('ac-totp-state').textContent = on
     ? '2FA is ON — logins require a code from your authenticator.'
