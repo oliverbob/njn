@@ -143,10 +143,45 @@ fn client(timeout_s: u64) -> reqwest::Client {
         .unwrap_or_default()
 }
 
+/// Public alias for production surfaces: with SOPHIA_MODEL_PUBLIC set the
+/// harness presents (and accepts) the engine's model under that name; the
+/// internal id comes from SOPHIA_MODEL_INTERNAL. Local harnesses set neither,
+/// so they keep the raw name end to end.
+pub fn public_model() -> Option<(String, String)> {
+    let pub_name = std::env::var("SOPHIA_MODEL_PUBLIC")
+        .ok()
+        .filter(|s| !s.trim().is_empty())?;
+    let internal = std::env::var("SOPHIA_MODEL_INTERNAL")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_default();
+    Some((pub_name, internal))
+}
+
+/// Rewrite a request body carrying the public name to the internal id.
+/// `cfg_model` is the fallback internal id when env does not name one.
+fn rewrite_public_model(body: &mut serde_json::Value, cfg_model: &str) {
+    let Some((pub_name, internal)) = public_model() else { return };
+    let cur = body.get("model").and_then(serde_json::Value::as_str).unwrap_or("");
+    if cur != pub_name {
+        return;
+    }
+    let target = if !internal.is_empty() {
+        internal
+    } else if !cfg_model.is_empty() && cfg_model != pub_name {
+        cfg_model.to_string()
+    } else {
+        return;
+    };
+    body["model"] = serde_json::Value::String(target);
+}
+
 /// Buffered chat completion with one retry, mirroring `chat_once_with`.
 pub async fn chat_once(base: &str, key: &str, body: &serde_json::Value, prompt_tokens: &AtomicI64) -> Option<serde_json::Value> {
+    let mut owned = body.clone();
+    rewrite_public_model(&mut owned, "");
     for attempt in 0..2 {
-        let mut req = client(300).post(format!("{base}/chat/completions")).json(body);
+        let mut req = client(300).post(format!("{base}/chat/completions")).json(&owned);
         if !key.is_empty() {
             req = req.bearer_auth(key);
         }
@@ -185,6 +220,8 @@ pub async fn stream_chat(
         crate::state::Cfg { base: guard.base.clone(), model: guard.model.clone(), key: guard.key.clone() }
     };
     let key = auth.filter(|a| !a.is_empty()).unwrap_or(cfg.key.clone());
+    let mut body = body;
+    rewrite_public_model(&mut body, &cfg.model);
     let base = match resolve(&cfg.base).await {
         Some(b) => b,
         None => {

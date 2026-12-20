@@ -1462,12 +1462,16 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
         };
         if let Some(text) = upstream_text.filter(|t| !t.is_empty()) {
-            if let Ok(value) = serde_json::from_str::<Value>(&text) {
-                if let Some(data) = value.get("data").and_then(Value::as_array) {
+            if let Ok(mut value) = serde_json::from_str::<Value>(&text) {
+                if value.get("data").and_then(Value::as_array).is_some() {
+                    alias_models_list(&mut value, &cfg.model);
                     if merge_local {
-                        return json_res(localmodels::merge(data, local));
+                        if let Some(data) = value.get("data").and_then(Value::as_array) {
+                            return json_res(localmodels::merge(data, local));
+                        }
+                    } else {
+                        return json_res(value);
                     }
-                    return json_res(value);
                 }
             }
             // Not the shape we expected — pass the upstream body through.
@@ -1753,6 +1757,27 @@ fn html_resp(parts: &hyper::header::HeaderMap, html: String) -> hyper::Response<
         .header("content-type", "text/html; charset=utf-8")
         .body(crate::body::one_shot(html))
         .expect("static response")
+}
+
+/// Rename the engine's model to its public alias in a /models listing, so
+/// terminal clients on the production surface never see the raw id.
+fn alias_models_list(value: &mut serde_json::Value, cfg_model: &str) {
+    let Some((pub_name, internal)) = crate::upstream::public_model() else { return };
+    let Some(data) = value.get_mut("data").and_then(serde_json::Value::as_array_mut) else { return };
+    let internal = if !internal.is_empty() {
+        internal
+    } else if !cfg_model.is_empty() && cfg_model != pub_name {
+        cfg_model.to_string()
+    } else if data.len() == 1 {
+        data[0].get("id").and_then(serde_json::Value::as_str).unwrap_or("").to_string()
+    } else {
+        return;
+    };
+    for e in data.iter_mut() {
+        if e.get("id").and_then(serde_json::Value::as_str) == Some(internal.as_str()) {
+            e["id"] = serde_json::Value::String(pub_name.clone());
+        }
+    }
 }
 
 fn split_host_port(base: &str) -> (Option<u16>, Option<String>) {

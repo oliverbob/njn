@@ -1079,7 +1079,8 @@ const ENGINE_HOME =
   (location.port === '' || location.port === '8003');
 // Production surfaces must not advertise the raw engine model id either:
 // display-only alias — wire payloads always carry the real id.
-const MODEL_ALIASES = { 'qwen4-dflash': 'Sophia Frontier' };
+const BRAND_LINE = 'Sophia Frontier Intelligence';
+const MODEL_ALIASES = { 'qwen4-dflash': BRAND_LINE };
 const showModel = (id) => (ENGINE_HOME ? id : MODEL_ALIASES[id] || id);
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
@@ -2709,7 +2710,7 @@ function applyStats(st) {
   if (hero)
     hero.textContent = (ENGINE_HOME
       ? [S.model, shortGpu !== '—' && shortGpu, kMax > 0 && num(kMax) + ' ctx', S.vision && 'vision']
-      : [showModel(S.model), 'Sophia Frontier Intelligence', S.vision && 'multimodal']
+      : [showModel(S.model), S.model !== BRAND_LINE && BRAND_LINE, S.vision && 'multimodal']
     )
       .filter(Boolean)
       .join(' · ');
