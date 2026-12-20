@@ -49,6 +49,12 @@ header .mark{font:500 13px var(--mono);letter-spacing:-.02em}
 .bar>i{display:block;height:4px;background:var(--ink3);border-radius:2px}
 .usage{display:flex;flex-direction:column;gap:2px;max-height:160px;overflow-y:auto;font:10.5px var(--mono);color:var(--ink2)}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--card2);border:1px solid var(--edge2);border-radius:8px;padding:8px 14px;font:11.5px var(--mono);color:var(--ink);display:none;max-width:90vw;word-break:break-all;cursor:pointer}
+#overlay{position:fixed;inset:0;background:rgb(0 0 0 / .55);z-index:50;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{width:100%;max-width:440px;background:var(--card);border:1px solid var(--edge2);border-radius:10px;padding:18px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
+.modal .t{font:600 13px var(--mono);margin-bottom:8px}
+.modal .b{font:11.5px/1.5 var(--mono);color:var(--ink2);white-space:pre-wrap;word-break:break-all}
+.modal .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.modal .danger{background:var(--bad);border-color:var(--bad);color:#fff}
 .hide{display:none!important}
 ::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--edge2);border-radius:4px}
 </style>
@@ -88,7 +94,13 @@ header .mark{font:500 13px var(--mono);letter-spacing:-.02em}
     <div class="pane detail" id="detail"><div class="faint num" style="font-size:11px">select a user</div></div>
   </div>
 </div>
-<div id="toast"></div>
+<div id="overlay" class="hide">
+  <div class="modal">
+    <div class="t" id="m-t"></div>
+    <div class="b" id="m-b"></div>
+    <div class="row" id="m-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"></div>
+  </div>
+</div>
 
 <script>
 'use strict';
@@ -108,18 +120,38 @@ const api = async (path, init) => {
 };
 const fmtN = (n) => (n || 0).toLocaleString('en-US');
 const fmtT = (ts) => ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
-function toast(msg) {
-  const t = $('toast');
-  t.style.display = 'block';
-  t.textContent = msg;
-  clearTimeout(t._h);
-  t._h = setTimeout(() => { t.style.display = 'none'; }, 6000);
+function modal(title, body, buttons) {
+  return new Promise((resolve) => {
+    $('m-t').textContent = title;
+    $('m-b').textContent = body;
+    const row = $('m-row');
+    row.innerHTML = '';
+    for (const b of buttons) {
+      const el = document.createElement('button');
+      el.className = 'btn' + (b.cls ? ' ' + b.cls : '');
+      el.textContent = b.label;
+      el.addEventListener('click', () => {
+        $('overlay').classList.add('hide');
+        resolve(b.value);
+      });
+      row.appendChild(el);
+    }
+    $('overlay').classList.remove('hide');
+  });
 }
-$('toast').addEventListener('click', () => {
-  const m = $('toast').textContent;
-  const k = m.match(/sk-sophia-[a-f0-9]+/);
-  if (k && navigator.clipboard) navigator.clipboard.writeText(k[0]);
-});
+const askConfirm = (msg, label) => modal('confirm', msg, [
+  { label: 'cancel', value: false },
+  { label: label || 'confirm', value: true, cls: 'danger' },
+]);
+const notify = (msg, title) => modal(title || 'sophia', msg, [{ label: 'close', value: true }]);
+function notifyKey(key) {
+  return modal('key issued — shown once', key, [
+    { label: 'copy', value: 'copy' },
+    { label: 'close', value: true },
+  ]).then((v) => {
+    if (v === 'copy' && navigator.clipboard) navigator.clipboard.writeText(key);
+  });
+}
 
 let users = [];
 let keys = [];
@@ -195,14 +227,14 @@ function renderDetail() {
     if (cap > 0) payload.token_limit = cap;
     if (days > 0) payload.expires_days = days;
     const { ok, j } = await api('/v1/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-    if (ok && j.key) { toast('key for ' + u.user + ' (click to copy): ' + j.key); load(); }
-    else toast('create failed: ' + (j.error || 'HTTP error'));
+    if (ok && j.key) { notifyKey(j.key); load(); }
+    else await notify('create failed: ' + (j.error || 'HTTP error'));
   });
   $('d-remove').addEventListener('click', async () => {
-    if (!confirm('remove ' + u.user + '? their keys stop working immediately.')) return;
+    if (!(await askConfirm('remove ' + u.user + '? their keys stop working immediately.', 'remove user'))) return;
     const { ok, j } = await api('/v1/admin/users/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: u.user }) });
-    if (ok) { toast('removed ' + u.user + ' (' + (j.keys_revoked || 0) + ' keys revoked)'); sel = ''; load(); }
-    else toast('remove failed: ' + (j.error || 'HTTP error'));
+    if (ok) { await notify('removed ' + u.user + ' (' + (j.keys_revoked || 0) + ' keys revoked)'); sel = ''; load(); }
+    else await notify('remove failed: ' + (j.error || 'HTTP error'));
   });
   d.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', async () => {
     await api('/v1/keys/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.getAttribute('data-rev') }) });
@@ -235,14 +267,14 @@ $('refresh').addEventListener('click', load);
 $('nu-add').addEventListener('click', async () => {
   const name = $('nu-name').value.trim();
   const pass = $('nu-pass').value;
-  if (!name || !pass) { toast('username and password required'); return; }
+  if (!name || !pass) { await notify('username and password required'); return; }
   const { ok, j } = await api('/v1/admin/users', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ user: name, password: pass, admin: $('nu-admin').checked }),
   });
-  if (ok) { toast('added ' + name); $('nu-name').value = ''; $('nu-pass').value = ''; load(); }
-  else toast('add failed: ' + (j.error || 'HTTP error'));
+  if (ok) { await notify('added ' + name); $('nu-name').value = ''; $('nu-pass').value = ''; load(); }
+  else await notify('add failed: ' + (j.error || 'HTTP error'));
 });
 
 (async function boot() {

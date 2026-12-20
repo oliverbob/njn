@@ -1190,10 +1190,17 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             if env.admins.iter().filter(|a| **a == user).count() == 1 && env.admins.len() <= 1 {
                 return with_status(json!({"error": "cannot remove the last admin"}), 400);
             }
+            // Key-only holders (no login account): there is nothing to delete
+            // from accounts — cut their keys instead, so "remove" always means
+            // "this person can no longer reach the service".
+            if !env.accounts.iter().any(|(u, _, _)| *u == user) {
+                let keys = st.api_keys.purge_user(&user);
+                return json_res(json!({"ok": true, "removed": user, "keys_revoked": keys, "note": "no account existed; keys removed"}));
+            }
             return match auth::remove_account(&user) {
                 Err(e) => with_status(json!({"error": e}), 400),
                 Ok(()) => {
-                    let keys = st.api_keys.revoke_user(&user);
+                    let keys = st.api_keys.purge_user(&user);
                     json_res(json!({"ok": true, "removed": user, "keys_revoked": keys}))
                 }
             };

@@ -282,6 +282,16 @@ impl ApiKeyStore {
             .unwrap_or(0)
     }
 
+    /// Delete a user's keys and their usage rows entirely (remove-user).
+    pub fn purge_user(&self, user: &str) -> usize {
+        let conn = self.conn.lock().expect("api keys lock");
+        let _ = conn.execute(
+            "DELETE FROM api_usage WHERE key_id IN (SELECT id FROM api_keys WHERE user = ?1)",
+            params![user],
+        );
+        conn.execute("DELETE FROM api_keys WHERE user = ?1", params![user]).unwrap_or(0)
+    }
+
     /// (keys, active keys, total tokens, most recent last_used) for a user.
     pub fn stats(&self, user: &str) -> (u64, u64, u64, Option<u64>) {
         let conn = self.conn.lock().expect("api keys lock");
