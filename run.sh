@@ -441,8 +441,9 @@ case "$CMD" in
       echo "[run] nothing on :$PORT — starting harness in background (log: logs/harness.tui.log)"
       mkdir -p logs
       export NJN_WEB_DIR="$ROOT/web"
-      nohup "$HB" --host 127.0.0.1 --port "$PORT" \
-        --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}" \
+      UP_ARGS=()
+      [ -n "${HARNESS_UPSTREAM:-}" ] && UP_ARGS=(--upstream "$HARNESS_UPSTREAM")
+      nohup "$HB" --host 127.0.0.1 --port "$PORT" ${UP_ARGS[@]+"${UP_ARGS[@]}"} \
         > logs/harness.tui.log 2>&1 &
       echo $! > logs/harness.tui.pid
       for _ in $(seq 1 10); do
@@ -605,10 +606,17 @@ if [ "$NEED_HARNESS" = 1 ]; then
   [ -x "$HB" ] || { echo "run.sh: ERROR: no sophia-harness binary — auto-provision was disabled or failed; run './run.sh install' (or cargo build -p sophia-harness)" >&2; exit 1; }
   export NJN_WEB_DIR="$ROOT/web"
   echo "[run] web UI:   http://${HOST}:${PORT}/ (served from $ROOT/web)"
-  echo "[run] upstream: ${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1} — override with HARNESS_UPSTREAM=... ./run.sh"
+  SAVED_UP=$(sed -n 's/.*"upstream"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$HOME/.config/sophia/harness-upstream.json" 2>/dev/null | head -1)
+  if [ -n "${HARNESS_UPSTREAM:-}" ]; then
+    echo "[run] upstream: $HARNESS_UPSTREAM (HARNESS_UPSTREAM override)"
+  elif [ -n "$SAVED_UP" ]; then
+    echo "[run] upstream: $SAVED_UP (saved config ~/.config/sophia/harness-upstream.json — change it via the UI's upstream setting or delete the file)"
+  else
+    echo "[run] upstream: none set — inference routes to a local OpenAI-compatible server if one answers"
+  fi
   echo "[run] TUI:      'sophia' in any shell (or ./run.sh tui) — starts the server if needed, model list = upstream + models/"
-  HB_ARGS=(--host "$HOST" --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}"
-           --port "${PORT:-8003}")
+  HB_ARGS=(--host "$HOST" --port "${PORT:-8003}")
+  [ -n "${HARNESS_UPSTREAM:-}" ] && HB_ARGS+=(--upstream "$HARNESS_UPSTREAM")
   [ -n "${HARNESS_MODEL:-}" ] && HB_ARGS+=(--model "$HARNESS_MODEL")
   ensure_sandboxd
   exec "$HB" "${HB_ARGS[@]}"

@@ -275,12 +275,6 @@ impl ApiKeyStore {
             .unwrap_or(false)
     }
 
-    /// Revoke every key belonging to a user (called when the account goes).
-    pub fn revoke_user(&self, user: &str) -> usize {
-        let conn = self.conn.lock().expect("api keys lock");
-        conn.execute("UPDATE api_keys SET revoked = 1 WHERE user = ?1 AND revoked = 0", params![user])
-            .unwrap_or(0)
-    }
 
     /// Delete a user's keys and their usage rows entirely (remove-user).
     pub fn purge_user(&self, user: &str) -> usize {

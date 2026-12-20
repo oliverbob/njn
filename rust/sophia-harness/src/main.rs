@@ -400,7 +400,7 @@ async fn build_stats(st: Shared) -> serde_json::Value {
 /// WebSocket stats push: same JSON as /v1/stats, sent every second so the
 /// frontend never polls through the tunnel.
 async fn stats_ws(st: Shared, socket: hyper::upgrade::Upgraded) {
-    use futures_util::{SinkExt, StreamExt};
+    use futures_util::SinkExt;
     use tokio_tungstenite::tungstenite::protocol::Role;
     use tokio_tungstenite::tungstenite::Message;
     let mut ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
@@ -536,6 +536,7 @@ async fn media_process(uri: &hyper::Uri, body: Incoming) -> Response<Chan> {
     let src = dir.join(fname);
     let _ = std::fs::write(&src, &bytes);
 
+    #[allow(unused_assignments)] // "unknown" is the fallback for unmapped mtypes
     let mut kind = "unknown".to_string();
     let mut frames: Vec<String> = Vec::new();
     let mut transcript: Option<String> = None;

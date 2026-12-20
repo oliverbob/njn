@@ -164,12 +164,6 @@ async fn resolve_box(token: &str) -> Option<Exec> {
     resolve_container(token).await.map(|container| Exec::Box { container })
 }
 
-/// Canonicalize `want`, keeping it inside `root` (the user's own tree).
-fn jailed(want: &str, root: &Path) -> Option<PathBuf> {
-    let root = canon(&root.to_string_lossy())?;
-    let c = canon(want)?;
-    (c == root || c.starts_with(&root)).then_some(c)
-}
 
 fn expand(p: &str) -> String {
     if p == "~" || p.starts_with("~/") {
@@ -389,7 +383,7 @@ async fn run_tool(
             let content = args.get("content").and_then(Value::as_str).unwrap_or("");
             match exec {
                 Exec::Box { container } => {
-                    let mut child = tokio::process::Command::new(docker_cli())
+                    let child = tokio::process::Command::new(docker_cli())
                         .args(["exec", "-i", container, "sh", "-c", &format!("cat > {}", shq(&target))])
                         .env("DOCKER_HOST", auth::docker_host_default())
                         .stdin(std::process::Stdio::piped())
