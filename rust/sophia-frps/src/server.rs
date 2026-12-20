@@ -379,6 +379,9 @@ async fn vhost_serve(port: u16, registry: Arc<std::sync::Mutex<Registry>>) -> Re
 struct ParsedReq {
     /// Raw request head including the terminating blank line.
     raw: Vec<u8>,
+    /// Method token of the request line. HEAD responses carry headers only:
+    /// the pump must not wait for a body that by definition never comes.
+    method: String,
     /// Body bytes still expected from the browser (Content-Length),
     /// excluding `surplus` which already rode along with the head.
     body_left: usize,
@@ -421,6 +424,7 @@ async fn read_request_head(sock: &mut TcpStream) -> Result<Option<ParsedReq>> {
     let mut accept_deflate = false;
     let mut sub = String::new();
     let head = String::from_utf8_lossy(&buf[..head_end]).into_owned();
+    let method = head.split_whitespace().next().unwrap_or("GET").to_ascii_uppercase();
     for (i, line) in head.lines().enumerate() {
         if i == 0 {
             continue;
@@ -469,6 +473,7 @@ async fn read_request_head(sock: &mut TcpStream) -> Result<Option<ParsedReq>> {
     body_left = body_left.saturating_sub(surplus);
     Ok(Some(ParsedReq {
         raw: buf[..head_end].to_vec(),
+        method,
         surplus: buf[head_end..].to_vec(),
         body_left,
         subdomain: sub,
@@ -498,6 +503,7 @@ async fn pump_response(
     accept_gzip: bool,
     accept_br: bool,
     accept_deflate: bool,
+    method: &str,
 ) -> Result<bool> {
     let mut pending: Vec<u8> = Vec::with_capacity(8 * 1024);
     let mut chunk = [0u8; 32 * 1024];
@@ -548,6 +554,25 @@ async fn pump_response(
             "connection" => conn_close = v.to_ascii_lowercase().contains("close"),
             _ => {}
         }
+    }
+
+    /*
+     * A 204, a 304, any 1xx, or any response to HEAD carries no body on the
+     * wire. Waiting for one on a keep-alive work pipe waits forever: the pipe
+     * is reused for the next request, so EOF never arrives and the pump sits
+     * until the 120s ceiling, which the browser sees as a 502 after two
+     * minutes. That is exactly what every conditional request — the ones the
+     * browser revalidates with If-None-Match — used to hit: a 304 on the
+     * chat frame, on sw.js, on any asset whose ETag still matched, and the
+     * page appeared to "never finish loading". Forward the head as-is and
+     * let the connection live to serve the next request.
+     */
+    let code: u16 = status.split_whitespace().nth(1).and_then(|c| c.parse().ok()).unwrap_or(0);
+    let bodyless = method.eq_ignore_ascii_case("HEAD") || code == 204 || code == 304
+        || ((100..200).contains(&code) && !is_101);
+    if bodyless {
+        sock.write_all(&pending[..head_end]).await?;
+        return Ok(http11 && !conn_close);
     }
 
     // WebSocket upgrade: hand the connection over raw in both directions.
@@ -773,7 +798,7 @@ async fn handle_http(mut sock: TcpStream, registry: &Arc<std::sync::Mutex<Regist
             stream.write_all(&buf[..take]).await?;
             left -= take;
         }
-        let keep = match tokio::time::timeout(Duration::from_secs(120), pump_response(stream, &mut sock, head.accept_gzip, head.accept_br, head.accept_deflate)).await {
+        let keep = match tokio::time::timeout(Duration::from_secs(120), pump_response(stream, &mut sock, head.accept_gzip, head.accept_br, head.accept_deflate, &head.method)).await {
             Ok(Ok(k)) => k,
             _ => false,
         };
