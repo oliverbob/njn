@@ -306,6 +306,15 @@ install_cmd() {
     if [ -f "$ROOT/tools/sophia" ]; then
       ln -sf "$ROOT/tools/sophia" "$HOME/.local/bin/sophia"
     fi
+    # the api-keys database belongs to the harness: provision it here so it
+    # exists right after install (the harness also creates it on first use).
+    if command -v python3 >/dev/null 2>&1 && [ -f "$ROOT/tools/apikey.py" ]; then
+        if python3 "$ROOT/tools/apikey.py" init >/dev/null 2>&1; then
+            echo "[install] api-keys database ready: drive/api-keys.db (harness-owned, never tracked)"
+        else
+            echo "[install] NOTE: api-keys database not provisioned — the harness creates it on first use"
+        fi
+    fi
     if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
         ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null || true
         ln -s "$HOME/.local/bin/sophia-harness" /usr/local/bin/sophia-harness 2>/dev/null || true

@@ -2401,9 +2401,11 @@ dependencies = [
  "hyper-util",
  "portable-pty",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha1",
+ "sha2",
  "tokio",
  "tokio-tungstenite",
 ]

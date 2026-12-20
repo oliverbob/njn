@@ -42,6 +42,8 @@ pub struct Env {
     pub database_url: String,
     /// OPEN_REGISTRATION — invite codes optional at /register (default: on)
     pub open_registration: bool,
+    /// METERING — API-key access + per-key metering (default: off)
+    pub metering: bool,
     /// SOPHIA_ACCESS_KEY — rotatable key for machine callers outside the
     /// logged-in flow (empty = disabled)
     pub access_key: String,
@@ -98,6 +100,7 @@ pub fn current_env() -> Env {
             "OPEN_REGISTRATION" => {
                 if !v.trim().is_empty() { e.open_registration = truthy(v); }
             }
+            "METERING" => e.metering = truthy(v),
             _ => {}
         }
     }
@@ -115,6 +118,7 @@ fn default_env() -> Env {
         totp_secret: String::new(),
         database_url: String::new(),
         open_registration: true, // unset = open (codes optional)
+        metering: false,
         access_key: String::new(),
         accounts: Vec::new(),
         admins: Vec::new(),
@@ -279,6 +283,9 @@ pub struct Session {
     pub user: String,
     pub admin: bool,
     pub expires: u64, // unix secs
+    /// true for API-key sessions (model-only surface, never admin)
+    #[serde(default)]
+    pub api: bool,
 }
 
 /// Per-user TOTP secrets (optional 2FA for non-admin accounts), file-backed
@@ -425,6 +432,7 @@ impl Auth {
             user: user.to_string(),
             admin,
             expires: now_secs() + TTL_SECS,
+            api: false,
         };
         self.sessions.lock().expect("sessions lock").insert(token.clone(), sess.clone());
         self.save_sessions();

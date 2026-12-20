@@ -141,7 +141,14 @@ pub fn note_usage(reply: &serde_json::Value, prompt_tokens: &AtomicI64) {
 }
 
 /// Stream the upstream SSE through untouched, appending the harness tail event.
-pub async fn stream_chat(st: std::sync::Arc<State>, body: serde_json::Value, auth: Option<String>) -> hyper::Response<crate::body::Chan> {
+/// `api_id`: when the caller authenticated with an API key, meter this
+/// completion against that key (None for logged-in/local callers).
+pub async fn stream_chat(
+    st: std::sync::Arc<State>,
+    body: serde_json::Value,
+    auth: Option<String>,
+    api_id: Option<String>,
+) -> hyper::Response<crate::body::Chan> {
     let cfg = {
         let guard = st.cfg.lock().expect("cfg lock");
         crate::state::Cfg { base: guard.base.clone(), model: guard.model.clone(), key: guard.key.clone() }
@@ -163,21 +170,41 @@ pub async fn stream_chat(st: std::sync::Arc<State>, body: serde_json::Value, aut
     };
     let (tx, rx) = tokio::sync::mpsc::channel::<bytes::Bytes>(64);
     st.active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let is_stream = body.get("stream").and_then(serde_json::Value::as_bool).unwrap_or(false);
     let st = st.clone();
     tokio::spawn(async move {
         let started = std::time::Instant::now();
         let mut first_ms: f64 = -1.0;
         let mut usage = serde_json::Value::Null;
+        let mut acc: Vec<u8> = Vec::new();
         let mut stream = res.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let Ok(chunk) = chunk else { break };
             if first_ms < 0.0 {
                 first_ms = started.elapsed().as_secs_f64() * 1000.0;
             }
+            // Non-stream bodies are small; keep them for usage extraction
+            // (SSE streams carry usage in their chunks via scan_usage).
+            if !is_stream {
+                acc.extend_from_slice(&chunk);
+            }
             scan_usage(&mut usage, &chunk);
             if tx.send(chunk).await.is_err() {
                 break;
             }
+        }
+        // Meter this completion against the caller's API key, if any.
+        if let Some(kid) = api_id {
+            let mut u = usage.clone();
+            if u.is_null() && !is_stream {
+                u = serde_json::from_slice::<serde_json::Value>(&acc)
+                    .ok()
+                    .and_then(|v| v.get("usage").cloned())
+                    .unwrap_or(serde_json::Value::Null);
+            }
+            let pt = u.get("prompt_tokens").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            let ct = u.get("completion_tokens").and_then(serde_json::Value::as_u64).unwrap_or(0);
+            st.api_keys.record_usage(&kid, pt, ct);
         }
         let detail = serde_json::json!({
             "first_byte_ms": first_ms,

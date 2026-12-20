@@ -8,6 +8,7 @@
 //! names the model it wants in the OpenAI `model` field.
 
 mod agent;
+mod apikeys;
 mod auth;
 mod body;
 mod browser;
@@ -677,8 +678,16 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         .or_else(|| auth::token_from_query(&parts.uri))
         .and_then(|t| st.auth.verify(&t))
         .is_some();
-    if !local && !lan_ok && !access_ok && !has_session && !auth::origin_allowed(&parts.headers) && !public_surface(&method, path) {
-        eprintln!("[gate-debug] peer={peer:?} host={host_hdr:?} local={local} lan_ok={lan_ok} port={}", st.port);
+    // API-key caller (Authorization: Bearer sk-sophia-… / X-Sophia-Api-Key /
+    // ?api_key=) — passes the external gate, gets a model-only identity, and
+    // has every completion metered against the key. Master switch:
+    // METERING=true in .env (keys + metering off otherwise).
+    let api_caller = if auth::current_env().metering {
+        st.api_keys.identify(&parts.headers, &parts.uri)
+    } else {
+        None
+    };
+    if !local && !lan_ok && !access_ok && api_caller.is_none() && !has_session && !auth::origin_allowed(&parts.headers) && !public_surface(&method, path) {
         return with_status(json!({"error": "origin not allowed"}), 403);
     }
 
@@ -709,6 +718,16 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
                 .or_else(|| auth::token_from_query(&parts.uri));
             match token.as_deref().and_then(|t| st.auth.verify(&t)) {
                 Some(sess) => session = Some(sess),
+                // API-key holder: model-only identity, metered per completion.
+                // Checked BEFORE the ambient-trust arms: an explicit credential
+                // defines the identity even from loopback/LAN (a presented key
+                // must not silently become the local superadmin).
+                None if api_caller.is_some() => session = Some(auth::Session {
+                    user: format!("api:{}", api_caller.as_ref().map(|a| a.name.as_str()).unwrap_or("")),
+                    admin: false,
+                    expires: u64::MAX,
+                    api: true,
+                }),
                 // Loopback + same-network trust: this machine's own requests
                 // and the owner's other machines (peer AND Host both
                 // non-public — see lan_ok) get the local superadmin identity
@@ -718,6 +737,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
                     user: "local".into(),
                     admin: true,
                     expires: u64::MAX,
+                    api: false,
                 }),
                 // machine caller presenting the access key: allowed without a
                 // session (drive/sandbox APIs still require a real session —
@@ -739,7 +759,26 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
     // gated proxy port and silverqueen.pro hosts never reach this (see
     // lan_ok above).
     if live && (local || lan_ok) && session.is_none() {
-        session = Some(auth::Session { user: "local".into(), admin: true, expires: u64::MAX });
+        session = Some(auth::Session {
+            user: "local".into(),
+            admin: true,
+            expires: u64::MAX,
+            api: false,
+        });
+    }
+
+    // API keys are model-only: the OpenAI surface plus their own meter.
+    // Drives, the agent, the browser pane and the terminal stay with
+    // logged-in humans.
+    if session.as_ref().map(|s| s.api).unwrap_or(false) {
+        let allowed = path == "/health"
+            || path.starts_with("/v1/auth/")
+            || path == "/v1/models"
+            || path == "/v1/chat/completions"
+            || path == "/v1/usage";
+        if !allowed {
+            return with_status(json!({"error": "this API key is model-only (chat, models, usage)"}), 403);
+        }
     }
 
     // The caller's raw session token — forwarded to sandboxd on the user's
@@ -850,6 +889,11 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         let totp_required = !auth::current_env().totp_secret.is_empty();
         return match sess {
             Some(sess) => json_res(json!({"user": sess.user, "admin": sess.admin, "live": live, "totp_required": totp_required, "totp_enrolled": st.auth.has_user_totp(&sess.user)})),
+            None if api_caller.is_some() => json_res(json!({
+                "user": format!("api:{}", api_caller.as_ref().map(|a| a.name.as_str()).unwrap_or("")),
+                "admin": false, "live": live, "api": true,
+                "totp_required": false, "totp_enrolled": false,
+            })),
             None if live && (local || lan_ok) => json_res(json!({"user": "local", "admin": true, "live": live, "totp_required": false, "totp_enrolled": false})),
             None if live => with_status(json!({"error": "login required", "live": true, "totp_required": totp_required}), 401),
             None => json_res(json!({"user": Value::Null, "admin": false, "live": false, "totp_required": false})),
@@ -1412,6 +1456,63 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             save_cfg_file(&cfg.base, &cfg.model);
         }
         return json_res(json!({"ok": true}));
+    } else if method == Method::GET && path == "/v1/keys" {
+        if !live_env.metering {
+            return with_status(json!({"error": "API keys are off — set METERING=true in .env"}), 404);
+        }
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
+        let keys: Vec<Value> = st.api_keys.list().iter().map(|k| k.json()).collect();
+        return json_res(json!({"keys": keys}));
+    } else if method == Method::POST && path == "/v1/keys" {
+        if !live_env.metering {
+            return with_status(json!({"error": "API keys are off — set METERING=true in .env"}), 404);
+        }
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
+        let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        let name = b.get("name").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let token_limit = b.get("token_limit").and_then(Value::as_u64);
+        let expires_days = b.get("expires_days").and_then(Value::as_u64);
+        return match st.api_keys.generate(&name, token_limit, expires_days) {
+            Ok((key, plaintext)) => json_res(json!({
+                "id": key.id, "name": key.name, "token_limit": key.token_limit,
+                "expires": key.expires, "key": plaintext,
+                "note": "the key is shown once — store it now",
+            })),
+            Err(e) => with_status(json!({"error": e}), 400),
+        };
+    } else if method == Method::POST && path == "/v1/keys/revoke" {
+        if !live_env.metering {
+            return with_status(json!({"error": "API keys are off — set METERING=true in .env"}), 404);
+        }
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
+        let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        let id = b.get("id").and_then(Value::as_str).unwrap_or("");
+        if st.api_keys.revoke(id) {
+            return json_res(json!({"ok": true}));
+        }
+        return with_status(json!({"error": "no such (unrevoked) key"}), 404);
+    } else if method == Method::GET && path == "/v1/usage" {
+        if !live_env.metering {
+            return with_status(json!({"error": "metering is off — set METERING=true in .env"}), 404);
+        }
+        // API callers see their own meter; admins see every key's.
+        if let Some(a) = &api_caller {
+            return match st.api_keys.get(&a.id) {
+                Some(k) => json_res(json!({"key": k.json(), "history": st.api_keys.usage_history(&k.id, 20)})),
+                None => with_status(json!({"error": "no such key"}), 404),
+            };
+        }
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
+        let keys: Vec<Value> = st.api_keys.list().iter().map(|k| k.json()).collect();
+        return json_res(json!({"keys": keys}));
     } else if method == Method::POST && path == "/v1/media" {
         return media_process(&parts.uri, body).await;
     } else if method == Method::POST && path == "/v1/agent" {
@@ -1460,7 +1561,16 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
             body["model"] = json!(cfg_model);
         }
-        return upstream::stream_chat(st, body, auth_header(&parts.headers)).await;
+        let api_id = api_caller.as_ref().map(|a| a.id.clone());
+        if let Some(id) = &api_id {
+            if st.api_keys.quota_exceeded(id) {
+                return with_status(json!({"error": "api key quota exceeded — token limit reached"}), 429);
+            }
+        }
+        // An API key is the caller's credential, not the upstream's: never
+        // forward it as the upstream Authorization.
+        let fwd_auth = if api_caller.is_some() { None } else { auth_header(&parts.headers) };
+        return upstream::stream_chat(st, body, fwd_auth, api_id).await;
     }
     with_status(json!({"error": format!("no route for {method} {path}")}), 404)
 }
@@ -1832,6 +1942,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         workspace: std::sync::Mutex::new(None),
         auth: Arc::new(auth::Auth::default()),
         invites: Arc::new(invites::InviteStore::new()),
+        api_keys: Arc::new(apikeys::ApiKeyStore::new()),
         ws_port: terminal::ws_port(args.port),
         cfg: Mutex::new(Cfg { base, model, key: String::new() }),
         active: AtomicI64::new(0),

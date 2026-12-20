@@ -21,6 +21,8 @@ pub struct State {
     pub auth: Arc<crate::auth::Auth>,
     /// single-use registration invites; see invites.rs
     pub invites: Arc<crate::invites::InviteStore>,
+    /// API keys + their metering; see apikeys.rs
+    pub api_keys: Arc<crate::apikeys::ApiKeyStore>,
     /// current agent workspace; the live terminal spawns shells here
     pub workspace: std::sync::Mutex<Option<std::path::PathBuf>>,
     /// port of the WebSocket terminal listener

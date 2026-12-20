@@ -335,6 +335,37 @@ environment — never on a dev machine. Schema, deployment, and ops:
 empty = feature disabled. Per-user isolation is enforced twice: container
 labels/ownership in sandboxd, and fail-closed RLS policies in the database.
 
+## API keys — metered access for users
+
+`METERING=true` in `.env` turns on the API-key mechanism: hand a user a
+key and they can call the OpenAI-compatible surface from anywhere — no
+account, no login:
+
+```
+# mint (admin session, or on the server):
+python3 tools/apikey.py add alice --token-limit 5000000    # or POST /v1/keys
+# use:
+curl http://<server>:8003/v1/chat/completions \
+  -H "Authorization: Bearer sk-sophia-…" -H 'content-type: application/json' \
+  -d '{"model":"…","messages":[{"role":"user","content":"hi"}]}'
+```
+
+- Keys are `sk-sophia-…`, accepted as `Authorization: Bearer`,
+  `X-Sophia-Api-Key`, or `?api_key=`. Only the SHA-256 is stored; the
+  plaintext is shown once at creation.
+- **Metering** (like Claude/Codex/Ollama): per-key request count and
+  prompt/completion/total tokens, plus a per-completion usage log. Read it
+  with `GET /v1/usage` (the key itself) or `tools/apikey.py usage <id>`.
+  An optional lifetime cap (`--token-limit`) answers 429 once spent.
+- **Model-only**: keys reach `/v1/chat/completions`, `/v1/models`,
+  `/v1/usage` — drives, the agent, the browser pane and the terminal stay
+  with logged-in users.
+- Keys live in their own database: `drive/api-keys.db` (SQLite, 0600). The
+  harness creates it on first use; `run.sh install` provisions it. It is
+  never tracked by git.
+- Management: `python3 tools/apikey.py {init,add,list,revoke,usage}` or
+  `GET/POST /v1/keys` + `POST /v1/keys/revoke` (admin).
+
 ## Environment (as measured)
 
 - OS: Arch Linux (Omarchy), kernel `7.3.6-17-omarchy`
