@@ -440,6 +440,7 @@ body.rnav-closed #rightnav{gap:0}
 .rn-toggle svg{transition:transform .15s ease}
 body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
 .sheet{width:100%;max-width:560px;max-height:90dvh;overflow-y:auto;border:1px solid var(--edge2);border-radius:10px;background:var(--card);padding:16px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
+#sheet-users>.sheet{max-width:880px}
 .kv{display:flex;align-items:center;gap:8px;border:1px solid var(--edge);border-radius:6px;background:var(--paper);padding:6px 8px 6px 10px}
 .kv .k{width:78px;flex:none;white-space:nowrap}
 .tabrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
@@ -986,19 +987,22 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
       <span class="lbl">Users</span>
       <button class="btn plain" id="us-close" aria-label="Close users"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
     </div>
-    <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px">
-      <input id="us-search" class="field" style="font-size:12px" placeholder="search users…" spellcheck="false">
-      <div id="us-list" style="display:flex;flex-direction:column;gap:6px;max-height:42vh;overflow-y:auto"></div>
-      <div>
-        <div class="lbl" style="margin-bottom:6px">add user</div>
-        <div class="flex" style="gap:6px;flex-wrap:wrap">
-          <input id="us-new-name" class="field" style="font-size:12px;width:110px" placeholder="username" spellcheck="false">
-          <input id="us-new-pass" class="field" type="password" style="font-size:12px;width:110px" placeholder="password" autocomplete="new-password">
-          <label class="num faint" style="font-size:11px;display:flex;align-items:center;gap:4px"><input id="us-new-admin" type="checkbox"> admin</label>
-          <button class="btn" id="us-new-add">add user</button>
+    <div style="display:flex;gap:14px;margin-top:12px;flex-wrap:wrap">
+      <div style="flex:1 1 250px;min-width:230px;display:flex;flex-direction:column;gap:8px">
+        <input id="us-search" class="field" style="font-size:12px;margin-top:0" placeholder="search users…" spellcheck="false">
+        <div id="us-list" style="display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow-y:auto"></div>
+        <div>
+          <div class="lbl" style="margin-bottom:6px">add user</div>
+          <div class="flex" style="gap:6px;flex-wrap:wrap">
+            <input id="us-new-name" class="field" style="font-size:12px;width:110px;margin-top:0" placeholder="username" spellcheck="false">
+            <input id="us-new-pass" class="field" type="password" style="font-size:12px;width:110px;margin-top:0" placeholder="password" autocomplete="new-password">
+            <label class="num faint" style="font-size:11px;display:flex;align-items:center;gap:4px"><input id="us-new-admin" type="checkbox"> admin</label>
+            <button class="btn" id="us-new-add">add user</button>
+          </div>
+          <div class="num faint hide" id="us-out" style="font-size:11px;margin-top:8px;word-break:break-all"></div>
         </div>
       </div>
-      <div class="num faint hide" id="us-out" style="font-size:11px;word-break:break-all"></div>
+      <div id="us-detail" style="flex:1 1 320px;min-width:280px;display:flex;flex-direction:column;gap:10px"></div>
     </div>
   </div>
 </div>
@@ -3640,6 +3644,8 @@ $('st-keys-out').addEventListener('click', () => { if (stLastKey) navigator.clip
 /* ---- users sheet (admin): accounts, per-user keys, autocomplete ---- */
 let usUsers = [];
 let usKeys = [];
+let usSel = '';
+let usUsage = {};
 let usLastKey = '';
 async function usLoad() {
   try {
@@ -3654,6 +3660,7 @@ async function usLoad() {
     usKeys = [];
   }
   $('dl-users').innerHTML = usUsers.map((x) => '<option value="' + esc(x.user) + '">').join('');
+  if (!usUsers.some((u) => u.user === usSel)) usSel = usUsers.length ? usUsers[0].user : '';
   usRender();
 }
 function usRender() {
@@ -3662,109 +3669,126 @@ function usRender() {
   list.innerHTML = '';
   for (const u of usUsers) {
     if (q && !u.user.toLowerCase().includes(q)) continue;
-    const keys = usKeys.filter((k) => k.user === u.user);
-    const active = keys.filter((k) => !k.revoked).length;
-    const row = document.createElement('div');
-    row.style.cssText = 'border:1px solid var(--edge);border-radius:8px;padding:8px 10px';
-    const head = document.createElement('div');
-    head.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center';
-    head.innerHTML =
-      '<div style="min-width:0"><span class="num" style="font-size:12.5px">' + esc(u.user) + '</span>' +
-      (u.admin ? '<span class="lbl" style="font-size:9.5px"> admin</span>' : '') +
-      '<div class="num faint" style="font-size:10.5px">' + active + ' active key' + (active === 1 ? '' : 's') +
-      ' · ' + keys.reduce((s, k) => s + (k.total_tokens || 0), 0).toLocaleString('en-US') + ' tokens metered</div></div>';
-    const btns = document.createElement('div');
-    btns.style.cssText = 'display:flex;gap:6px';
-    const bKey = document.createElement('button');
-    bKey.className = 'btn';
-    bKey.style.fontSize = '10.5px';
-    bKey.textContent = 'key';
-    const bRm = document.createElement('button');
-    bRm.className = 'btn';
-    bRm.style.fontSize = '10.5px';
-    bRm.textContent = 'remove';
-    btns.append(bKey, bRm);
-    head.appendChild(btns);
-    const body = document.createElement('div');
-    body.className = 'hide';
-    body.style.cssText = 'margin-top:8px;display:flex;flex-direction:column;gap:6px';
-    for (const k of keys) {
-      const line = document.createElement('div');
-      line.className = 'num faint';
-      line.style.cssText = 'font-size:10.5px;display:flex;justify-content:space-between;gap:6px';
-      const capTxt = k.token_limit ? ' / ' + k.token_limit.toLocaleString('en-US') : '';
-      line.innerHTML = '<span>' + k.id + ' · ' + (k.revoked ? 'revoked' : 'active') + ' · ' +
-        (k.total_tokens || 0).toLocaleString('en-US') + (k.token_limit ? ' / ' + k.token_limit.toLocaleString('en-US') : '') + ' tok</span>';
-      if (!k.revoked) {
-        const rv = document.createElement('button');
-        rv.className = 'btn';
-        rv.style.cssText = 'font-size:9.5px;padding:0 6px';
-        rv.textContent = 'revoke';
-        rv.addEventListener('click', async () => {
-          await fetch('/v1/keys/revoke', {
-            method: 'POST',
-            headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
-            body: JSON.stringify({ id: k.id }),
-          });
-          toast('revoked ' + k.id);
-          usLoad();
-        });
-        line.appendChild(rv);
-      }
-      body.appendChild(line);
-    }
-    const form = document.createElement('div');
-    form.style.cssText = 'display:flex;gap:6px';
-    const capIn = document.createElement('input');
-    capIn.className = 'field num';
-    capIn.style.cssText = 'font-size:11px;width:96px';
-    capIn.placeholder = 'cap (tokens)';
-    capIn.inputMode = 'numeric';
-    const daysIn = document.createElement('input');
-    daysIn.className = 'field num';
-    daysIn.style.cssText = 'font-size:11px;width:52px';
-    daysIn.placeholder = 'days';
-    daysIn.inputMode = 'numeric';
-    const go = document.createElement('button');
-    go.className = 'btn';
-    go.style.fontSize = '10.5px';
-    go.textContent = 'create key';
-    form.append(capIn, daysIn, go);
-    body.appendChild(form);
-    bKey.addEventListener('click', () => body.classList.toggle('hide'));
-    go.addEventListener('click', async () => {
-      const payload = { user: u.user };
-      const cap = parseInt(capIn.value, 10);
-      const days = parseInt(daysIn.value, 10);
-      if (cap > 0) payload.token_limit = cap;
-      if (days > 0) payload.expires_days = days;
-      const r = await fetch('/v1/keys', {
-        method: 'POST',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
-        body: JSON.stringify(payload),
-      });
-      const d = await r.json().catch(() => ({}));
-      if (d.key) {
-        usOut('key for ' + u.user + ' (shown once — click to copy): ' + d.key, d.key);
-        usLoad();
-      } else {
-        usOut('create failed: ' + (d.error || 'HTTP ' + r.status), '');
-      }
-    });
-    bRm.addEventListener('click', async () => {
-      if (!confirm('remove ' + u.user + '? their keys stop working immediately.')) return;
-      const r = await fetch('/v1/admin/users/remove', {
-        method: 'POST',
-        headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
-        body: JSON.stringify({ user: u.user }),
-      });
-      const d = await r.json().catch(() => ({}));
-      usOut(r.ok ? 'removed ' + u.user : 'remove failed: ' + (d.error || 'HTTP ' + r.status), '');
-      if (r.ok) usLoad();
-    });
-    row.append(head, body);
+    const row = document.createElement('button');
+    row.className = 'btn';
+    row.style.cssText = 'display:block;text-align:left;height:auto;padding:8px 10px' +
+      (u.user === usSel ? ';border-color:var(--edge2);background:var(--card2)' : '');
+    const last = u.last_used ? new Date(u.last_used * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
+    row.innerHTML =
+      '<div class="num" style="font-size:12.5px">' + esc(u.user) + '</div>' +
+      '<div class="num faint" style="font-size:10.5px;margin-top:2px">' +
+      u.keys_active + '/' + u.keys + ' keys · ' + (u.tokens || 0).toLocaleString('en-US') + ' tok · ' +
+      u.sessions + ' session' + (u.sessions === 1 ? '' : 's') + ' · last ' + last + '</div>';
+    row.addEventListener('click', () => { usSel = u.user; usRender(); });
     list.appendChild(row);
   }
+  usDetail();
+}
+function usBadges(u) {
+  const b = [];
+  if (u.admin) b.push('admin');
+  if (u.totp) b.push('2fa');
+  if (!u.in_accounts) b.push('keys only');
+  if (!b.length) return '';
+  return b.map((t) => '<span class="lbl" style="font-size:9.5px;border:1px solid var(--edge);border-radius:4px;padding:1px 5px;margin-left:4px">' + t + '</span>').join(' ');
+}
+async function usDetail() {
+  const d = $('us-detail');
+  const u = usUsers.find((x) => x.user === usSel);
+  if (!u) {
+    d.innerHTML = '<div class="num faint" style="font-size:11px">no user selected</div>';
+    return;
+  }
+  const keys = usKeys.filter((k) => k.user === u.user);
+  const last = u.last_used ? new Date(u.last_used * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
+  let h = '<div><span class="num" style="font-size:13px;font-weight:600">' + esc(u.user) + '</span>' + usBadges(u) + '</div>';
+  h += '<div class="num faint" style="font-size:10.5px">' + (u.totp ? '2FA on' : '2FA off') + ' · ' + u.sessions +
+    ' active session' + (u.sessions === 1 ? '' : 's') + ' · ' + (u.in_accounts ? 'account' : 'keys without account') +
+    ' · last use ' + last + '</div>';
+  h += '<div style="display:flex;flex-direction:column;gap:6px">';
+  for (const k of keys) {
+    const pct = k.token_limit ? Math.min(100, Math.round(((k.total_tokens || 0) / k.token_limit) * 100)) : 0;
+    h += '<div style="border:1px solid var(--edge);border-radius:6px;padding:6px 8px">' +
+      '<div class="num" style="font-size:11px;display:flex;justify-content:space-between;gap:6px;align-items:center"><span>' +
+      k.id + ' · ' + (k.revoked ? 'revoked' : 'active') + '</span>' +
+      (k.revoked ? '' : '<button class="btn" data-rev="' + k.id + '" style="font-size:9.5px;padding:0 6px;height:20px">revoke</button>') + '</div>' +
+      '<div class="num faint" style="font-size:10px;margin-top:2px">' + (k.requests || 0) + ' requests · ' +
+      (k.total_tokens || 0).toLocaleString('en-US') + (k.token_limit ? ' / ' + k.token_limit.toLocaleString('en-US') : '') + ' tokens</div>' +
+      (k.token_limit
+        ? '<div style="height:4px;background:var(--edge);border-radius:2px;margin-top:4px"><div style="height:4px;width:' + pct + '%;background:var(--ink3);border-radius:2px"></div></div>'
+        : '') +
+      '</div>';
+  }
+  if (!keys.length) h += '<div class="num faint" style="font-size:10.5px">no keys for this user</div>';
+  h += '</div>';
+  h += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
+    '<input id="usd-cap" class="field num" style="font-size:11px;width:100px;margin-top:0" placeholder="cap (tokens)">' +
+    '<input id="usd-days" class="field num" style="font-size:11px;width:56px;margin-top:0" placeholder="days">' +
+    '<button class="btn" id="usd-issue" style="font-size:10.5px">issue key</button>' +
+    '<button class="btn" id="usd-remove" style="font-size:10.5px">remove user</button></div>';
+  h += '<div class="lbl" style="margin-top:4px">recent completions</div>';
+  h += '<div id="usd-usage" class="num faint" style="font-size:10.5px;display:flex;flex-direction:column;gap:2px;max-height:120px;overflow-y:auto">loading…</div>';
+  d.innerHTML = h;
+  d.querySelector('#usd-issue').addEventListener('click', async () => {
+    const payload = { user: u.user };
+    const cap = parseInt(d.querySelector('#usd-cap').value, 10);
+    const days = parseInt(d.querySelector('#usd-days').value, 10);
+    if (cap > 0) payload.token_limit = cap;
+    if (days > 0) payload.expires_days = days;
+    const r = await fetch('/v1/keys', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+      body: JSON.stringify(payload),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j.key) {
+      usOut('key for ' + u.user + ' (shown once — click to copy): ' + j.key, j.key);
+      usLoad();
+    } else {
+      usOut('create failed: ' + (j.error || 'HTTP ' + r.status), '');
+    }
+  });
+  d.querySelector('#usd-remove').addEventListener('click', async () => {
+    if (!confirm('remove ' + u.user + '? their keys stop working immediately.')) return;
+    const r = await fetch('/v1/admin/users/remove', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+      body: JSON.stringify({ user: u.user }),
+    });
+    const j = await r.json().catch(() => ({}));
+    usOut(r.ok ? 'removed ' + u.user + ' (' + (j.keys_revoked || 0) + ' keys revoked)' : 'remove failed: ' + (j.error || 'HTTP ' + r.status), '');
+    if (r.ok) {
+      usSel = '';
+      usLoad();
+    }
+  });
+  d.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', async () => {
+    await fetch('/v1/keys/revoke', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
+      body: JSON.stringify({ id: b.getAttribute('data-rev') }),
+    });
+    usLoad();
+  }));
+  const box = d.querySelector('#usd-usage');
+  if (usUsage[u.user]) {
+    usPaintUsage(box, usUsage[u.user]);
+    return;
+  }
+  const r = await fetch('/v1/admin/users/usage?user=' + encodeURIComponent(u.user), { headers: authHeaders({}) });
+  const j = await r.json().catch(() => ({}));
+  usUsage[u.user] = j.usage || [];
+  usPaintUsage(box, usUsage[u.user]);
+}
+function usPaintUsage(box, rows) {
+  if (!rows.length) {
+    box.innerHTML = '<span>no completions yet</span>';
+    return;
+  }
+  box.innerHTML = rows
+    .map((x) => '<span>' + new Date(x.ts * 1000).toISOString().slice(0, 16).replace('T', ' ') +
+      ' · +' + x.prompt_tokens + ' in / +' + x.completion_tokens + ' out (' + x.total_tokens + ') · key ' + x.key + '</span>')
+    .join('');
 }
 function usOut(msg, keyString) {
   const el = $('us-out');

@@ -465,7 +465,7 @@ impl Auth {
     /// Sessions live on disk (~/.config/sophia/harness-sessions.json, 0600,
     /// override with SOPHIA_SESSIONS_FILE) so a harness restart doesn't log
     /// everybody out. The file holds bearer tokens — treat it like .env.
-    fn sessions_path() -> PathBuf {
+    pub fn sessions_path() -> PathBuf {
         if let Ok(p) = std::env::var("SOPHIA_SESSIONS_FILE") {
             return PathBuf::from(p);
         }

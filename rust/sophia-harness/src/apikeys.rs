@@ -282,6 +282,41 @@ impl ApiKeyStore {
             .unwrap_or(0)
     }
 
+    /// (keys, active keys, total tokens, most recent last_used) for a user.
+    pub fn stats(&self, user: &str) -> (u64, u64, u64, Option<u64>) {
+        let conn = self.conn.lock().expect("api keys lock");
+        conn.query_row(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN revoked = 0 THEN 1 ELSE 0 END), 0), COALESCE(SUM(total_tokens), 0), MAX(last_used) FROM api_keys WHERE user = ?1",
+            params![user],
+            |row| Ok((row.get::<_, u64>(0)?, row.get::<_, u64>(1)?, row.get::<_, u64>(2)?, row.get::<_, Option<u64>>(3)?)),
+        )
+        .unwrap_or((0, 0, 0, None))
+    }
+
+    /// Recent completions across a user's keys, newest first.
+    pub fn recent_usage(&self, user: &str, limit: u64) -> Vec<Value> {
+        let conn = self.conn.lock().expect("api keys lock");
+        let mut stmt = match conn.prepare(
+            "SELECT u.ts, u.prompt_tokens, u.completion_tokens, u.total_tokens, k.id \
+             FROM api_usage u JOIN api_keys k ON k.id = u.key_id WHERE k.user = ?1 \
+             ORDER BY u.seq DESC LIMIT ?2",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        stmt.query_map(params![user, limit as i64], |row| {
+            Ok(json!({
+                "ts": row.get::<_, i64>(0)?,
+                "prompt_tokens": row.get::<_, i64>(1)?,
+                "completion_tokens": row.get::<_, i64>(2)?,
+                "total_tokens": row.get::<_, i64>(3)?,
+                "key": row.get::<_, String>(4)?,
+            }))
+        })
+        .map(|rows| rows.filter_map(Result::ok).collect())
+        .unwrap_or_default()
+    }
+
     pub fn list(&self) -> Vec<KeyView> {
         let conn = self.conn.lock().expect("api keys lock");
         let mut stmt = match conn.prepare(&format!("SELECT {COLS} FROM api_keys ORDER BY created")) {

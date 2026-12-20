@@ -1104,11 +1104,53 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             return json_res(json!({"ok": true, "open_registration": on}));
         }
         if method == Method::GET && path == "/v1/admin/users" {
-            let users: Vec<Value> = env.accounts.iter().map(|(u, _, _)| json!({
-                "user": u,
-                "admin": env.admins.iter().any(|a| a == u),
-            })).collect();
+            // active sessions per user (the harness persists them to disk)
+            let mut sessions: std::collections::HashMap<String, u64> = Default::default();
+            if let Ok(text) = std::fs::read_to_string(auth::Auth::sessions_path()) {
+                if let Ok(map) = serde_json::from_str::<serde_json::Map<String, Value>>(&text) {
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0);
+                    for v in map.values() {
+                        if v.get("expires").and_then(Value::as_u64).unwrap_or(0) > now {
+                            if let Some(u) = v.get("user").and_then(Value::as_str) {
+                                *sessions.entry(u.to_string()).or_default() += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            let mut names: Vec<String> = env.accounts.iter().map(|(u, _, _)| u.clone()).collect();
+            // accounts that no longer exist but still hold keys stay visible
+            for k in st.api_keys.list() {
+                if !names.contains(&k.user) {
+                    names.push(k.user);
+                }
+            }
+            names.sort();
+            let users: Vec<Value> = names
+                .iter()
+                .map(|u| {
+                    let (keys, active, tokens, last_used) = st.api_keys.stats(u);
+                    json!({
+                        "user": u,
+                        "admin": env.admins.iter().any(|a| a == u),
+                        "in_accounts": env.accounts.iter().any(|(n, _, _)| n == u),
+                        "totp": st.auth.has_user_totp(u),
+                        "sessions": sessions.get(u).copied().unwrap_or(0),
+                        "keys": keys,
+                        "keys_active": active,
+                        "tokens": tokens,
+                        "last_used": last_used,
+                    })
+                })
+                .collect();
             return json_res(json!({"users": users}));
+        }
+        if method == Method::GET && path == "/v1/admin/users/usage" {
+            let user = query_param(&parts.uri, "user").unwrap_or_default();
+            return json_res(json!({"usage": st.api_keys.recent_usage(&user, 50)}));
         }
         if method == Method::POST && path == "/v1/admin/users" {
             let user = admin_body.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
