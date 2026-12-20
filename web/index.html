@@ -1266,6 +1266,12 @@ async function authBoot() {
   SESS.token = store.raw('sophia.token');
   if (SESS.live && !SESS.user) { showLogin(true); return; }
   showLogin(false);
+  // mode=chat is the conversation-history view: whatever panel state the
+  // last visit saved (drive, sandboxes, hosting…) must not leak into it.
+  if (document.documentElement.classList.contains('sq-mode-chat')) {
+    setDrive(false, true); setHosting(false, true); setSandboxes(false);
+    setLogs(false); setConnect(false); setModels(false); openParams(false);
+  }
   applySessUi();
   // restoreUi() ran at parse time — before this session fetch resolved — so it
   // rendered the drive tabs while SESS.live was still at its default. Now that
@@ -3328,7 +3334,10 @@ async function uiStatePull() {
   }
   if (!st || typeof st !== 'object') return;
   if (st.rnav === 'closed' || st.rnav === 'open') setRnavClosed(st.rnav === 'closed', true);
-  if (typeof st.panel === 'string' && st.panel !== currentPanelName()) {
+  // mode=chat is the conversation-history view: a saved panel state must
+  // not reopen sheets the member never opened in this framed session.
+  const sqChatMode = document.documentElement.classList.contains('sq-mode-chat');
+  if (!sqChatMode && typeof st.panel === 'string' && st.panel !== currentPanelName()) {
     if (st.panel === 'drive') setDrive(true, true);
     else if (st.panel === 'host') setHosting(true, true);
     else if (st.panel === 'sandboxes') setSandboxes(true);
