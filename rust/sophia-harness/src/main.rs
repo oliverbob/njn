@@ -183,6 +183,7 @@ fn public_surface(method: &Method, path: &str) -> bool {
             || path == "/"
             || path == "/live"
             || path == "/register"
+            || path == "/users"
             || path.starts_with("/assets/")
             || path.starts_with("/p/"))
 }
@@ -227,6 +228,10 @@ fn load_live_ui() -> String {
 
 fn load_register_ui() -> String {
     load_web_file("register.html")
+}
+
+fn load_users_ui() -> String {
+    load_web_file("users.html")
 }
 
 fn load_web_file(name: &str) -> String {
@@ -716,6 +721,9 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             || (method == Method::GET && path == "/live")
             // registration page: always reachable; the invite code is the gate
             || (method == Method::GET && path == "/register")
+            // users admin page: served always; it gates itself on the session
+            // and every API it calls is admin-only server-side
+            || (method == Method::GET && path == "/users")
             || (setup_path && first_run)
             || (method == Method::GET && (path == "/" || path.starts_with("/assets/")))
             // capability preview URLs (/p/<cap>/…): the unguessable, short-lived
@@ -1000,6 +1008,19 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             return json_res(json!({"ok": true}));
         }
         return with_status(json!({"error": "not found"}), 404);
+    }
+
+    // ── users admin page (full-page surface) ───────────────────────────────
+    if method == Method::GET && path == "/users" {
+        let ui = load_users_ui();
+        if ui.is_empty() {
+            return with_status(json!({"error": "web/users.html not found"}), 404);
+        }
+        return Response::builder()
+            .header("cache-control", "no-cache")
+            .header("content-type", "text/html; charset=utf-8")
+            .body(one_shot(ui))
+            .expect("static response");
     }
 
     // ── /live setup console ─────────────────────────────────────────────────

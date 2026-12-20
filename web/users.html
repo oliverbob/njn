@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sophia — users</title>
+<style>
+:root{
+  --paper:#1b1c1e; --card:#232426; --card2:#2a2b2e;
+  --edge:rgb(255 255 255 / .08); --edge2:rgb(255 255 255 / .16);
+  --ink:#f3f4f5; --ink2:#979b9f; --ink3:#686c71;
+  --hi:#f5f5f6; --hi-ink:#111214; --link:#8bbff5;
+  --bad:#e94e2a;
+  --mono:"Martian Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"Host Grotesk",ui-sans-serif,-apple-system,"Segoe UI",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--paper);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit;background:none;border:0}
+button{cursor:pointer}
+:is(button,input):focus-visible{outline:1.5px solid var(--link);outline-offset:1px}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.faint{color:var(--ink2)} .dim{color:var(--ink3)}
+.lbl{font:500 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink3)}
+.flex{display:flex;align-items:center} .sp{justify-content:space-between} .grow{flex:1;min-width:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 10px;border:1px solid var(--edge);border-radius:6px;background:var(--card);font:11.5px var(--mono);color:var(--ink2)}
+.btn:hover{border-color:var(--edge2);color:var(--ink)}
+.btn.solid{border:0;background:var(--hi);color:var(--hi-ink);font-weight:500}
+.field{width:100%;height:32px;padding:0 10px;border:1px solid var(--edge);border-radius:6px;background:var(--paper);font-size:12px}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--paper);border-bottom:1px solid var(--edge)}
+header .mark{font:500 13px var(--mono);letter-spacing:-.02em}
+.wrap{max-width:1200px;margin:0 auto;padding:20px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px}
+.stat{border:1px solid var(--edge);border-radius:10px;background:var(--card);padding:12px 14px}
+.stat .v{font:600 22px/1.1 var(--mono);letter-spacing:-.02em}
+.stat .k{font:500 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink3);margin-top:4px}
+.cols{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.pane{border:1px solid var(--edge);border-radius:10px;background:var(--card);padding:14px}
+.pane.list{flex:1 1 320px;min-width:280px}
+.pane.detail{flex:1.4 1 420px;min-width:320px}
+.urow{display:block;width:100%;text-align:left;height:auto;padding:9px 11px;border:1px solid transparent;border-radius:8px;margin-top:6px}
+.urow:hover{background:var(--card2)}
+.urow.on{border-color:var(--edge2);background:var(--card2)}
+.badge{font:500 9.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--edge);border-radius:4px;padding:1px 5px;margin-left:6px;color:var(--ink2)}
+.badge.admin{color:var(--link);border-color:var(--link)}
+.keycard{border:1px solid var(--edge);border-radius:8px;padding:8px 10px;margin-top:8px}
+.bar{height:4px;background:var(--edge);border-radius:2px;margin-top:6px}
+.bar>i{display:block;height:4px;background:var(--ink3);border-radius:2px}
+.usage{display:flex;flex-direction:column;gap:2px;max-height:160px;overflow-y:auto;font:10.5px var(--mono);color:var(--ink2)}
+#toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:var(--card2);border:1px solid var(--edge2);border-radius:8px;padding:8px 14px;font:11.5px var(--mono);color:var(--ink);display:none;max-width:90vw;word-break:break-all;cursor:pointer}
+.hide{display:none!important}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--edge2);border-radius:4px}
+</style>
+</head>
+<body>
+<header>
+  <span class="mark">sophia</span>
+  <span class="lbl">users</span>
+  <span class="grow"></span>
+  <span class="num faint" id="who" style="font-size:11px"></span>
+  <button class="btn" id="refresh">refresh</button>
+  <a class="btn" href="/" style="text-decoration:none">back to app</a>
+</header>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="stat"><div class="v" id="st-users">—</div><div class="k">users</div></div>
+    <div class="stat"><div class="v" id="st-keys">—</div><div class="k">active keys</div></div>
+    <div class="stat"><div class="v" id="st-tokens">—</div><div class="k">tokens metered</div></div>
+    <div class="stat"><div class="v" id="st-sessions">—</div><div class="k">live sessions</div></div>
+  </div>
+
+  <div class="cols">
+    <div class="pane list">
+      <input id="q" class="field" placeholder="search users…" spellcheck="false" style="margin-bottom:4px">
+      <div id="list"></div>
+      <div style="margin-top:14px;border-top:1px solid var(--edge);padding-top:12px">
+        <div class="lbl" style="margin-bottom:6px">add user</div>
+        <div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+          <input id="nu-name" class="field" style="width:110px" placeholder="username" spellcheck="false">
+          <input id="nu-pass" class="field" type="password" style="width:110px" placeholder="password" autocomplete="new-password">
+          <label class="num faint" style="font-size:11px;display:flex;align-items:center;gap:4px"><input id="nu-admin" type="checkbox"> admin</label>
+          <button class="btn" id="nu-add">add user</button>
+        </div>
+      </div>
+    </div>
+    <div class="pane detail" id="detail"><div class="faint num" style="font-size:11px">select a user</div></div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const tok = () => localStorage.getItem('sophia.token') || '';
+function H(extra) {
+  const h = Object.assign({}, extra);
+  if (tok()) h['X-Sophia-Token'] = tok();
+  return h;
+}
+const api = async (path, init) => {
+  const r = await fetch(path, Object.assign({}, init, { headers: H(init && init.headers) }));
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* non-json */ }
+  return { ok: r.ok, status: r.status, j };
+};
+const fmtN = (n) => (n || 0).toLocaleString('en-US');
+const fmtT = (ts) => ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
+function toast(msg) {
+  const t = $('toast');
+  t.style.display = 'block';
+  t.textContent = msg;
+  clearTimeout(t._h);
+  t._h = setTimeout(() => { t.style.display = 'none'; }, 6000);
+}
+$('toast').addEventListener('click', () => {
+  const m = $('toast').textContent;
+  const k = m.match(/sk-sophia-[a-f0-9]+/);
+  if (k && navigator.clipboard) navigator.clipboard.writeText(k[0]);
+});
+
+let users = [];
+let keys = [];
+let sel = '';
+const usageCache = {};
+
+function badges(u) {
+  let b = '';
+  if (u.admin) b += '<span class="badge admin">admin</span>';
+  if (u.totp) b += '<span class="badge">2fa</span>';
+  if (!u.in_accounts) b += '<span class="badge">keys only</span>';
+  return b;
+}
+
+function renderStats() {
+  $('st-users').textContent = users.length;
+  $('st-keys').textContent = users.reduce((s, u) => s + (u.keys_active || 0), 0);
+  $('st-tokens').textContent = fmtN(users.reduce((s, u) => s + (u.tokens || 0), 0));
+  $('st-sessions').textContent = users.reduce((s, u) => s + (u.sessions || 0), 0);
+}
+
+function renderList() {
+  const q = $('q').value.trim().toLowerCase();
+  const list = $('list');
+  list.innerHTML = '';
+  for (const u of users) {
+    if (q && !u.user.toLowerCase().includes(q)) continue;
+    const row = document.createElement('button');
+    row.className = 'urow' + (u.user === sel ? ' on' : '');
+    row.innerHTML = '<div class="num" style="font-size:12.5px">' + esc(u.user) + '</div>' + badges(u) +
+      '<div class="num faint" style="font-size:10.5px;margin-top:2px">' + (u.keys_active || 0) + '/' + (u.keys || 0) +
+      ' keys · ' + fmtN(u.tokens) + ' tok · ' + (u.sessions || 0) + ' session' + ((u.sessions || 0) === 1 ? '' : 's') +
+      ' · last ' + fmtT(u.last_used) + '</div>';
+    row.addEventListener('click', () => { sel = u.user; renderList(); renderDetail(); });
+    list.appendChild(row);
+  }
+  renderDetail();
+}
+
+function renderDetail() {
+  const d = $('detail');
+  const u = users.find((x) => x.user === sel);
+  if (!u) { d.innerHTML = '<div class="faint num" style="font-size:11px">select a user</div>'; return; }
+  const ks = keys.filter((k) => k.user === u.user);
+  let h = '<div class="flex sp"><span class="num" style="font-size:14px;font-weight:600">' + esc(u.user) + '</span>' + badges(u) + '</div>';
+  h += '<div class="num faint" style="font-size:10.5px;margin-top:2px">' + (u.totp ? '2FA on' : '2FA off') +
+    ' · ' + (u.sessions || 0) + ' active session' + ((u.sessions || 0) === 1 ? '' : 's') +
+    ' · ' + (u.in_accounts ? 'account' : 'keys without account') + ' · last use ' + fmtT(u.last_used) + '</div>';
+  h += '<div style="margin-top:10px">';
+  for (const k of ks) {
+    const pct = k.token_limit ? Math.min(100, Math.round(((k.total_tokens || 0) / k.token_limit) * 100)) : 0;
+    h += '<div class="keycard"><div class="flex sp num" style="font-size:11px"><span>' + k.id + ' · ' +
+      (k.revoked ? 'revoked' : 'active') + '</span>' +
+      (k.revoked ? '' : '<button class="btn" data-rev="' + k.id + '" style="height:22px;font-size:10px">revoke</button>') +
+      '</div><div class="num faint" style="font-size:10px;margin-top:2px">' + (k.requests || 0) + ' requests · ' +
+      fmtN(k.total_tokens) + (k.token_limit ? ' / ' + fmtN(k.token_limit) : '') + ' tokens</div>' +
+      (k.token_limit ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') + '</div>';
+  }
+  if (!ks.length) h += '<div class="num faint" style="font-size:10.5px;margin-top:8px">no keys for this user</div>';
+  h += '</div>';
+  h += '<div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:12px">' +
+    '<input id="d-cap" class="field num" style="width:110px" placeholder="cap (tokens)">' +
+    '<input id="d-days" class="field num" style="width:64px" placeholder="days">' +
+    '<button class="btn solid" id="d-issue">issue key</button>' +
+    '<button class="btn" id="d-remove">remove user</button></div>';
+  h += '<div class="lbl" style="margin-top:14px">recent completions</div><div class="usage" id="d-usage" style="margin-top:6px">loading…</div>';
+  d.innerHTML = h;
+
+  $('d-issue').addEventListener('click', async () => {
+    const payload = { user: u.user };
+    const cap = parseInt($('d-cap').value, 10);
+    const days = parseInt($('d-days').value, 10);
+    if (cap > 0) payload.token_limit = cap;
+    if (days > 0) payload.expires_days = days;
+    const { ok, j } = await api('/v1/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (ok && j.key) { toast('key for ' + u.user + ' (click to copy): ' + j.key); load(); }
+    else toast('create failed: ' + (j.error || 'HTTP error'));
+  });
+  $('d-remove').addEventListener('click', async () => {
+    if (!confirm('remove ' + u.user + '? their keys stop working immediately.')) return;
+    const { ok, j } = await api('/v1/admin/users/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: u.user }) });
+    if (ok) { toast('removed ' + u.user + ' (' + (j.keys_revoked || 0) + ' keys revoked)'); sel = ''; load(); }
+    else toast('remove failed: ' + (j.error || 'HTTP error'));
+  });
+  d.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', async () => {
+    await api('/v1/keys/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.getAttribute('data-rev') }) });
+    load();
+  }));
+  const box = $('d-usage');
+  const paint = (rows) => {
+    box.innerHTML = rows.length
+      ? rows.map((x) => '<span>' + fmtT(x.ts) + ' · +' + x.prompt_tokens + ' in / +' + x.completion_tokens + ' out (' + x.total_tokens + ') · key ' + x.key + '</span>').join('')
+      : '<span>no completions yet</span>';
+  };
+  if (usageCache[u.user]) { paint(usageCache[u.user]); return; }
+  api('/v1/admin/users/usage?user=' + encodeURIComponent(u.user)).then(({ j }) => {
+    usageCache[u.user] = j.usage || [];
+    paint(usageCache[u.user]);
+  });
+}
+
+async function load() {
+  const [ru, rk] = await Promise.all([api('/v1/admin/users'), api('/v1/keys')]);
+  users = ru.j.users || [];
+  keys = rk.j.keys || [];
+  if (!users.some((u) => u.user === sel)) sel = users.length ? users[0].user : '';
+  renderStats();
+  renderList();
+}
+
+$('q').addEventListener('input', renderList);
+$('refresh').addEventListener('click', load);
+$('nu-add').addEventListener('click', async () => {
+  const name = $('nu-name').value.trim();
+  const pass = $('nu-pass').value;
+  if (!name || !pass) { toast('username and password required'); return; }
+  const { ok, j } = await api('/v1/admin/users', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user: name, password: pass, admin: $('nu-admin').checked }),
+  });
+  if (ok) { toast('added ' + name); $('nu-name').value = ''; $('nu-pass').value = ''; load(); }
+  else toast('add failed: ' + (j.error || 'HTTP error'));
+});
+
+(async function boot() {
+  const { ok, j } = await api('/v1/auth/session');
+  if (!ok || !j.admin) {
+    document.querySelector('.wrap').innerHTML =
+      '<div class="pane" style="max-width:420px;margin:60px auto;text-align:center">' +
+      '<div class="num" style="font-size:14px">admin only</div>' +
+      '<div class="num faint" style="font-size:11px;margin-top:6px">sign in on the main app with an admin account, then reopen this page.</div>' +
+      '<a class="btn solid" href="/" style="margin-top:12px;text-decoration:none">go to app</a></div>';
+    return;
+  }
+  $('who').textContent = 'signed in as ' + (j.user || '?');
+  load();
+})();
+</script>
+</body>
+</html>

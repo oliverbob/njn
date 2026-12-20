@@ -440,7 +440,6 @@ body.rnav-closed #rightnav{gap:0}
 .rn-toggle svg{transition:transform .15s ease}
 body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
 .sheet{width:100%;max-width:560px;max-height:90dvh;overflow-y:auto;border:1px solid var(--edge2);border-radius:10px;background:var(--card);padding:16px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
-#sheet-users>.sheet{max-width:880px}
 .kv{display:flex;align-items:center;gap:8px;border:1px solid var(--edge);border-radius:6px;background:var(--paper);padding:6px 8px 6px 10px}
 .kv .k{width:78px;flex:none;white-space:nowrap}
 .tabrow{display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
@@ -981,31 +980,6 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
     </div>
   </div>
 </div>
-<div class="sheetwrap hide" id="sheet-users" role="dialog" aria-modal="true">
-  <div class="sheet">
-    <div class="flex sp" style="border-bottom:1px solid var(--edge);padding-bottom:10px">
-      <span class="lbl">Users</span>
-      <button class="btn plain" id="us-close" aria-label="Close users"><svg width="14" height="14" viewBox="0 0 14 14"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button>
-    </div>
-    <div style="display:flex;gap:14px;margin-top:12px;flex-wrap:wrap">
-      <div style="flex:1 1 250px;min-width:230px;display:flex;flex-direction:column;gap:8px">
-        <input id="us-search" class="field" style="font-size:12px;margin-top:0" placeholder="search users…" spellcheck="false">
-        <div id="us-list" style="display:flex;flex-direction:column;gap:6px;max-height:52vh;overflow-y:auto"></div>
-        <div>
-          <div class="lbl" style="margin-bottom:6px">add user</div>
-          <div class="flex" style="gap:6px;flex-wrap:wrap">
-            <input id="us-new-name" class="field" style="font-size:12px;width:110px;margin-top:0" placeholder="username" spellcheck="false">
-            <input id="us-new-pass" class="field" type="password" style="font-size:12px;width:110px;margin-top:0" placeholder="password" autocomplete="new-password">
-            <label class="num faint" style="font-size:11px;display:flex;align-items:center;gap:4px"><input id="us-new-admin" type="checkbox"> admin</label>
-            <button class="btn" id="us-new-add">add user</button>
-          </div>
-          <div class="num faint hide" id="us-out" style="font-size:11px;margin-top:8px;word-break:break-all"></div>
-        </div>
-      </div>
-      <div id="us-detail" style="flex:1 1 320px;min-width:280px;display:flex;flex-direction:column;gap:10px"></div>
-    </div>
-  </div>
-</div>
 <datalist id="dl-users"></datalist>
 <div class="sheetwrap hide" id="sheet-models" role="dialog" aria-modal="true">
   <div class="sheet">
@@ -1221,6 +1195,16 @@ async function authBoot() {
   if (document.body.classList.contains('drive-on')) drLoadTree();
   uiStateKey = SESS.user || 'local';
   uiStatePull();
+  if (s.admin) {
+    // feed the settings-card username autocomplete
+    try {
+      const r = await _fetch0('/v1/admin/users');
+      if (r.ok) {
+        const d = await r.json();
+        $('dl-users').innerHTML = (r.users || d.users || []).map((x) => '<option value="' + esc(x.user) + '">').join('');
+      }
+    } catch (e) { /* autocomplete is best-effort */ }
+  }
 }
 $('login-form').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -3040,7 +3024,7 @@ function saveProvider() {
 function setModels(open) {
   rememberPanel('models', open);
   $('sheet-models').classList.toggle('hide', !open);
-  if (open) { openParams(false); setLogs(false); setConnect(false); setUsers(false); loadModelsSheet(); }
+  if (open) { openParams(false); setLogs(false); setConnect(false); loadModelsSheet(); }
 }
 
 /* ---- global wiring (delegated) ---- */
@@ -3550,7 +3534,7 @@ $('sb-create').addEventListener('click', async () => {
 function setSettings(open) {
   $('sheet-settings').classList.toggle('hide', !open);
   if (open) {
-    openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false); setUsers(false);
+    openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false);
     stLoad(); stKeysLoad();
   }
 }
@@ -3641,187 +3625,6 @@ $('st-key-create').addEventListener('click', async () => {
   }
 });
 $('st-keys-out').addEventListener('click', () => { if (stLastKey) navigator.clipboard && navigator.clipboard.writeText(stLastKey); });
-/* ---- users sheet (admin): accounts, per-user keys, autocomplete ---- */
-let usUsers = [];
-let usKeys = [];
-let usSel = '';
-let usUsage = {};
-let usLastKey = '';
-async function usLoad() {
-  try {
-    const [ru, rk] = await Promise.all([
-      fetch('/v1/admin/users', { headers: authHeaders({}) }),
-      fetch('/v1/keys', { headers: authHeaders({}) }),
-    ]);
-    usUsers = ru.ok ? ((await ru.json()).users || []) : [];
-    usKeys = rk.ok ? ((await rk.json()).keys || []) : [];
-  } catch (e) {
-    usUsers = [];
-    usKeys = [];
-  }
-  $('dl-users').innerHTML = usUsers.map((x) => '<option value="' + esc(x.user) + '">').join('');
-  if (!usUsers.some((u) => u.user === usSel)) usSel = usUsers.length ? usUsers[0].user : '';
-  usRender();
-}
-function usRender() {
-  const q = ($('us-search').value || '').trim().toLowerCase();
-  const list = $('us-list');
-  list.innerHTML = '';
-  for (const u of usUsers) {
-    if (q && !u.user.toLowerCase().includes(q)) continue;
-    const row = document.createElement('button');
-    row.className = 'btn';
-    row.style.cssText = 'display:block;text-align:left;height:auto;padding:8px 10px' +
-      (u.user === usSel ? ';border-color:var(--edge2);background:var(--card2)' : '');
-    const last = u.last_used ? new Date(u.last_used * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
-    row.innerHTML =
-      '<div class="num" style="font-size:12.5px">' + esc(u.user) + '</div>' +
-      '<div class="num faint" style="font-size:10.5px;margin-top:2px">' +
-      u.keys_active + '/' + u.keys + ' keys · ' + (u.tokens || 0).toLocaleString('en-US') + ' tok · ' +
-      u.sessions + ' session' + (u.sessions === 1 ? '' : 's') + ' · last ' + last + '</div>';
-    row.addEventListener('click', () => { usSel = u.user; usRender(); });
-    list.appendChild(row);
-  }
-  usDetail();
-}
-function usBadges(u) {
-  const b = [];
-  if (u.admin) b.push('admin');
-  if (u.totp) b.push('2fa');
-  if (!u.in_accounts) b.push('keys only');
-  if (!b.length) return '';
-  return b.map((t) => '<span class="lbl" style="font-size:9.5px;border:1px solid var(--edge);border-radius:4px;padding:1px 5px;margin-left:4px">' + t + '</span>').join(' ');
-}
-async function usDetail() {
-  const d = $('us-detail');
-  const u = usUsers.find((x) => x.user === usSel);
-  if (!u) {
-    d.innerHTML = '<div class="num faint" style="font-size:11px">no user selected</div>';
-    return;
-  }
-  const keys = usKeys.filter((k) => k.user === u.user);
-  const last = u.last_used ? new Date(u.last_used * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
-  let h = '<div><span class="num" style="font-size:13px;font-weight:600">' + esc(u.user) + '</span>' + usBadges(u) + '</div>';
-  h += '<div class="num faint" style="font-size:10.5px">' + (u.totp ? '2FA on' : '2FA off') + ' · ' + u.sessions +
-    ' active session' + (u.sessions === 1 ? '' : 's') + ' · ' + (u.in_accounts ? 'account' : 'keys without account') +
-    ' · last use ' + last + '</div>';
-  h += '<div style="display:flex;flex-direction:column;gap:6px">';
-  for (const k of keys) {
-    const pct = k.token_limit ? Math.min(100, Math.round(((k.total_tokens || 0) / k.token_limit) * 100)) : 0;
-    h += '<div style="border:1px solid var(--edge);border-radius:6px;padding:6px 8px">' +
-      '<div class="num" style="font-size:11px;display:flex;justify-content:space-between;gap:6px;align-items:center"><span>' +
-      k.id + ' · ' + (k.revoked ? 'revoked' : 'active') + '</span>' +
-      (k.revoked ? '' : '<button class="btn" data-rev="' + k.id + '" style="font-size:9.5px;padding:0 6px;height:20px">revoke</button>') + '</div>' +
-      '<div class="num faint" style="font-size:10px;margin-top:2px">' + (k.requests || 0) + ' requests · ' +
-      (k.total_tokens || 0).toLocaleString('en-US') + (k.token_limit ? ' / ' + k.token_limit.toLocaleString('en-US') : '') + ' tokens</div>' +
-      (k.token_limit
-        ? '<div style="height:4px;background:var(--edge);border-radius:2px;margin-top:4px"><div style="height:4px;width:' + pct + '%;background:var(--ink3);border-radius:2px"></div></div>'
-        : '') +
-      '</div>';
-  }
-  if (!keys.length) h += '<div class="num faint" style="font-size:10.5px">no keys for this user</div>';
-  h += '</div>';
-  h += '<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">' +
-    '<input id="usd-cap" class="field num" style="font-size:11px;width:100px;margin-top:0" placeholder="cap (tokens)">' +
-    '<input id="usd-days" class="field num" style="font-size:11px;width:56px;margin-top:0" placeholder="days">' +
-    '<button class="btn" id="usd-issue" style="font-size:10.5px">issue key</button>' +
-    '<button class="btn" id="usd-remove" style="font-size:10.5px">remove user</button></div>';
-  h += '<div class="lbl" style="margin-top:4px">recent completions</div>';
-  h += '<div id="usd-usage" class="num faint" style="font-size:10.5px;display:flex;flex-direction:column;gap:2px;max-height:120px;overflow-y:auto">loading…</div>';
-  d.innerHTML = h;
-  d.querySelector('#usd-issue').addEventListener('click', async () => {
-    const payload = { user: u.user };
-    const cap = parseInt(d.querySelector('#usd-cap').value, 10);
-    const days = parseInt(d.querySelector('#usd-days').value, 10);
-    if (cap > 0) payload.token_limit = cap;
-    if (days > 0) payload.expires_days = days;
-    const r = await fetch('/v1/keys', {
-      method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
-      body: JSON.stringify(payload),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (j.key) {
-      usOut('key for ' + u.user + ' (shown once — click to copy): ' + j.key, j.key);
-      usLoad();
-    } else {
-      usOut('create failed: ' + (j.error || 'HTTP ' + r.status), '');
-    }
-  });
-  d.querySelector('#usd-remove').addEventListener('click', async () => {
-    if (!confirm('remove ' + u.user + '? their keys stop working immediately.')) return;
-    const r = await fetch('/v1/admin/users/remove', {
-      method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
-      body: JSON.stringify({ user: u.user }),
-    });
-    const j = await r.json().catch(() => ({}));
-    usOut(r.ok ? 'removed ' + u.user + ' (' + (j.keys_revoked || 0) + ' keys revoked)' : 'remove failed: ' + (j.error || 'HTTP ' + r.status), '');
-    if (r.ok) {
-      usSel = '';
-      usLoad();
-    }
-  });
-  d.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', async () => {
-    await fetch('/v1/keys/revoke', {
-      method: 'POST',
-      headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
-      body: JSON.stringify({ id: b.getAttribute('data-rev') }),
-    });
-    usLoad();
-  }));
-  const box = d.querySelector('#usd-usage');
-  if (usUsage[u.user]) {
-    usPaintUsage(box, usUsage[u.user]);
-    return;
-  }
-  const r = await fetch('/v1/admin/users/usage?user=' + encodeURIComponent(u.user), { headers: authHeaders({}) });
-  const j = await r.json().catch(() => ({}));
-  usUsage[u.user] = j.usage || [];
-  usPaintUsage(box, usUsage[u.user]);
-}
-function usPaintUsage(box, rows) {
-  if (!rows.length) {
-    box.innerHTML = '<span>no completions yet</span>';
-    return;
-  }
-  box.innerHTML = rows
-    .map((x) => '<span>' + new Date(x.ts * 1000).toISOString().slice(0, 16).replace('T', ' ') +
-      ' · +' + x.prompt_tokens + ' in / +' + x.completion_tokens + ' out (' + x.total_tokens + ') · key ' + x.key + '</span>')
-    .join('');
-}
-function usOut(msg, keyString) {
-  const el = $('us-out');
-  el.classList.remove('hide');
-  el.textContent = msg;
-  el.style.cursor = keyString ? 'pointer' : '';
-  usLastKey = keyString || '';
-}
-$('us-search').addEventListener('input', usRender);
-$('us-close').addEventListener('click', () => setUsers(false));
-$('sheet-users').addEventListener('click', (e) => { if (e.target === $('sheet-users')) setUsers(false); });
-$('btn-users').addEventListener('click', () => setUsers($('sheet-users').classList.contains('hide')));
-$('us-out').addEventListener('click', () => { if (usLastKey) navigator.clipboard && navigator.clipboard.writeText(usLastKey); });
-$('us-new-add').addEventListener('click', async () => {
-  const name = $('us-new-name').value.trim();
-  const pass = $('us-new-pass').value;
-  if (!name || !pass) { usOut('username and password required', ''); return; }
-  const r = await fetch('/v1/admin/users', {
-    method: 'POST',
-    headers: Object.assign({ 'Content-Type': 'application/json' }, authHeaders({})),
-    body: JSON.stringify({ user: name, password: pass, admin: $('us-new-admin').checked }),
-  });
-  const d = await r.json().catch(() => ({}));
-  usOut(r.ok ? 'added ' + name : 'add failed: ' + (d.error || 'HTTP ' + r.status), '');
-  if (r.ok) { $('us-new-name').value = ''; $('us-new-pass').value = ''; usLoad(); }
-});
-function setUsers(open) {
-  $('sheet-users').classList.toggle('hide', !open);
-  if (open) {
-    openParams(false); setLogs(false); setConnect(false); setModels(false); setSandboxes(false); setSettings(false);
-    usLoad();
-  }
-}
 $('btn-settings').addEventListener('click', () => setSettings($('sheet-settings').classList.contains('hide')));
 $('btn-live').addEventListener('click', () => window.open('/live', '_blank'));
 
@@ -3847,7 +3650,7 @@ document.addEventListener('click', (e) => {
 });
 $('um-account').addEventListener('click', () => { userMenuOpen(false); setAccount(true); });
 $('um-settings').addEventListener('click', () => { userMenuOpen(false); setSettings(true); });
-$('um-users').addEventListener('click', () => { userMenuOpen(false); setUsers(true); });
+$('um-users').addEventListener('click', () => { userMenuOpen(false); window.location.href = '/users'; });
 $('um-live').addEventListener('click', () => { userMenuOpen(false); window.open('/live', '_blank'); });
 // Drop every localStorage key this app owns (conversations, file tree, panel
 // layout, local key, API key…) so one user's cache never follows the next.
@@ -3880,7 +3683,7 @@ $('um-logout').addEventListener('click', async () => {
   location.replace(location.href + '?v=' + Date.now());
 });
 $('st-close').addEventListener('click', () => setSettings(false));
-$('st-users').addEventListener('click', () => { setSettings(false); setUsers(true); });
+$('st-users').addEventListener('click', () => { window.location.href = '/users'; });
 $('sheet-settings').addEventListener('click', (e) => { if (e.target === $('sheet-settings')) setSettings(false); });
 $('st-totp-start').addEventListener('click', async () => {
   $('st-status').textContent = '';
