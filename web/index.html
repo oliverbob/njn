@@ -49,6 +49,9 @@ svg{display:block;flex:none}
 .lbl{font:500 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink3)}
 .cut{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .flex{display:flex;align-items:center} .grow{flex:1;min-width:0} .sp{justify-content:space-between}
+/* inputs inside flex rows align with their buttons: .field's stack margin
+   would otherwise sit them 4px low ("ladder" misalignment) */
+.flex>.field{margin-top:0}
 :is(button,select,input,textarea):focus-visible{outline:1.5px solid var(--link);outline-offset:1px}
 
 .shell{display:grid;grid-template-columns:1fr;grid-template-rows:minmax(0,1fr);height:100dvh;overflow:hidden}
@@ -1066,10 +1069,12 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
             <button class="btn plain" id="ac-totp-cancel">cancel</button>
           </div>
         </div>
-        <div class="flex" style="gap:6px;margin-top:8px">
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;align-items:flex-start">
           <button class="btn" id="ac-totp-start">enable 2FA</button>
-          <input id="ac-totp-dis-code" class="field num hide" style="font-size:12px;width:120px" placeholder="code to disable" inputmode="numeric">
-          <button class="btn plain hide" id="ac-totp-disable">disable</button>
+          <div id="ac-totp-dis-row" class="hide" style="display:flex;gap:8px;align-items:center">
+            <input id="ac-totp-dis-code" class="field num" style="width:140px;flex:none" placeholder="code to disable" inputmode="numeric">
+            <button class="btn" id="ac-totp-disable" style="flex:none">disable 2FA</button>
+          </div>
         </div>
         <div class="num faint hide" id="ac-totp-err" style="font-size:11px;margin-top:6px"></div>
       </div>
@@ -3906,8 +3911,7 @@ function acRender() {
     ? '2FA is ON — logins require a code from your authenticator.'
     : '2FA is off — your account signs in with password only.';
   $('ac-totp-start').textContent = on ? 'replace 2FA' : 'enable 2FA';
-  $('ac-totp-dis-code').classList.toggle('hide', !on);
-  $('ac-totp-disable').classList.toggle('hide', !on);
+  $('ac-totp-dis-row').classList.toggle('hide', !on);
 }
 async function acLoad() {
   acErr('');
