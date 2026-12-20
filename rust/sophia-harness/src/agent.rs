@@ -97,6 +97,21 @@ fn sandboxd_url() -> String {
     std::env::var("SANDBOXD_URL").unwrap_or_else(|_| "http://127.0.0.1:8091".into())
 }
 
+/// Is the sandbox daemon answering at all? Lets a resolve failure say
+/// "daemon down" apart from "your container doesn't exist yet".
+async fn sandboxd_up() -> bool {
+    let client = match reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    client
+        .get(format!("{}/v1/pool", sandboxd_url()))
+        .send()
+        .await
+        .map(|_| true)
+        .unwrap_or(false)
+}
+
 /// One authenticated call to sandboxd as the calling user (it re-validates the
 /// token against this harness, so only real sessions get through).
 async fn sandboxd_get(token: &str, path: &str) -> Option<Value> {
@@ -497,8 +512,14 @@ pub async fn run(
         match resolve_box(tok).await {
             Some(e) => e,
             None => {
+                // say which of the two causes it was, and how to fix each
+                let detail = if sandboxd_up().await {
+                    "no production container yet for this account — an admin can create one, or restart sandboxd so it provisions on first use"
+                } else {
+                    "sandboxd is not running on this server — start the stack with ./run.sh (it brings up docker + sandboxd), or: python3 tools/sandboxd.py &"
+                };
                 return with_status(
-                    json!({"error": "cannot resolve your sandbox (sandboxd unreachable, or no container for this account) — refusing host execution"}),
+                    json!({"error": format!("cannot resolve your sandbox: {detail} — refusing host execution keeps your files off the host")}),
                     502,
                 )
             }
