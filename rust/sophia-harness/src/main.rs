@@ -1017,11 +1017,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if ui.is_empty() {
             return with_status(json!({"error": "web/users.html not found"}), 404);
         }
-        return Response::builder()
-            .header("cache-control", "no-cache")
-            .header("content-type", "text/html; charset=utf-8")
-            .body(one_shot(ui))
-            .expect("static response");
+        return html_resp(&parts.headers, ui);
     }
 
     // ── /live setup console ─────────────────────────────────────────────────
@@ -1030,22 +1026,14 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if ui.is_empty() {
             return with_status(json!({"error": "web/live.html not found"}), 404);
         }
-        return Response::builder()
-            .header("cache-control", "no-cache")
-            .header("content-type", "text/html; charset=utf-8")
-            .body(one_shot(ui))
-            .expect("static response");
+        return html_resp(&parts.headers, ui);
     }
     if method == Method::GET && path == "/register" {
         let ui = load_register_ui();
         if ui.is_empty() {
             return with_status(json!({"error": "web/register.html not found"}), 404);
         }
-        return Response::builder()
-            .header("cache-control", "no-cache")
-            .header("content-type", "text/html; charset=utf-8")
-            .body(one_shot(ui))
-            .expect("static response");
+        return html_resp(&parts.headers, ui);
     }
     if method == Method::GET && path == "/live/status" {
         let env = auth::current_env();
@@ -1349,21 +1337,28 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         }
         let file = std::path::Path::new("web").join("assets").join(rel);
         return match std::fs::read(&file) {
-            Ok(bytes) => Response::builder()
-                .header("cache-control", "no-cache")
-                .header("content-type", mime_for(rel))
-                .body(crate::body::from_bytes(Bytes::from(bytes)))
-                .expect("static response"),
+            Ok(bytes) => {
+                let etag = etag_of(&bytes);
+                if client_has(&parts.headers, &etag) {
+                    return Response::builder()
+                        .status(304)
+                        .header("etag", etag)
+                        .body(crate::body::from_bytes(Bytes::new()))
+                        .expect("304");
+                }
+                Response::builder()
+                    .header("cache-control", "public, max-age=604800")
+                    .header("etag", etag)
+                    .header("content-type", mime_for(rel))
+                    .body(crate::body::from_bytes(Bytes::from(bytes)))
+                    .expect("static response")
+            }
             Err(_) => with_status(json!({"error": format!("no asset {path}")}), 404),
         }
     } else if method == Method::GET && path == "/" {
         let ui = load_web_ui();
         if !ui.is_empty() {
-            return Response::builder()
-                .header("cache-control", "no-cache")
-                .header("content-type", "text/html; charset=utf-8")
-                .body(one_shot(ui))
-                .expect("static response");
+            return html_resp(&parts.headers, ui);
         }
         let cfg = st.cfg.lock().expect("cfg lock");
         return json_res(json!({"harness": true, "upstream": cfg.base}));
@@ -1704,6 +1699,42 @@ fn mime_for(name: &str) -> &'static str {
         Some("js") => "text/javascript",
         _ => "application/octet-stream",
     }
+}
+
+/// Stable cache validator for a byte slice (change detection, not security).
+fn etag_of(bytes: &[u8]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    format!("\"{:016x}\"", h.finish())
+}
+
+/// True when the client already holds exactly this representation.
+fn client_has(parts: &hyper::header::HeaderMap, etag: &str) -> bool {
+    parts
+        .get("if-none-match")
+        .and_then(|v| v.to_str().ok())
+        .map(|v| v.split(',').any(|c| c.trim() == etag || c.trim() == "*"))
+        .unwrap_or(false)
+}
+
+/// HTML page with conditional-request support: a revisit costs a 0-byte 304
+/// instead of re-downloading the whole page through the tunnel.
+fn html_resp(parts: &hyper::header::HeaderMap, html: String) -> hyper::Response<crate::body::Chan> {
+    let etag = etag_of(html.as_bytes());
+    if client_has(parts, &etag) {
+        return hyper::Response::builder()
+            .status(304)
+            .header("etag", etag)
+            .body(crate::body::from_bytes(Bytes::new()))
+            .expect("304");
+    }
+    hyper::Response::builder()
+        .header("cache-control", "no-cache")
+        .header("etag", etag)
+        .header("content-type", "text/html; charset=utf-8")
+        .body(crate::body::one_shot(html))
+        .expect("static response")
 }
 
 fn split_host_port(base: &str) -> (Option<u16>, Option<String>) {
