@@ -2930,6 +2930,15 @@ async function loadModelsSheet() {
 }
 // First run with no saved base: adopt the first local endpoint that answers
 // so chat works without any manual configuration.
+// On an https page the browser hard-blocks fetches to http:// or private
+// addresses (mixed content / PNA). A saved base like that would silently
+// kill every chat request — drop it and route through the serving server.
+function sanitizeBase() {
+  if (S.base && location.protocol === 'https:' && !/^https:\/\//.test(S.base)) {
+    S.base = '';
+    store.put(LS.base, '');
+  }
+}
 async function autoConnect() {
   if (S.base) return;
   const hits = await detectLocalApis();
@@ -3008,13 +3017,16 @@ async function applyModel() {
   } catch { /* no server-side endpoint */ }
   // Server-side upstream configured: keep chat same-origin so the server
   // forwards it (no CORS anywhere). Otherwise become a direct OpenAI client.
-  S.base = serverOk ? '' : base;
+  const securePage = location.protocol === 'https:';
+  S.base = serverOk || securePage ? '' : base;
   S.model = model;
   $('md-status').textContent = serverOk
     ? 'applied server-side — chat routes through this server to ' + base
-    : (serverMsg
-        ? 'server-side apply failed: ' + serverMsg + ' — using browser-direct instead'
-        : 'applied browser-direct');
+    : (securePage
+        ? 'browser-direct is blocked from a secure page; chat routes through this server instead' + (serverMsg ? ' (server-side failed: ' + serverMsg + ')' : '')
+        : (serverMsg
+            ? 'server-side apply failed: ' + serverMsg + ' — using browser-direct instead'
+            : 'applied browser-direct'));
   if (key) store.put(LS.key, key);
   store.put(LS.base, S.base);
   store.put(LS.model, S.model);
@@ -6373,6 +6385,7 @@ paintSessions();
 paintThread();
 authBoot();
 refreshStats();
+sanitizeBase();
 autoConnect();
 /* Stats arrive pushed over a WebSocket; the 1s poll is only a fallback
    while the socket is down (through-tunnel polls are expensive). */
