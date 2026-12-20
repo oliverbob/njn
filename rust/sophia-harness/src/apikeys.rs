@@ -8,8 +8,10 @@
 //! per-completion usage log. An optional lifetime token cap (`token_limit`)
 //! cuts the key off with a 429 once the budget is spent.
 //!
-//! Keys live in their own database — drive/api-keys.db (SQLite, 0600,
-//! override with SOPHIA_API_KEYS_DB). Only the SHA-256 of a key is stored;
+//! Keys live in their own database — ~/.config/sophia/api-keys.db (SQLite,
+//! 0600, override with SOPHIA_API_KEYS_DB; one-time migration from the old
+//! repo-local drive/api-keys.db) — machine-canonical so every harness
+//! surface on the box shares one store. Only the SHA-256 of a key is stored;
 //! the plaintext is shown once at creation and never again. Management:
 //! POST/GET /v1/keys (admin) or tools/apikey.py.
 
@@ -105,11 +107,26 @@ pub struct ApiKeyStore {
 
 impl ApiKeyStore {
     pub fn new() -> Self {
+        // Machine-canonical location: every harness surface on this box
+        // (whatever port, whatever cwd) shares one key database — the same
+        // home as sessions and the upstream config. SOPHIA_API_KEYS_DB
+        // overrides for special cases.
         let path = std::env::var("SOPHIA_API_KEYS_DB")
             .map(PathBuf::from)
-            .unwrap_or_else(|_| PathBuf::from("drive/api-keys.db"));
+            .unwrap_or_else(|_| {
+                let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+                PathBuf::from(home).join(".config").join("sophia").join("api-keys.db")
+            });
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
+        }
+        // One-time migration: keys issued before the move live in the repo's
+        // drive/ dir (cwd-relative). Carry them over so nothing is orphaned.
+        if !path.exists() {
+            let legacy = PathBuf::from("drive/api-keys.db");
+            if legacy.exists() && std::fs::rename(&legacy, &path).is_ok() {
+                eprintln!("[apikeys] migrated key database {} -> {}", legacy.display(), path.display());
+            }
         }
         let conn = Connection::open(&path)
             .unwrap_or_else(|e| panic!("cannot open api-keys database {}: {e}", path.display()));

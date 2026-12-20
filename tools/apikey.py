@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""apikey.py — manage sophia API keys (drive/api-keys.db).
+"""apikey.py — manage sophia API keys (~/.config/sophia/api-keys.db).
 
 The database belongs to the harness: it is created automatically on first
 use, and `run.sh install` provisions it. This CLI is the management surface
@@ -27,8 +27,9 @@ from pathlib import Path
 
 DB = Path(os.environ.get(
     "SOPHIA_API_KEYS_DB",
-    Path(__file__).resolve().parent.parent / "drive" / "api-keys.db",
+    Path.home() / ".config" / "sophia" / "api-keys.db",
 ))
+LEGACY_DB = Path("drive/api-keys.db")  # pre-move location; migrated once
 
 # kept in sync with rust/sophia-harness/src/apikeys.rs
 SCHEMA = """
@@ -59,6 +60,13 @@ CREATE INDEX IF NOT EXISTS api_usage_key ON api_usage (key_id, seq);
 
 
 def connect():
+    # One-time migration: keys issued before the move to ~/.config/sophia
+    if not DB.exists() and LEGACY_DB.exists():
+        DB.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            LEGACY_DB.replace(DB)
+        except OSError:
+            pass
     DB.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB)
     conn.executescript(SCHEMA)

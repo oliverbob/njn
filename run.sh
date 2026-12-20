@@ -310,7 +310,7 @@ install_cmd() {
     # exists right after install (the harness also creates it on first use).
     if command -v python3 >/dev/null 2>&1 && [ -f "$ROOT/tools/apikey.py" ]; then
         if python3 "$ROOT/tools/apikey.py" init >/dev/null 2>&1; then
-            echo "[install] api-keys database ready: drive/api-keys.db (harness-owned, never tracked)"
+            echo "[install] api-keys database ready: ~/.config/sophia/api-keys.db (harness-owned, never tracked)"
         else
             echo "[install] NOTE: api-keys database not provisioned — the harness creates it on first use"
         fi

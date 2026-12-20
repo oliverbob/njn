@@ -360,9 +360,12 @@ curl http://<server>:8003/v1/chat/completions \
 - **Model-only**: keys reach `/v1/chat/completions`, `/v1/models`,
   `/v1/usage` — drives, the agent, the browser pane and the terminal stay
   with logged-in users.
-- Keys live in their own database: `drive/api-keys.db` (SQLite, 0600). The
-  harness creates it on first use; `run.sh install` provisions it. It is
-  never tracked by git.
+- Keys live in their own database: `~/.config/sophia/api-keys.db` (SQLite,
+  0600, `SOPHIA_API_KEYS_DB` overrides) — machine-canonical, so every
+  harness surface on the box (any port, any cwd) shares one store. The
+  harness creates it on first use (migrating an older repo-local
+  `drive/api-keys.db` once); `run.sh install` provisions it. It is never
+  tracked by git.
 - Management: `python3 tools/apikey.py {init,add,list,revoke,usage}` or
   `GET/POST /v1/keys` + `POST /v1/keys/revoke` (admin).
 
