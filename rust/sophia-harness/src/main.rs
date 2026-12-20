@@ -1469,7 +1469,8 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if !live_env.metering {
             return with_status(json!({"error": "API keys are off — set METERING=true in .env"}), 404);
         }
-        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+        let trusted = session.as_ref().map(|s| s.admin).unwrap_or(false) || local || lan_ok;
+        if !trusted {
             return with_status(json!({"error": "admin only"}), 403);
         }
         let keys: Vec<Value> = st.api_keys.list().iter().map(|k| k.json()).collect();
@@ -1478,7 +1479,8 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if !live_env.metering {
             return with_status(json!({"error": "API keys are off — set METERING=true in .env"}), 404);
         }
-        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+        let trusted = session.as_ref().map(|s| s.admin).unwrap_or(false) || local || lan_ok;
+        if !trusted {
             return with_status(json!({"error": "admin only"}), 403);
         }
         let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
@@ -1503,7 +1505,8 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if !live_env.metering {
             return with_status(json!({"error": "API keys are off — set METERING=true in .env"}), 404);
         }
-        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+        let trusted = session.as_ref().map(|s| s.admin).unwrap_or(false) || local || lan_ok;
+        if !trusted {
             return with_status(json!({"error": "admin only"}), 403);
         }
         let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
@@ -1516,14 +1519,16 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if !live_env.metering {
             return with_status(json!({"error": "metering is off — set METERING=true in .env"}), 404);
         }
-        // API callers see their own meter; admins see every key's.
+        // API callers see their own meter; admins (and loopback/LAN trust)
+        // see every key's.
         if let Some(a) = &api_caller {
             return match st.api_keys.get(&a.id) {
                 Some(k) => json_res(json!({"key": k.json(), "history": st.api_keys.usage_history(&k.id, 20)})),
                 None => with_status(json!({"error": "no such key"}), 404),
             };
         }
-        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+        let trusted = session.as_ref().map(|s| s.admin).unwrap_or(false) || local || lan_ok;
+        if !trusted {
             return with_status(json!({"error": "admin only"}), 403);
         }
         let keys: Vec<Value> = st.api_keys.list().iter().map(|k| k.json()).collect();
