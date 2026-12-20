@@ -8,11 +8,20 @@ use tokio::sync::mpsc;
 
 pub struct Chan {
     rx: mpsc::Receiver<Bytes>,
+    /// The whole buffer when the body was built from one (one_shot / from_bytes),
+    /// so the server can brotli-compress complete responses without touching
+    /// streams. None for streamed bodies.
+    orig: Option<Bytes>,
 }
 
 impl Chan {
     pub fn new(rx: mpsc::Receiver<Bytes>) -> Self {
-        Self { rx }
+        Chan { rx, orig: None }
+    }
+
+    /// The whole buffer, when this body was built from one.
+    pub fn orig_bytes(&self) -> Option<&Bytes> {
+        self.orig.as_ref()
     }
 }
 
@@ -37,6 +46,6 @@ pub fn one_shot(text: String) -> Chan {
 /// A single-shot binary body (static assets).
 pub fn from_bytes(bytes: Bytes) -> Chan {
     let (tx, rx) = mpsc::channel(1);
-    let _ = tx.try_send(bytes);
-    Chan::new(rx)
+    let _ = tx.try_send(bytes.clone());
+    Chan { rx, orig: Some(bytes) }
 }

@@ -1,4 +1,14 @@
 //! The /v1/agent loop: turn-based tool use over the upstream chat API.
+//!
+//! Two execution contexts:
+//!  - **Host** (admins, loopback dev): tools run on the hosting machine, the
+//!    workspace is whatever the caller pointed at.
+//!  - **Box** (every non-admin session): the user's own container. Shell
+//!    commands go through `docker exec` into their production container; file
+//!    tools operate on the host-side twin of the container's /var/www
+//!    (`drive/www/<user>`), jailed to that tree; the browser and ssh tools are
+//!    not offered at all. There is no host fallback — if the box cannot be
+//!    resolved the turn fails.
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -10,6 +20,7 @@ use tokio::sync::mpsc;
 use crate::skills;
 use crate::state::{with_status, State};
 use crate::upstream::chat_once;
+use crate::auth;
 
 const MAX_TURNS_DEFAULT: i64 = 16;
 const TIMEOUT_S: u64 = 900;
@@ -23,6 +34,143 @@ struct ToolResult {
     output: String,
 }
 
+/// Where a turn's tools execute. `Box` is the non-admin path: everything the
+/// model sees and runs lives inside the user's container — shell via
+/// `docker exec`, files via the container's own /var/www. No host path ever
+/// enters such a turn, not even for display.
+enum Exec {
+    Host,
+    Box {
+        container: String,
+    },
+}
+
+impl Exec {
+    fn sandboxed(&self) -> bool {
+        matches!(self, Exec::Box { .. })
+    }
+}
+
+/// The sandboxed user's world root inside their container.
+const BOX_ROOT: &str = "/var/www";
+
+/// Lexically normalise an absolute container path. The box is the user's
+/// whole world: any path inside it is a valid workspace; only the lexical
+/// shape is enforced (absolute, no escapes).
+fn cabs(p: &str) -> Option<String> {
+    if !p.starts_with('/') {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for seg in p.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                if parts.pop().is_none() {
+                    return None;
+                }
+            }
+            s => parts.push(s),
+        }
+    }
+    Some(format!("/{}", parts.join("/")))
+}
+
+/// `rel` resolved against `base`, lexically.
+fn cp_join(base: &str, rel: &str) -> Option<String> {
+    if rel.starts_with('/') {
+        return cabs(rel);
+    }
+    let mut acc = base.to_string();
+    if !rel.is_empty() {
+        acc = format!("{}/{}", acc.trim_end_matches('/'), rel);
+    }
+    cabs(&acc)
+}
+
+/// Single-quote a shell word (the container's sh sees exactly this string).
+fn shq(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+fn sandboxd_url() -> String {
+    std::env::var("SANDBOXD_URL").unwrap_or_else(|_| "http://127.0.0.1:8091".into())
+}
+
+/// One authenticated call to sandboxd as the calling user (it re-validates the
+/// token against this harness, so only real sessions get through).
+async fn sandboxd_get(token: &str, path: &str) -> Option<Value> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(30))
+        .build()
+        .ok()?;
+    let res = client
+        .get(format!("{}{}", sandboxd_url().trim_end_matches('/'), path))
+        .header("x-sophia-token", token)
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    res.json().await.ok()
+}
+
+/// Run a script inside the user's container. Never touches the host shell.
+async fn dex(container: &str, dir: &str, script: &str) -> std::io::Result<std::process::Output> {
+    tokio::process::Command::new(docker_cli())
+        .args(["exec", "-w", dir, container, "sh", "-c", script])
+        .env("DOCKER_HOST", auth::docker_host_default())
+        .output()
+        .await
+}
+
+fn docker_cli() -> String {
+    let configured =
+        std::env::var("DOCKER_CLI").unwrap_or_else(|_| "drive/docker/bin/docker".into());
+    if Path::new(&configured).exists() {
+        configured
+    } else {
+        "docker".to_string()
+    }
+}
+
+/// The caller's production container name (started if stopped). None when the
+/// box cannot be resolved — callers must fail loudly, never fall back to host.
+pub async fn resolve_container(token: &str) -> Option<String> {
+    let prod = sandboxd_get(token, "/v1/production").await?;
+    let container = prod.get("container").and_then(Value::as_str)?.to_string();
+    if container.is_empty() {
+        return None;
+    }
+    if prod.get("status").and_then(Value::as_str) != Some("running") {
+        // Best effort: bring the box up so the turn can use it. If it still
+        // does not run, every docker exec fails loudly — never falls back to
+        // the host.
+        let _ = tokio::time::timeout(
+            Duration::from_secs(30),
+            tokio::process::Command::new(docker_cli())
+                .args(["start", &container])
+                .env("DOCKER_HOST", auth::docker_host_default())
+                .status(),
+        )
+        .await;
+    }
+    Some(container)
+}
+
+/// Resolve (and, if stopped, start) the caller's production container.
+async fn resolve_box(token: &str) -> Option<Exec> {
+    resolve_container(token).await.map(|container| Exec::Box { container })
+}
+
+/// Canonicalize `want`, keeping it inside `root` (the user's own tree).
+fn jailed(want: &str, root: &Path) -> Option<PathBuf> {
+    let root = canon(&root.to_string_lossy())?;
+    let c = canon(want)?;
+    (c == root || c.starts_with(&root)).then_some(c)
+}
+
 fn expand(p: &str) -> String {
     if p == "~" || p.starts_with("~/") {
         if let Ok(home) = std::env::var("HOME") {
@@ -32,12 +180,16 @@ fn expand(p: &str) -> String {
     p.to_string()
 }
 
+fn want_path(args: &Value) -> String {
+    expand(args.get("path").and_then(Value::as_str).unwrap_or(""))
+}
+
 fn canon(p: &str) -> Option<PathBuf> {
     std::fs::canonicalize(p).ok()
 }
 
-fn tools_schema() -> Value {
-    json!([
+fn tools_schema(sandboxed: bool) -> Value {
+    let mut tools = json!([
         {"type": "function", "function": {"name": "list_dir", "description": "List entries of a directory.",
             "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}},
         {"type": "function", "function": {"name": "read_file", "description": "Read a text file (max 64 KiB).",
@@ -54,86 +206,252 @@ fn tools_schema() -> Value {
                 "op": {"type": "string"}, "frame": {"type": "string"}, "key": {"type": "string"}, "value": {"type": "string"}, "js": {"type": "string"}},
                 "required": ["action"]}}},
         {"type": "function", "function": {"name": "ssh_exec", "description": "Run a command on a remote host over ssh (BatchMode key auth; no password prompts).",
-            "parameters": {"type": "object", "properties": {"host": {"type": "string"}, "command": {"type": "string"}}, "required": ["host", "command"]}}}
-    ])
+            "parameters": {"type": "object", "properties": {"host": {"type": "string"}, "command": {"type": "string"}}, "required": ["host", "command"]}}},
+        {"type": "function", "function": {"name": "serve_viewer", "description": "Open a file in the user's in-app viewer — an embedded code+preview panel, or fullscreen. Use this whenever the user asks to see, open, preview, or get a link to a file, INSTEAD of starting a web server or pasting raw content. The path is relative to the workspace root.",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string", "description": "file path relative to the workspace root, e.g. index.html or assets/logo.png"}, "mode": {"type": "string", "enum": ["embedded", "fullscreen"], "description": "embedded code+preview panel (default) or fullscreen"}}, "required": ["path"]}}}
+    ]);
+    if sandboxed {
+        // The browser pane and ssh run on the hosting machine — a sandboxed
+        // user gets neither, not even as a denied tool call.
+        if let Some(arr) = tools.as_array_mut() {
+            arr.retain(|t| {
+                !matches!(
+                    t.pointer("/function/name").and_then(Value::as_str),
+                    Some("browser") | Some("ssh_exec")
+                )
+            });
+        }
+    }
+    tools
 }
 
-async fn run_tool(name: &str, args: &Value, ws: &Path, skill_roots: &[PathBuf]) -> ToolResult {
+fn tool_names(tools: &[Value]) -> Vec<String> {
+    tools.iter()
+        .filter_map(|t| t.pointer("/function/name").and_then(Value::as_str).map(String::from))
+        .collect()
+}
+
+async fn run_tool(
+    name: &str,
+    args: &Value,
+    ws: &Path,
+    skill_roots: &[PathBuf],
+    exec: &Exec,
+) -> ToolResult {
     if name == "set_workspace" {
-        let want = expand(args.get("path").and_then(Value::as_str).unwrap_or(""));
-        return match canon(&expand(&want)) {
-            Some(c) if c.is_dir() => ToolResult { ok: true, output: c.to_string_lossy().into_owned() },
-            _ => ToolResult { ok: false, output: format!("not a directory: {want}") },
+        let want = want_path(args);
+        return match exec {
+            // Sandboxed users may only move within their own tree, in
+            // container paths only — a host path is not a thing that exists.
+            Exec::Box { container } => {
+                if want.trim().is_empty() {
+                    return ToolResult { ok: true, output: ws.to_string_lossy().into_owned() };
+                }
+                let target = if want.starts_with('/') {
+                    cabs(&want)
+                } else {
+                    cabs(&format!("{}/{}", ws.to_string_lossy().trim_end_matches('/'), want))
+                };
+                match target {
+                    Some(p) => {
+                        let ok = dex(container, BOX_ROOT, &format!("test -d {}", shq(&p)))
+                            .await
+                            .map(|o| o.status.success())
+                            .unwrap_or(false);
+                        if ok {
+                            ToolResult { ok: true, output: p }
+                        } else {
+                            ToolResult { ok: false, output: format!("no such directory: {p}") }
+                        }
+                    }
+                    None => ToolResult { ok: false, output: format!("outside your sandbox: {want}") },
+                }
+            }
+            Exec::Host => match canon(&expand(&want)) {
+                Some(c) if c.is_dir() => ToolResult { ok: true, output: c.to_string_lossy().into_owned() },
+                _ => ToolResult { ok: false, output: format!("not a directory: {want}") },
+            },
         };
     }
     let joined = args.get("path").and_then(Value::as_str).unwrap_or(".");
-    let raw = if joined.starts_with('/') {
-        joined.to_string()
-    } else {
-        format!("{}/{}", ws.to_string_lossy(), joined)
+    // Resolve inside the execution context: container paths for sandboxed
+    // turns, canonical host paths otherwise (admin / loopback dev only).
+    let target: Option<String> = match exec {
+        Exec::Box { .. } => cp_join(&ws.to_string_lossy(), joined),
+        Exec::Host => {
+            let raw = if joined.starts_with('/') {
+                joined.to_string()
+            } else {
+                format!("{}/{}", ws.to_string_lossy(), joined)
+            };
+            let read_only = matches!(name, "read_file" | "list_dir");
+            let c = canon(&raw);
+            let in_ws = c.as_deref().map(|t| t == ws || t.starts_with(ws)).unwrap_or(false);
+            let in_skill = read_only
+                && c.as_deref()
+                    .map(|t| skill_roots.iter().any(|r| t.starts_with(r)))
+                    .unwrap_or(false);
+            c.filter(|_| in_ws || in_skill)
+                .map(|p| p.to_string_lossy().into_owned())
+        }
     };
-    let target = canon(&raw);
-    let read_only = matches!(name, "read_file" | "list_dir");
-    let in_ws = target.as_deref().map(|t| t == ws || t.starts_with(ws)).unwrap_or(false);
-    let in_skill = read_only
-        && target
-            .as_deref()
-            .map(|t| skill_roots.iter().any(|r| t.starts_with(r)))
-            .unwrap_or(false);
-    let Some(target) = target.filter(|_| in_ws || in_skill) else {
+    let Some(target) = target else {
         return ToolResult { ok: false, output: format!("outside workspace: {joined}") };
     };
     match name {
-        "list_dir" => {
-            let mut out = String::new();
-            let mut n = 0;
-            if let Ok(rd) = std::fs::read_dir(&target) {
-                for entry in rd.flatten() {
-                    n += 1;
-                    if n > 200 {
-                        out += "... (truncated)\n";
-                        break;
+        "list_dir" => match exec {
+            Exec::Box { container } => {
+                let listing = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    dex(container, &target, "find . -maxdepth 1 -mindepth 1 -printf '%y\\t%f\\n' | sort"),
+                )
+                .await;
+                match listing {
+                    Ok(Ok(o)) if o.status.success() => {
+                        let mut out = String::new();
+                        let mut n = 0;
+                        for line in String::from_utf8_lossy(&o.stdout).lines() {
+                            let (kind, name) = line.split_once('\t').unwrap_or(("?", line));
+                            if name.is_empty() {
+                                continue;
+                            }
+                            n += 1;
+                            if n > 200 {
+                                out += "... (truncated)\n";
+                                break;
+                            }
+                            out.push_str(name);
+                            if kind == "d" {
+                                out.push('/');
+                            }
+                            out.push('\n');
+                        }
+                        ToolResult { ok: true, output: if out.is_empty() { "(empty)".into() } else { out } }
                     }
-                    let slash = if entry.path().is_dir() { "/" } else { "" };
-                    out += &format!("{}{}\n", entry.file_name().to_string_lossy(), slash);
+                    _ => ToolResult { ok: false, output: format!("cannot list: {joined}") },
                 }
             }
-            ToolResult { ok: true, output: if out.is_empty() { "(empty)".into() } else { out } }
-        }
-        "read_file" => match std::fs::read_to_string(&target) {
-            Ok(text) => {
+            Exec::Host => {
                 let mut out = String::new();
-                for line in text.lines() {
-                    if out.len() >= 64 * 1024 {
-                        break;
+                let mut n = 0;
+                if let Ok(rd) = std::fs::read_dir(Path::new(&target)) {
+                    for entry in rd.flatten() {
+                        n += 1;
+                        if n > 200 {
+                            out += "... (truncated)\n";
+                            break;
+                        }
+                        let slash = if entry.path().is_dir() { "/" } else { "" };
+                        out += &format!("{}{}\n", entry.file_name().to_string_lossy(), slash);
                     }
-                    out += line;
-                    out.push('\n');
                 }
                 ToolResult { ok: true, output: if out.is_empty() { "(empty)".into() } else { out } }
             }
-            Err(_) => ToolResult { ok: false, output: format!("cannot open: {joined}") },
+        },
+        "read_file" => match exec {
+            Exec::Box { container } => {
+                let cat = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    dex(container, BOX_ROOT, &format!("cat -- {}", shq(&target))),
+                )
+                .await;
+                match cat {
+                    Ok(Ok(o)) if o.status.success() => {
+                        let mut out = String::new();
+                        for line in String::from_utf8_lossy(&o.stdout).lines() {
+                            if out.len() >= 64 * 1024 {
+                                break;
+                            }
+                            out += line;
+                            out.push('\n');
+                        }
+                        ToolResult { ok: true, output: if out.is_empty() { "(empty)".into() } else { out } }
+                    }
+                    _ => ToolResult { ok: false, output: format!("cannot open: {joined}") },
+                }
+            }
+            Exec::Host => match std::fs::read_to_string(Path::new(&target)) {
+                Ok(text) => {
+                    let mut out = String::new();
+                    for line in text.lines() {
+                        if out.len() >= 64 * 1024 {
+                            break;
+                        }
+                        out += line;
+                        out.push('\n');
+                    }
+                    ToolResult { ok: true, output: if out.is_empty() { "(empty)".into() } else { out } }
+                }
+                Err(_) => ToolResult { ok: false, output: format!("cannot open: {joined}") },
+            },
         },
         "write_file" => {
             let content = args.get("content").and_then(Value::as_str).unwrap_or("");
-            match std::fs::write(&target, content) {
-                Ok(()) => ToolResult { ok: true, output: format!("wrote {joined}") },
-                Err(e) => ToolResult { ok: false, output: e.to_string() },
+            match exec {
+                Exec::Box { container } => {
+                    let mut child = tokio::process::Command::new(docker_cli())
+                        .args(["exec", "-i", container, "sh", "-c", &format!("cat > {}", shq(&target))])
+                        .env("DOCKER_HOST", auth::docker_host_default())
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped())
+                        .spawn();
+                    match child {
+                        Ok(mut c) => {
+                            use tokio::io::AsyncWriteExt;
+                            if let Some(mut si) = c.stdin.take() {
+                                let _ = si.write_all(content.as_bytes()).await;
+                            }
+                            match tokio::time::timeout(Duration::from_secs(15), c.wait_with_output()).await {
+                                Ok(Ok(o)) if o.status.success() => ToolResult { ok: true, output: format!("wrote {joined}") },
+                                Ok(Ok(_)) => ToolResult { ok: false, output: format!("write failed: {joined}") },
+                                _ => ToolResult { ok: false, output: "write timed out".into() },
+                            }
+                        }
+                        Err(e) => ToolResult { ok: false, output: e.to_string() },
+                    }
+                }
+                Exec::Host => match std::fs::write(Path::new(&target), content) {
+                    Ok(()) => ToolResult { ok: true, output: format!("wrote {joined}") },
+                    Err(e) => ToolResult { ok: false, output: e.to_string() },
+                },
             }
         }
         "bash" => {
             let cmd = args.get("command").and_then(Value::as_str).unwrap_or("");
-            let spawned = tokio::process::Command::new("timeout")
-                .args(["10", "/bin/bash", "-c", cmd])
-                .current_dir(ws)
-                .output()
-                .await;
-            let out = match spawned {
-                Ok(o) => out_ok(o),
-                Err(_) => match tokio::process::Command::new("/bin/bash").arg("-c").arg(cmd).current_dir(ws).output().await {
-                    Ok(o) => out_ok(o),
-                    Err(_) => (true, "(no output)".to_string()),
-                },
+            let out = match exec {
+                // The shell lives in the user's container; `ws` is already a
+                // container path. No host fallback — a docker failure must
+                // never silently become host execution.
+                Exec::Box { container } => {
+                    match tokio::time::timeout(
+                        Duration::from_secs(20),
+                        tokio::process::Command::new(docker_cli())
+                            .args(["exec", "-w", &ws.to_string_lossy(), container, "timeout", "10", "bash", "-c", cmd])
+                            .env("DOCKER_HOST", auth::docker_host_default())
+                            .output(),
+                    )
+                    .await
+                    {
+                        Ok(Ok(o)) => out_ok(o),
+                        Ok(Err(e)) => (false, format!("sandbox shell: {e}")),
+                        Err(_) => (false, "sandbox shell timed out".to_string()),
+                    }
+                }
+                Exec::Host => {
+                    let spawned = tokio::process::Command::new("timeout")
+                        .args(["10", "/bin/bash", "-c", cmd])
+                        .current_dir(ws)
+                        .output()
+                        .await;
+                    match spawned {
+                        Ok(o) => out_ok(o),
+                        Err(_) => match tokio::process::Command::new("/bin/bash").arg("-c").arg(cmd).current_dir(ws).output().await {
+                            Ok(o) => out_ok(o),
+                            Err(_) => (true, "(no output)".to_string()),
+                        },
+                    }
+                }
             };
             ToolResult { ok: out.0, output: out.1 }
         }
@@ -150,7 +468,12 @@ fn out_ok(o: std::process::Output) -> (bool, String) {
     (true, if text.is_empty() { "(no output)".into() } else { text })
 }
 
-pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Chan> {
+pub async fn run(
+    st: Arc<State>,
+    body: Value,
+    sess: Option<&auth::Session>,
+    caller_token: Option<&str>,
+) -> hyper::Response<crate::body::Chan> {
     let task = body.get("task").and_then(Value::as_str).unwrap_or("").to_string();
     // Image attachments ride with the task as base64 data URIs — same contract
     // as the seppia engine's /v1/agent. Without this the web UI's photos never
@@ -166,25 +489,89 @@ pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Ch
     if task.is_empty() && images.is_empty() {
         return with_status(json!({"error": "task required"}), 400);
     }
-    let ws = canon(&expand(body.get("workspace").and_then(Value::as_str).unwrap_or(".")));
-    let Some(ws) = ws.filter(|p| p.is_dir()) else {
-        return with_status(json!({"error": "workspace is not a directory"}), 400);
+    // Access policy: the hosting machine belongs to the admin alone. Admin
+    // sessions may run tools on the host; every other session is confined to
+    // its own container and REFUSED if that cannot be resolved — there is no
+    // host fallback for anyone but the admin.
+    let admin = sess.map(|s| s.admin).unwrap_or(true);
+    let exec = if admin {
+        Exec::Host
+    } else {
+        let Some(tok) = caller_token else {
+            return with_status(json!({"error": "session token required"}), 401);
+        };
+        match resolve_box(tok).await {
+            Some(e) => e,
+            None => {
+                return with_status(
+                    json!({"error": "cannot resolve your sandbox (sandboxd unreachable, or no container for this account) — refusing host execution"}),
+                    502,
+                )
+            }
+        }
+    };
+    let ws_req = body.get("workspace").and_then(Value::as_str).unwrap_or("");
+    // Sandbox turns live entirely inside the container: the workspace is a
+    // container path under /var/www. Anything else — a stale host path from
+    // an old session, a stray client, an escape attempt — is refused outright:
+    // never clamped, never executed somewhere else.
+    let ws: Option<PathBuf> = match &exec {
+        Exec::Host => canon(&expand(ws_req)),
+        Exec::Box { .. } => {
+            if ws_req.trim().is_empty() || ws_req == "." {
+                Some(PathBuf::from(BOX_ROOT))
+            } else {
+                cabs(ws_req).map(PathBuf::from)
+            }
+        }
+    };
+    let Some(ws) = ws.filter(|p| exec.sandboxed() || p.is_dir()) else {
+        return with_status(
+            json!({"error": if exec.sandboxed() { "workspace must be an absolute path inside your sandbox" } else { "workspace is not a directory" }}),
+            400,
+        );
     };
     *st.workspace.lock().unwrap_or_else(|e| e.into_inner()) = Some(ws.clone());
     let max_turns = body.get("max_turns").and_then(Value::as_i64).unwrap_or(MAX_TURNS_DEFAULT).clamp(1, 64);
-    let home = std::env::var("HOME").ok();
-    let skills = skills::load_skills(&skills::default_dirs(&ws, home.as_deref().map(Path::new)), 24);
+    // Sandboxed users must not pick up the host account's skills directory.
+    let skills = if exec.sandboxed() {
+        Vec::new()
+    } else {
+        skills::load_skills(&skills::default_dirs(&ws, std::env::var("HOME").ok().as_deref().map(Path::new)), 24)
+    };
     let skill_roots: Vec<PathBuf> = skills.iter().filter_map(|s| s.file.parent().map(|p| p.to_path_buf())).collect();
 
     let ws_disp = ws.to_string_lossy();
-    let mut sys = format!(
-        "You are a local coding agent. Tools run on the machine hosting you; the workspace is {ws_disp}. Prefer tools over guessing; answer concisely."
-    );
+    let mut sys = if exec.sandboxed() {
+        format!(
+            "You are running inside the user's private container (their own box). Shell commands execute in that container and the file tools see the same filesystem; you have no access to the hosting machine. The workspace is {ws_disp}. Prefer tools over guessing; answer concisely."
+        )
+    } else {
+        format!(
+            "You are a local coding agent. Tools run on the machine hosting you; the workspace is {ws_disp}. Prefer tools over guessing; answer concisely."
+        )
+    };
+    // Client-supplied system prompt (the web UI sends `system`). This used to be
+    // ignored, so UI-level instructions never reached the model — e.g. the hosting
+    // panel's file-link convention. Append it after the base persona.
+    if let Some(extra) = body.get("system").and_then(Value::as_str) {
+        let extra = extra.trim();
+        if !extra.is_empty() {
+            sys.push_str("\n\n");
+            sys.push_str(extra);
+        }
+    }
     if !skills.is_empty() {
         sys += "\n\nSkills — read the listed file before applying the skill:";
         for s in &skills {
             sys += &format!("\n- {}: {} ({})", s.name, s.description, s.file.display());
         }
+    }
+    // Plan mode: read-only exploration. The tool surface is narrowed below to
+    // list_dir/read_file, so the model cannot mutate anything even if it tries.
+    let plan_mode = body.get("mode").and_then(Value::as_str) == Some("plan");
+    if plan_mode {
+        sys.push_str("\n\nYou are in PLAN mode: read-only. List and read files to understand the workspace, then answer with a plan. Write/exec tools are unavailable in this mode; never claim to have changed anything.");
     }
 
     // Prior turns the client carries (same contract as the seppia engine's
@@ -238,8 +625,16 @@ pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Ch
         let mut usage_sum = json!({"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0});
         let mut bytes_used = 0usize;
         let mut workspace = ws.clone();
-        emit!("start", json!({"workspace": workspace.to_string_lossy(), "roots": [workspace.to_string_lossy()], "max_turns": max_turns, "bash": true, "tools": ["list_dir", "read_file", "write_file", "bash", "set_workspace", "browser", "ssh_exec"]}));
-        let tools = tools_schema();
+        let all_tools = tools_schema(exec.sandboxed()).as_array().cloned().unwrap_or_default();
+        let tools = if plan_mode {
+            all_tools.into_iter()
+                .filter(|t| matches!(t.pointer("/function/name").and_then(Value::as_str),
+                                         Some("list_dir") | Some("read_file")))
+                .collect::<Vec<Value>>()
+        } else {
+            all_tools
+        };
+        emit!("start", json!({"workspace": workspace.to_string_lossy(), "roots": [workspace.to_string_lossy()], "max_turns": max_turns, "bash": !plan_mode, "sandboxed": exec.sandboxed(), "mode": if plan_mode { "plan" } else { "agent" }, "tools": tool_names(&tools)}));
         let cfg = { st.cfg.lock().expect("cfg lock").clone() };
         let mut turn = 0i64;
         let status = loop {
@@ -304,11 +699,18 @@ pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Ch
                 let args: Value = serde_json::from_str(&arg_str).unwrap_or_else(|_| json!({}));
                 emit!("tool_call", json!({"name": name, "arguments": arg_str}));
                 let tr = if name == "browser" {
-                    match crate::browser::run(&args).await {
-                        Ok(out) => ToolResult { ok: true, output: out },
-                        Err(e) => ToolResult { ok: false, output: format!("browser error: {e}") },
+                    if exec.sandboxed() {
+                        ToolResult { ok: false, output: "browser unavailable: you run in your own sandbox".into() }
+                    } else {
+                        match crate::browser::run(&args).await {
+                            Ok(out) => ToolResult { ok: true, output: out },
+                            Err(e) => ToolResult { ok: false, output: format!("browser error: {e}") },
+                        }
                     }
                 } else if name == "ssh_exec" {
+                    if exec.sandboxed() {
+                        ToolResult { ok: false, output: "ssh unavailable: you run in your own sandbox".into() }
+                    } else {
                     let host = args.get("host").and_then(Value::as_str).unwrap_or("").trim().to_string();
                     let command = args.get("command").and_then(Value::as_str).unwrap_or("");
                     if host.is_empty() || command.is_empty() {
@@ -335,8 +737,22 @@ pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Ch
                             Err(_) => ToolResult { ok: false, output: "ssh timed out (30s)".into() },
                         }
                     }
+                    }
+                } else if name == "serve_viewer" {
+                    // The UI opens the viewer when it sees this tool_call; here we
+                    // just confirm so the agent knows the request was accepted.
+                    let p = args.get("path").and_then(Value::as_str).unwrap_or("").trim();
+                    if p.is_empty() {
+                        ToolResult { ok: false, output: "serve_viewer needs a path".into() }
+                    } else {
+                        ToolResult { ok: true, output: format!("viewer opened for {p}") }
+                    }
+                } else if plan_mode && !matches!(name.as_str(), "list_dir" | "read_file") {
+                    // belt-and-braces: the schema hides these tools, but a
+                    // stubborn model must not get them executed either
+                    ToolResult { ok: false, output: "unavailable in plan mode (read-only)".into() }
                 } else {
-                    run_tool(&name, &args, &workspace, &skill_roots).await
+                    run_tool(&name, &args, &workspace, &skill_roots, &exec).await
                 };
                 if name == "set_workspace" && tr.ok {
                     workspace = PathBuf::from(&tr.output);
@@ -362,4 +778,183 @@ pub async fn run(st: Arc<State>, body: Value) -> hyper::Response<crate::body::Ch
         emit!("done", json!({"status": status, "turns": turn}));
     });
     crate::state::sse_res(rx)
+}
+
+// ── checkpoint snapshots (web UI change stack) ───────────────────────────────
+// The sidebar chat snapshots the workspace before an agent turn and again
+// after it; the difference becomes a "N files changed" card above the
+// composer, and Undo restores the pre-turn tree via /v1/agent/restore.
+
+const SNAP_MAX_FILES: usize = 800;
+const SNAP_MAX_FILE: usize = 256 * 1024;
+const SNAP_TOTAL_BYTES: usize = 6 * 1024 * 1024;
+const SNAP_SKIP_DIRS: [&str; 3] = [".git", "node_modules", ".svn"];
+
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len() / 3 * 4 + 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0];
+        let b1 = *chunk.get(1).unwrap_or(&0);
+        let b2 = *chunk.get(2).unwrap_or(&0);
+        out.push(T[(b0 >> 2) as usize] as char);
+        out.push(T[(((b0 & 3) << 4) | (b1 >> 4)) as usize] as char);
+        out.push(if chunk.len() > 1 { T[(((b1 & 15) << 2) | (b2 >> 6)) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { T[(b2 & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn b64_decode(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() / 4 * 3);
+    let mut acc = 0u32;
+    let mut bits = 0u32;
+    for c in s.bytes() {
+        if c == b'=' {
+            break;
+        }
+        let v = match c {
+            b'A'..=b'Z' => c - b'A',
+            b'a'..=b'z' => c - b'a' + 26,
+            b'0'..=b'9' => c - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        acc = (acc << 6) | v as u32;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+fn looks_text(bytes: &[u8]) -> bool {
+    !bytes.iter().take(8192).any(|b| *b == 0)
+}
+
+/// Walk `ws` and record every file (path, size, base64 when text & small).
+pub fn snapshot_ws(ws: &Path) -> Value {
+    let mut files: Vec<Value> = Vec::new();
+    let mut stack = vec![ws.to_path_buf()];
+    let mut total = 0usize;
+    while let Some(dir) = stack.pop() {
+        let rd = match std::fs::read_dir(&dir) { Ok(r) => r, Err(_) => continue };
+        let mut entries: Vec<std::fs::DirEntry> = rd.filter_map(|e| e.ok()).collect();
+        entries.sort_by_key(|e| e.file_name());
+        for ent in entries {
+            let p = ent.path();
+            let ft = match ent.file_type() { Ok(t) => t, Err(_) => continue };
+            if ft.is_dir() {
+                let n = ent.file_name().to_string_lossy().to_string();
+                if !SNAP_SKIP_DIRS.contains(&n.as_str()) {
+                    stack.push(p);
+                }
+                continue;
+            }
+            if !ft.is_file() || files.len() >= SNAP_MAX_FILES {
+                continue;
+            }
+            let md = match ent.metadata() { Ok(m) => m, Err(_) => continue };
+            let sz = md.len() as usize;
+            let mut f = json!({
+                "p": p.strip_prefix(ws).unwrap_or(&p).to_string_lossy(),
+                "sz": sz,
+            });
+            if sz <= SNAP_MAX_FILE && total + sz <= SNAP_TOTAL_BYTES {
+                if let Ok(bytes) = std::fs::read(&p) {
+                    if looks_text(&bytes) {
+                        f["b64"] = json!(b64_encode(&bytes));
+                        total += sz;
+                    }
+                }
+            }
+            files.push(f);
+        }
+    }
+    json!({ "files": files })
+}
+
+/// Restore the tree to a snapshot: rewrite/​recreate snapshotted files and
+/// delete anything that appeared after it.
+pub fn restore_ws(ws: &Path, snap: &Value) -> Value {
+    let mut want: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    if let Some(Value::Array(items)) = snap.get("files") {
+        for it in items {
+            let rel = match it.get("p").and_then(Value::as_str) { Some(r) => r, None => continue };
+            let full = ws.join(rel);
+            if !full.starts_with(ws) {
+                continue;
+            }
+            let bytes = it.get("b64").and_then(Value::as_str).and_then(b64_decode);
+            want.push((full, bytes));
+        }
+    }
+    let known: std::collections::HashSet<PathBuf> = want.iter().map(|(p, _)| p.clone()).collect();
+    let mut removed = 0usize;
+    let mut stack = vec![ws.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        let rd = match std::fs::read_dir(&dir) { Ok(r) => r, Err(_) => continue };
+        for ent in rd.filter_map(|e| e.ok()) {
+            let p = ent.path();
+            let ft = match ent.file_type() { Ok(t) => t, Err(_) => continue };
+            if ft.is_dir() {
+                let n = ent.file_name().to_string_lossy().to_string();
+                if !SNAP_SKIP_DIRS.contains(&n.as_str()) {
+                    stack.push(p);
+                }
+            } else if ft.is_file() && !known.contains(&p) {
+                if std::fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+    }
+    let mut wrote = 0usize;
+    let mut skipped = 0usize;
+    for (p, bytes) in want {
+        match bytes {
+            Some(data) => {
+                if let Some(parent) = p.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                if std::fs::write(&p, data).is_ok() {
+                    wrote += 1;
+                } else {
+                    skipped += 1;
+                }
+            }
+            None => {
+                if !p.exists() {
+                    skipped += 1;
+                }
+            }
+        }
+    }
+    json!({ "ok": true, "wrote": wrote, "removed": removed, "skipped": skipped })
+}
+
+/// Resolve the workspace a checkpoint request points at.
+pub fn ws_from_body(body: &Value) -> Option<PathBuf> {
+    let raw = body.get("workspace").and_then(Value::as_str).unwrap_or("");
+    canon(&expand(raw))
+}
+
+/// Checkpoint workspaces, gated for non-admins: their snapshot/restore may
+/// only touch their own tree (the host twin of their container's /var/www).
+pub async fn ws_from_body_gated(
+    body: &Value,
+    sess: Option<&auth::Session>,
+    token: Option<&str>,
+) -> Option<PathBuf> {
+    let ws = ws_from_body(body)?;
+    if sess.map(|s| s.admin).unwrap_or(true) {
+        return Some(ws);
+    }
+    let drive = sandboxd_get(token?, "/v1/drive").await?;
+    let www = drive.get("www_host").and_then(Value::as_str)?;
+    let root = canon(&www)?;
+    (ws == root || ws.starts_with(&root)).then_some(ws)
 }

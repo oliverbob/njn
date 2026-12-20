@@ -8,8 +8,11 @@
 //! names the model it wants in the OpenAI `model` field.
 
 mod agent;
+mod auth;
 mod body;
 mod browser;
+mod invites;
+mod localmodels;
 mod skills;
 mod terminal;
 mod state;
@@ -17,7 +20,9 @@ mod sysinfo;
 mod upstream;
 
 use std::convert::Infallible;
+use std::io::Write;
 use std::future::Future;
+use std::net::{IpAddr, SocketAddr};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,6 +31,7 @@ use bytes::Bytes;
 use hyper::body::Incoming;
 use hyper::{header, Method, Request, Response};
 use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use serde_json::{json, Value};
 
 use body::{one_shot, Chan};
@@ -107,6 +113,70 @@ fn own_ips() -> Vec<String> {
     ips
 }
 
+/// Bind-host check: only literal loopback addresses (and "localhost") count
+/// as local. Anything else — 0.0.0.0, a LAN IP, an empty host (which binds
+/// all interfaces) — is an external bind and forces live mode, so an exposed
+/// server never serves functional routes without registered users.
+fn bind_is_loopback(host: &str) -> bool {
+    match host.parse::<IpAddr>() {
+        Ok(ip) => ip.is_loopback(),
+        Err(_) => host.eq_ignore_ascii_case("localhost"),
+    }
+}
+
+/// Host-header check for "this request is for the local machine": loopback
+/// names with an optional :port. An empty/missing Host counts as local (the
+/// peer-address check still applies on top of it).
+fn host_header_is_loopback(host: &str) -> bool {
+    let h = host.trim().to_ascii_lowercase();
+    let h = h.split_once("://").map_or(h.as_str(), |(_, r)| r);
+    let h = h.rsplit('@').next().unwrap_or("");
+    let h = h.split(['/', '?', '#']).next().unwrap_or("");
+    match h {
+        "" | "localhost" | "127.0.0.1" | "::1" | "[::1]" | "0.0.0.0" => return true,
+        _ => {}
+    }
+    if let Some((rest, port)) = h.rsplit_once(':') {
+        if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) {
+            return matches!(rest, "localhost" | "127.0.0.1" | "::1" | "[::1]" | "0.0.0.0");
+        }
+    }
+    false
+}
+
+/// The documented public surface: reachable without a session from anywhere
+/// (health probe, the login pages themselves, static assets, and the
+/// self-credentialing /p/ capability URLs). Everything else behind the
+/// external gate needs a registered session or the access key.
+fn public_surface(method: &Method, path: &str) -> bool {
+    *method == Method::GET
+        && (path == "/health"
+            || path == "/"
+            || path == "/live"
+            || path == "/register"
+            || path.starts_with("/assets/")
+            || path.starts_with("/p/"))
+}
+
+/// First header value (lowercased name) from a lowercased request head.
+fn head_header(head: &str, name: &str) -> Option<String> {
+    head.lines()
+        .find_map(|l| l.strip_prefix(&format!("{name}:")))
+        .map(|v| v.trim().to_string())
+}
+
+/// Query parameters of the request line ("GET /path?a=b …").
+fn head_query(head: &str) -> Vec<(String, String)> {
+    head.lines()
+        .next()
+        .and_then(|l| {
+            let path = l.split_whitespace().nth(1)?;
+            let q = path.split_once('?')?.1;
+            Some(q.split('&').filter_map(|p| p.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect())
+        })
+        .unwrap_or_default()
+}
+
 fn load_web_ui() -> String {
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
     if let Ok(dir) = std::env::var("NJN_WEB_DIR") {
@@ -116,6 +186,29 @@ fn load_web_ui() -> String {
     paths.push(std::path::Path::new("index.html").to_path_buf());
     for path in paths {
         if let Ok(text) = std::fs::read_to_string(path) {
+            return text;
+        }
+    }
+    String::new()
+}
+
+fn load_live_ui() -> String {
+    load_web_file("live.html")
+}
+
+fn load_register_ui() -> String {
+    load_web_file("register.html")
+}
+
+fn load_web_file(name: &str) -> String {
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    if let Ok(dir) = std::env::var("NJN_WEB_DIR") {
+        paths.push(std::path::Path::new(&dir).join(name));
+    }
+    paths.push(std::path::Path::new("web").join(name));
+    paths.push(std::path::PathBuf::from(name));
+    for path in paths {
+        if let Ok(text) = std::fs::read_to_string(&path) {
             return text;
         }
     }
@@ -175,10 +268,883 @@ async fn read_json(body: Incoming) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
+
+static VISION_CACHE: std::sync::Mutex<Option<(bool, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Whether the configured model accepts image input, per the engine's own
+/// /v1/models metadata (the engine exposes no /stats route, so the merge
+/// below never supplies this). Cached for a minute.
+async fn vision_flag(base: &str, model: &str) -> Option<bool> {
+    {
+        let g = VISION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((v, at)) = g.as_ref() {
+            if at.elapsed() < std::time::Duration::from_secs(60) {
+                return Some(*v);
+            }
+        }
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(2))
+        .build()
+        .ok()?;
+    let res = client
+        .get(format!("{}/models", base.trim_end_matches('/')))
+        .send()
+        .await
+        .ok()?;
+    if !res.status().is_success() {
+        return None;
+    }
+    let v = res
+        .json::<serde_json::Value>()
+        .await
+        .ok()
+        .and_then(|j| {
+            j.get("data")?.as_array().map(|arr| {
+                arr.iter().any(|m| {
+                    let id = m.get("id").and_then(|i| i.as_str()).unwrap_or("");
+                    (model.is_empty() || id == model)
+                        && m.get("input_modalities")
+                            .and_then(|v| v.as_array())
+                            .map(|v| v.iter().any(|x| x.as_str() == Some("image")))
+                            .unwrap_or(false)
+                })
+            })
+        })
+        .unwrap_or(false);
+    if let Ok(mut g) = VISION_CACHE.lock() {
+        *g = Some((v, std::time::Instant::now()));
+    }
+    Some(v)
+}
+
+async fn build_stats(st: Shared) -> serde_json::Value {
+
+        let (model, base) = {
+            let cfg = st.cfg.lock().expect("cfg lock");
+            (cfg.model.clone(), cfg.base.clone())
+        };
+        let kv_max = sysinfo::kv_max_tokens(&base, &model).await;
+        let mut out = json!({
+            "model": if model.is_empty() { "harness" } else { model.as_str() },
+            "has_vision": false,
+            "agent": {"enabled": true},
+            "system": sysinfo::system_stats(),
+            "gpu": sysinfo::gpu_stats(),
+            "kv": {"used_tokens": st.prompt_tokens.load(Ordering::Relaxed), "max_tokens": kv_max},
+            "queue": {"running": st.active.load(Ordering::Relaxed), "waiting": 0},
+            "terminal_ws": st.ws_port,
+        });
+        // Vision capability comes from the engine's model metadata (the
+        // engine exposes no /stats route to merge it from). Resolve past
+        // self-reference first: the configured base may point at us.
+        let real = crate::upstream::resolve(&base).await.unwrap_or_else(|| base.clone());
+        if let Some(v) = vision_flag(&real, &model).await {
+            out["has_vision"] = json!(v);
+        }
+        // Merge engine-side stats (kv format/capacity, precision, drafter, parking, vision);
+        // keep our own system/gpu/queue collectors.
+        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build();
+        if let Ok(client) = client {
+            let url = format!("{}/stats", base.trim_end_matches('/'));
+            if let Ok(res) = client.get(url).send().await {
+                if res.status().is_success() {
+                    if let Ok(up) = res.json::<serde_json::Value>().await {
+                        if let (Some(obj), Some(upobj)) = (out.as_object_mut(), up.as_object()) {
+                            for (k, v) in upobj {
+                                if k == "system" || k == "gpu" || k == "queue" { continue; }
+                                obj.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return out;
+}
+
+/// WebSocket stats push: same JSON as /v1/stats, sent every second so the
+/// frontend never polls through the tunnel.
+async fn stats_ws(st: Shared, socket: hyper::upgrade::Upgraded) {
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::protocol::Role;
+    use tokio_tungstenite::tungstenite::Message;
+    let mut ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+        hyper_util::rt::TokioIo::new(socket),
+        Role::Server,
+        None,
+    )
+    .await;
+    loop {
+        let stats = build_stats(st.clone()).await;
+        if ws.send(Message::Text(stats.to_string().into())).await.is_err() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+// ── registration throttle ───────────────────────────────────────────────────
+// Open registration must not become a mass-account faucet: a peer ip may
+// create a handful of accounts per window.
+static REG_SEEN: std::sync::Mutex<Option<std::collections::HashMap<std::net::IpAddr, (u32, std::time::Instant)>>> =
+    std::sync::Mutex::new(None);
+const REG_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+const REG_MAX: u32 = 5;
+
+fn reg_throttled(ip: std::net::IpAddr) -> bool {
+    let g = REG_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(m) = g.as_ref() else { return false };
+    m.get(&ip)
+        .map(|(n, at)| at.elapsed() < REG_WINDOW && *n >= REG_MAX)
+        .unwrap_or(false)
+}
+
+fn reg_note(ip: std::net::IpAddr) {
+    let mut g = REG_SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(std::collections::HashMap::new);
+    let ent = m.entry(ip).or_insert((0, std::time::Instant::now()));
+    if ent.1.elapsed() >= REG_WINDOW {
+        ent.1 = std::time::Instant::now();
+        ent.0 = 0;
+    }
+    ent.0 += 1;
+}
+
+// ── media analysis: photos pass through, video/audio become model-readable ──
+fn b64_encode(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len() / 3 * 4 + 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(T[(n >> 18) as usize & 63] as char);
+        out.push(T[(n >> 12) as usize & 63] as char);
+        if chunk.len() > 1 {
+            out.push(T[(n >> 6) as usize & 63] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(T[n as usize & 63] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
+fn data_uri(mime: &str, bytes: &[u8]) -> String {
+    format!("data:{mime};base64,{}", b64_encode(bytes))
+}
+
+async fn cmd_out(secs: u64, mut cmd: tokio::process::Command) -> Option<std::process::Output> {
+    match tokio::time::timeout(std::time::Duration::from_secs(secs), cmd.output()).await {
+        Ok(Ok(o)) => Some(o),
+        _ => None,
+    }
+}
+
+fn pct_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// POST /v1/media?name=&type= — raw body. Images come back as data URIs;
+/// videos yield keyframes plus a transcript of their audio track; audio-only
+/// files yield a transcript. Whisper runs on CPU by default (the GPU belongs
+/// to the inference engine); both tools are overridable via env.
+async fn media_process(uri: &hyper::Uri, body: Incoming) -> Response<Chan> {
+    use http_body_util::BodyExt;
+    let qs = uri.query().unwrap_or("");
+    let qget = |k: &str| -> String {
+        qs.split('&')
+            .filter_map(|p| p.split_once('='))
+            .find(|(a, _)| *a == k)
+            .map(|(_, v)| pct_decode(v))
+            .unwrap_or_default()
+    };
+    let bytes = body.collect().await.ok().map(|b| b.to_bytes()).unwrap_or_default();
+    if bytes.is_empty() {
+        return with_status(json!({"error": "empty body"}), 400);
+    }
+    let mtype = qget("type");
+    let name = qget("name");
+    let dir = std::env::temp_dir().join(format!(
+        "sophia-media-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0)
+    ));
+    if std::fs::create_dir_all(&dir).is_err() {
+        return with_status(json!({"error": "temp dir failed"}), 500);
+    }
+    let fname = std::path::Path::new(&name)
+        .file_name()
+        .map(|f| f.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "media.bin".into());
+    let src = dir.join(fname);
+    let _ = std::fs::write(&src, &bytes);
+
+    let mut kind = "unknown".to_string();
+    let mut frames: Vec<String> = Vec::new();
+    let mut transcript: Option<String> = None;
+    let mut duration = 0.0f64;
+
+    if mtype.starts_with("image/") {
+        kind = "image".into();
+        frames.push(data_uri(&mtype, &bytes));
+    } else if mtype.starts_with("video/") || mtype.starts_with("audio/") {
+        kind = if mtype.starts_with("video/") { "video" } else { "audio" }.into();
+        // duration
+        let mut probe = tokio::process::Command::new("ffprobe");
+        probe.args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"]);
+        probe.arg(&src);
+        if let Some(o) = cmd_out(10, probe).await {
+            duration = String::from_utf8_lossy(&o.stdout).trim().parse().unwrap_or(0.0);
+        }
+        // keyframes for video
+        if kind == "video" && duration > 0.0 {
+            let n = (duration / 2.0).clamp(1.0, 6.0) as usize;
+            let fps = n as f64 / duration;
+            let mut kf = tokio::process::Command::new("ffmpeg");
+            kf.args(["-y", "-loglevel", "error", "-i"]);
+            kf.arg(&src);
+            kf.args(["-vf", &format!("fps={fps:.3}"), "-frames:v", &n.to_string()]);
+            kf.arg(dir.join("f%02d.jpg"));
+            if cmd_out(60, kf).await.is_some() {
+                if let Ok(rd) = std::fs::read_dir(&dir) {
+                    let mut jpgs: Vec<_> = rd.filter_map(|e| e.ok())
+                        .map(|e| e.path())
+                        .filter(|p| p.extension().map(|x| x == "jpg").unwrap_or(false))
+                        .collect();
+                    jpgs.sort();
+                    for p in jpgs {
+                        if let Ok(b) = std::fs::read(&p) {
+                            frames.push(data_uri("image/jpeg", &b));
+                        }
+                    }
+                }
+            }
+        }
+        // audio track (video) or the file itself (audio) → whisper on CPU
+        let wav = dir.join("a.wav");
+        let mut wavc = tokio::process::Command::new("ffmpeg");
+        wavc.args(["-y", "-loglevel", "error", "-i"]);
+        wavc.arg(&src);
+        wavc.args(["-ac", "1", "-ar", "16000"]);
+        wavc.arg(&wav);
+        if cmd_out(60, wavc).await.is_some() {
+            let model = std::env::var("SOPHIA_WHISPER_MODEL").unwrap_or_else(|_| "base".into());
+            let device = std::env::var("SOPHIA_WHISPER_DEVICE").unwrap_or_else(|_| "cpu".into());
+            let bin = std::env::var("SOPHIA_WHISPER_BIN").unwrap_or_else(|_| "whisper".into());
+            let mut wh = tokio::process::Command::new(&bin);
+            wh.arg(&wav);
+            wh.args(["--model", &model, "--device", &device]);
+            wh.args(["--output_format", "txt", "--output_dir"]);
+            wh.arg(&dir);
+            if cmd_out(240, wh).await.is_some() {
+                let txt = dir.join("a.txt");
+                if let Ok(t) = std::fs::read_to_string(&txt) {
+                    let t = t.trim().to_string();
+                    if !t.is_empty() {
+                        transcript = Some(t);
+                    }
+                }
+            }
+        }
+    } else {
+        let _ = std::fs::remove_dir_all(&dir);
+        return with_status(json!({"error": "unsupported media type: "}), 415);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    json_res(json!({
+        "kind": kind,
+        "frames": frames,
+        "transcript": transcript,
+        "meta": {"name": name, "type": mtype, "duration": duration, "bytes": bytes.len()},
+    }))
+}
+// (peer ip, user) -> (fail count, window start). A few failures inside the
+// window lock that pair out; successful logins clear the counter.
+static LOGIN_FAILS: std::sync::Mutex<Option<std::collections::HashMap<(std::net::IpAddr, String), (u32, std::time::Instant)>>> =
+    std::sync::Mutex::new(None);
+
+const LOGIN_WINDOW: std::time::Duration = std::time::Duration::from_secs(600);
+const LOGIN_MAX_FAILS: u32 = 8;
+
+fn login_throttled(ip: std::net::IpAddr, user: &str) -> bool {
+    let mut g = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(std::collections::HashMap::new);
+    m.get(&(ip, user.to_string()))
+        .map(|(n, at)| at.elapsed() < LOGIN_WINDOW && *n >= LOGIN_MAX_FAILS)
+        .unwrap_or(false)
+}
+
+fn login_fail(ip: std::net::IpAddr, user: &str) {
+    let mut g = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    let m = g.get_or_insert_with(std::collections::HashMap::new);
+    let e = m.entry((ip, user.to_string())).or_insert((0, std::time::Instant::now()));
+    if e.1.elapsed() >= LOGIN_WINDOW {
+        e.0 = 0;
+        e.1 = std::time::Instant::now();
+    }
+    e.0 += 1;
+}
+
+fn login_ok(ip: std::net::IpAddr, user: &str) {
+    let mut g = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(m) = g.as_mut() {
+        m.remove(&(ip, user.to_string()));
+    }
+}
+
 async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
     let (parts, body) = req.into_parts();
     let path = parts.uri.path();
     let method = parts.method;
+
+    // ── external gate ───────────────────────────────────────────────────────
+    // Requests that did not originate on this machine (loopback peer AND
+    // loopback Host header) must come from a silverqueen.pro page (Origin /
+    // Referer — the panel, the comchain iframe, sq.*) or present the
+    // rotatable access key (X-Sophia-Access-Key / ?access_key=) for machine
+    // callers. The small public surface stays reachable for everyone.
+    let peer: Option<SocketAddr> = parts.extensions.get::<SocketAddr>().copied();
+    let host_hdr = parts.headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let local = peer.map(|p| p.ip().is_loopback()).unwrap_or(false) && host_header_is_loopback(host_hdr);
+    let access_ok = auth::access_key_ok(&parts.headers, &parts.uri);
+    // A registered session passes the external gate regardless of origin: the
+    // origin/key check exists to stop anonymous external callers, not logged-in
+    // users reaching us from a LAN address, a Referer-stripping privacy browser
+    // or an embedded webview. Anonymous callers still need origin OR access key.
+    let has_session = auth::token_from_headers(&parts.headers)
+        .or_else(|| auth::token_from_query(&parts.uri))
+        .and_then(|t| st.auth.verify(&t))
+        .is_some();
+    if !local && !access_ok && !has_session && !auth::origin_allowed(&parts.headers) && !public_surface(&method, path) {
+        return with_status(json!({"error": "origin not allowed"}), 403);
+    }
+
+    // ── LIVE mode gate (LIVE=true in .env): everything except the login
+    // surface requires a session token (X-Sophia-Token header / ?token=). ──
+    let live_env = auth::current_env();
+    let live = live_env.live;
+    // first-run bootstrap window: before any account exists, the /live
+    // console must be reachable so the owner can be created
+    let first_run = live_env.accounts.is_empty();
+    let mut session: Option<auth::Session> = None;
+    if live {
+        let setup_path = path == "/live/status" || path == "/live/setup/owner";
+        let open = path == "/health"
+            || path.starts_with("/v1/auth/")
+            // the console page itself is always served — it is password-gated
+            // inside (login form); everything behind it stays gated
+            || (method == Method::GET && path == "/live")
+            // registration page: always reachable; the invite code is the gate
+            || (method == Method::GET && path == "/register")
+            || (setup_path && first_run)
+            || (method == Method::GET && (path == "/" || path.starts_with("/assets/")))
+            // capability preview URLs (/p/<cap>/…): the unguessable, short-lived
+            // cap is the credential — sandboxd validates it, no session needed
+            || (method == Method::GET && path.starts_with("/p/"));
+        if !open {
+            let token = auth::token_from_headers(&parts.headers)
+                .or_else(|| auth::token_from_query(&parts.uri));
+            match token.as_deref().and_then(|t| st.auth.verify(&t)) {
+                Some(sess) => session = Some(sess),
+                // machine caller presenting the access key: allowed without a
+                // session (drive/sandbox APIs still require a real session —
+                // see the sandboxd guard below)
+                None if access_ok => {}
+                None => return with_status(json!({"error": "login required", "live": true}), 401),
+            }
+        }
+        // /live is admin-only once any account exists
+        if setup_path && !first_run && session.as_ref().map(|s| s.admin) != Some(true) {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
+    }
+
+    // The caller's raw session token — forwarded to sandboxd on the user's
+    // behalf (sandboxd re-validates it against this harness).
+    let caller_token = auth::token_from_headers(&parts.headers)
+        .or_else(|| auth::token_from_query(&parts.uri));
+
+    // Host-side surfaces are admin-only in LIVE mode: the browser pane drives
+    // a Chromium on the hosting machine, so non-admin users must not reach it.
+    if live
+        && path.starts_with("/v1/browser/")
+        && !session.as_ref().map(|s| s.admin).unwrap_or(false)
+    {
+        return with_status(json!({"error": "the browser runs on the host and is admin-only"}), 403);
+    }
+
+    // ── sandboxd gateway ────────────────────────────────────────────────────
+    // The drive/filesystem and sandbox APIs live in tools/sandboxd.py on a
+    // local port. A page served over HTTPS cannot reach that localhost port
+    // (mixed content + wrong host), so proxy them through this server: the
+    // browser only ever talks to the harness (same origin), and the harness
+    // forwards to sandboxd over loopback. Auth is still enforced — the LIVE
+    // gate above already required a session, and sandboxd re-validates the
+    // forwarded X-Sophia-Token against /v1/auth/verify.
+    if is_sandboxd_path(path) {
+        // Drive/sandbox APIs act as the logged-in user (tenant identity), so
+        // they require a real session even when the access key unlocked the
+        // harness — the key alone would land on sandboxd's token-less local
+        // superadmin path. Capability URLs (/p/) are the exception: the cap
+        // itself is the credential.
+        if live && session.is_none() && !path.starts_with("/p/") {
+            return with_status(json!({"error": "login required for drive and sandbox APIs"}), 401);
+        }
+        let target = parts
+            .uri
+            .path_and_query()
+            .map(|p| p.as_str().to_string())
+            .unwrap_or_default();
+        let mut hdrs: Vec<(&str, String)> = Vec::new();
+        for name in ["x-sophia-token", "x-sophia-tenant", "x-sophia-local-key", "authorization", "content-type"] {
+            if let Some(v) = parts.headers.get(name).and_then(|v| v.to_str().ok()) {
+                hdrs.push((name, v.to_string()));
+            }
+        }
+        return proxy_sandboxd(method, target, hdrs, body).await;
+    }
+
+    // ── auth surface (never gated) ─────────────────────────────────────────
+    if method == Method::POST && path == "/v1/auth/login" {
+        // Brute-force throttle: a few failures per (peer, user) per window —
+        // the public face of the service must not be a password oracle.
+        let login_ip = parts
+            .extensions
+            .get::<SocketAddr>()
+            .map(|a| a.ip())
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        let user = b.get("user").and_then(Value::as_str).unwrap_or("");
+        let user = user.to_string();
+        if login_throttled(login_ip, &user) {
+            return with_status(json!({"error": "too many failed logins — wait and try again"}), 429);
+        }
+        let pass = b.get("password").and_then(Value::as_str).unwrap_or("");
+        // 2FA resolution: the user's own enrolled secret wins; otherwise the
+        // global (admin) secret applies to admin accounts only. Two-step
+        // flow: the password is verified first, and only accounts that
+        // actually require a code get the "2fa-required" challenge (the UI
+        // then reveals the code field). Accounts without 2FA get a session
+        // immediately — the field never shows for them.
+        let env = auth::current_env();
+        let is_admin = env.admins.iter().any(|a| a == &user);
+        let secret = st.auth.user_totp_secret(&user).or_else(|| {
+            if is_admin && !env.totp_secret.is_empty() { Some(env.totp_secret.clone()) } else { None }
+        });
+        if !st.auth.check(&user, pass) {
+            login_fail(login_ip, &user);
+            return with_status(json!({"error": "invalid user or password"}), 401);
+        }
+        if let Some(sec) = secret {
+            let code = b.get("code").and_then(Value::as_str).unwrap_or("").trim();
+            if code.is_empty() {
+                return json_res(json!({"status": "2fa-required", "message": "password ok — enter your 2FA code"}));
+            }
+            if !auth::totp_verify(&sec, code) {
+                login_fail(login_ip, &user);
+                return with_status(json!({"error": "invalid 2FA code"}), 401);
+            }
+        }
+        return match st.auth.login(&user, pass) {
+            Some((token, sess)) => {
+                login_ok(login_ip, &user);
+                json_res(json!({"token": token, "user": sess.user, "admin": sess.admin, "live": true}))
+            }
+            None => {
+                login_fail(login_ip, &user);
+                with_status(json!({"error": "invalid user or password"}), 401)
+            }
+        };
+    }
+    if method == Method::POST && path == "/v1/auth/logout" {
+        if let Some(t) = auth::token_from_headers(&parts.headers) {
+            st.auth.revoke(&t);
+        }
+        return json_res(json!({"ok": true}));
+    }
+    if method == Method::GET && path == "/v1/auth/session" {
+        let sess = auth::token_from_headers(&parts.headers).and_then(|t| st.auth.verify(&t));
+        let totp_required = !auth::current_env().totp_secret.is_empty();
+        return match sess {
+            Some(sess) => json_res(json!({"user": sess.user, "admin": sess.admin, "live": live, "totp_required": totp_required, "totp_enrolled": st.auth.has_user_totp(&sess.user)})),
+            None if live => with_status(json!({"error": "login required", "live": true, "totp_required": totp_required}), 401),
+            None => json_res(json!({"user": Value::Null, "admin": false, "live": false, "totp_required": false})),
+        };
+    }
+    if method == Method::POST && path == "/v1/auth/verify" {
+        // internal: sandboxd validates a browser session token against this
+        let sess = auth::token_from_headers(&parts.headers).and_then(|t| st.auth.verify(&t));
+        return match sess {
+            Some(sess) => json_res(json!({"user": sess.user, "admin": sess.admin})),
+            None => with_status(json!({"error": "no session"}), 401),
+        };
+    }
+    if method == Method::POST && path == "/v1/auth/register" {
+        // invite-gated self-registration (/register). Creates a plain
+        // (non-admin) account and logs the new user straight in.
+        let reg_ip = parts
+            .extensions
+            .get::<SocketAddr>()
+            .map(|a| a.ip())
+            .unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+        if reg_throttled(reg_ip) {
+            return with_status(json!({"error": "too many accounts from this address — wait and try again"}), 429);
+        }
+        let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        let user = b.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let password = b.get("password").and_then(Value::as_str).unwrap_or("");
+        let code = b.get("code").and_then(Value::as_str).unwrap_or("").trim().to_uppercase();
+        // invite codes are optional while open registration is on (the admin
+        // default); with it off — or when a code is supplied — it must be valid
+        let open = auth::current_env().open_registration;
+        if code.is_empty() && !open {
+            return with_status(json!({"error": "invite code required"}), 400);
+        }
+        if !code.is_empty() {
+            if let Err(e) = st.invites.peek(&code) {
+                return with_status(json!({"error": e}), 400);
+            }
+        }
+        // create the account (validates username/password/uniqueness)
+        if let Err(e) = auth::create_account(&user, password, false) {
+            return with_status(json!({"error": e}), 400);
+        }
+        reg_note(reg_ip);
+        // consume a supplied invite; roll the account back if this fails
+        if !code.is_empty() {
+            if let Err(e) = st.invites.consume(&code) {
+                let _ = auth::remove_account(&user);
+                return with_status(json!({"error": e}), 400);
+            }
+        }
+        // 4. auto-login
+        return match st.auth.login(&user, password) {
+            Some((token, sess)) => json_res(json!({"ok": true, "token": token, "user": sess.user})),
+            None => with_status(json!({"error": "account created but login failed"}), 500),
+        };
+    }
+
+    // ── per-user optional 2FA (self-service; needs a session even when the
+    // live gate is off, so the check is explicit here) ──────────────────────
+    if path.starts_with("/v1/auth/2fa/") {
+        let Some(sess) = auth::token_from_headers(&parts.headers).and_then(|t| st.auth.verify(&t)) else {
+            return with_status(json!({"error": "login required"}), 401);
+        };
+        let user = sess.user.clone();
+        if method == Method::POST && path == "/v1/auth/2fa/enroll" {
+            let Some(secret) = st.auth.stage_user_totp(&user) else {
+                return with_status(json!({"error": "no rng"}), 500);
+            };
+            let otpauth = format!(
+                "otpauth://totp/sophia:{}?secret={}&issuer=sophia&algorithm=SHA1&digits=6&period=30",
+                user, secret
+            );
+            return json_res(json!({"secret": secret, "otpauth": otpauth}));
+        }
+        if method == Method::POST && path == "/v1/auth/2fa/confirm" {
+            let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+            let code = b.get("code").and_then(Value::as_str).unwrap_or("");
+            if !st.auth.confirm_user_totp(&user, code) {
+                return with_status(json!({"error": "wrong code — or no enrollment pending; start again"}), 401);
+            }
+            return json_res(json!({"ok": true}));
+        }
+        if method == Method::POST && path == "/v1/auth/2fa/disable" {
+            let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+            let code = b.get("code").and_then(Value::as_str).unwrap_or("");
+            if !st.auth.has_user_totp(&user) {
+                return with_status(json!({"error": "2FA is not enabled for this account"}), 400);
+            }
+            // proof of possession: a current code is required to disable
+            let secret = st.auth.user_totp_secret(&user).unwrap_or_default();
+            if !auth::totp_verify(&secret, code) {
+                return with_status(json!({"error": "invalid 2FA code"}), 401);
+            }
+            st.auth.remove_user_totp(&user);
+            return json_res(json!({"ok": true}));
+        }
+        return with_status(json!({"error": "not found"}), 404);
+    }
+
+    // ── /live setup console ─────────────────────────────────────────────────
+    if method == Method::GET && path == "/live" {
+        let ui = load_live_ui();
+        if ui.is_empty() {
+            return with_status(json!({"error": "web/live.html not found"}), 404);
+        }
+        return Response::builder()
+            .header("cache-control", "no-cache")
+            .header("content-type", "text/html; charset=utf-8")
+            .body(one_shot(ui))
+            .expect("static response");
+    }
+    if method == Method::GET && path == "/register" {
+        let ui = load_register_ui();
+        if ui.is_empty() {
+            return with_status(json!({"error": "web/register.html not found"}), 404);
+        }
+        return Response::builder()
+            .header("cache-control", "no-cache")
+            .header("content-type", "text/html; charset=utf-8")
+            .body(one_shot(ui))
+            .expect("static response");
+    }
+    if method == Method::GET && path == "/live/status" {
+        let env = auth::current_env();
+        let db_configured = !env.database_url.is_empty();
+        let db_reachable = if db_configured { auth::db_reachable().unwrap_or(false) } else { false };
+        return json_res(json!({
+            "live": env.live,
+            "accounts": env.accounts.len(),
+            "totp_enrolled": !env.totp_secret.is_empty(),
+            "local_key_set": !env.local_key.is_empty(),
+            "db_configured": !env.database_url.is_empty(),
+            "db_reachable": db_reachable,
+        }));
+    }
+    if method == Method::POST && path == "/live/setup/owner" {
+        // first-run only: the moment any account exists this door is shut
+        let env = auth::current_env();
+        if !env.accounts.is_empty() {
+            return with_status(json!({"error": "setup already complete — log in instead"}), 403);
+        }
+        let Some(b) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        let user = b.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+        let password = b.get("password").and_then(Value::as_str).unwrap_or("");
+        return match auth::create_account(&user, password, true) {
+            Err(e) => with_status(json!({"error": e}), 400),
+            Ok(()) => match st.auth.login(&user, password) {
+                Some((token, sess)) => json_res(json!({
+                    "ok": true, "token": token, "user": sess.user, "admin": true,
+                    "next": "enroll 2FA now — Settings → 2FA",
+                })),
+                None => with_status(json!({"error": "account created but login failed"}), 500),
+            },
+        }
+    }
+
+    // ── admin settings (session required even when LIVE is off, so the
+    // /live console can flip live mode in both directions) ──────────────────
+    if path.starts_with("/v1/admin/") {
+        let admin_sess = session.or_else(|| {
+            auth::token_from_headers(&parts.headers).and_then(|t| st.auth.verify(&t))
+        });
+        let Some(sess) = admin_sess else {
+            return with_status(json!({"error": "login required"}), 401);
+        };
+        if !sess.admin {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
+        let admin_body: Value = if method == Method::POST {
+            read_json(body).await.unwrap_or_else(|| json!({}))
+        } else {
+            json!({})
+        };
+        let env = auth::current_env();
+        // 2FA enforcement: once the console exists, every state-changing
+        // admin operation requires an enrolled authenticator (the enroll +
+        // confirm pair are exempt — that IS the enrollment flow). Escape
+        // hatch: clear ADMIN_TOTP_SECRET in .env by hand.
+        let totp_enrolled = !env.totp_secret.is_empty();
+        let privileged = path != "/v1/admin/totp/enroll" && path != "/v1/admin/totp/confirm";
+        if method == Method::POST && totp_enrolled == false && privileged {
+            return with_status(json!({"error": "enroll 2FA first (console → 2FA)", "code": "totp-required"}), 403);
+        }
+        if method == Method::GET && path == "/v1/admin/settings" {
+            return json_res(json!({
+                "live": env.live,
+                "local_key_set": !env.local_key.is_empty(),
+                "totp_enrolled": totp_enrolled,
+                "login_test_ok": st.auth.login_test_ok(&sess.user),
+                "open_registration": env.open_registration,
+                "user": sess.user,
+            }));
+        }
+        if method == Method::POST && path == "/v1/admin/registration" {
+            let on = admin_body.get("open").and_then(Value::as_bool).unwrap_or(true);
+            if auth::env_set("OPEN_REGISTRATION", if on { "true" } else { "false" }).is_err() {
+                return with_status(json!({"error": "cannot write .env"}), 500);
+            }
+            return json_res(json!({"ok": true, "open_registration": on}));
+        }
+        if method == Method::GET && path == "/v1/admin/users" {
+            let users: Vec<Value> = env.accounts.iter().map(|(u, _, _)| json!({
+                "user": u,
+                "admin": env.admins.iter().any(|a| a == u),
+            })).collect();
+            return json_res(json!({"users": users}));
+        }
+        if method == Method::POST && path == "/v1/admin/users" {
+            let user = admin_body.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let password = admin_body.get("password").and_then(Value::as_str).unwrap_or("");
+            let make_admin = admin_body.get("admin").and_then(Value::as_bool).unwrap_or(false);
+            return match auth::create_account(&user, password, make_admin) {
+                Err(e) => with_status(json!({"error": e}), 400),
+                Ok(()) => json_res(json!({"ok": true, "user": user, "admin": make_admin})),
+            };
+        }
+        if method == Method::POST && path == "/v1/admin/users/remove" {
+            let user = admin_body.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            if user == sess.user {
+                return with_status(json!({"error": "you cannot remove your own account"}), 400);
+            }
+            if env.admins.iter().filter(|a| **a == user).count() == 1 && env.admins.len() <= 1 {
+                return with_status(json!({"error": "cannot remove the last admin"}), 400);
+            }
+            return match auth::remove_account(&user) {
+                Err(e) => with_status(json!({"error": e}), 400),
+                Ok(()) => json_res(json!({"ok": true, "removed": user})),
+            };
+        }
+        if method == Method::POST && path == "/v1/admin/login-test" {
+            // the pre-flight for flipping live mode: prove the credentials
+            // (password + 2FA code) actually work before they are required
+            let user = {
+                let u = admin_body.get("user").and_then(Value::as_str).unwrap_or("").trim();
+                if u.is_empty() { sess.user.clone() } else { u.to_string() }
+            };
+            let password = admin_body.get("password").and_then(Value::as_str).unwrap_or("");
+            if !env.totp_secret.is_empty() {
+                let code = admin_body.get("code").and_then(Value::as_str).unwrap_or("");
+                if !auth::totp_verify(&env.totp_secret, code) {
+                    return with_status(json!({"error": "invalid or missing 2FA code"}), 401);
+                }
+            }
+            if !st.auth.check(&user, password) {
+                return with_status(json!({"error": "login test failed: bad credentials"}), 401);
+            }
+            st.auth.mark_login_test(&user);
+            return json_res(json!({"ok": true, "tested_as": user, "ttl_secs": 900}));
+        }
+        if method == Method::POST && path == "/v1/admin/live" {
+            // enabling OR disabling requires a passed login test (15 min TTL)
+            if !st.auth.login_test_ok(&sess.user) {
+                return with_status(json!({
+                    "error": "run the login test first (console → first-run gate)",
+                    "code": "login-test-required",
+                }), 403);
+            }
+            let on = admin_body.get("on").and_then(Value::as_bool).unwrap_or(false);
+            if auth::env_set("LIVE", if on { "true" } else { "false" }).is_err() {
+                return with_status(json!({"error": "cannot write .env"}), 500);
+            }
+            return json_res(json!({"ok": true, "live": on}));
+        }
+        if method == Method::POST && path == "/v1/admin/db-password" {
+            // set/rotate the database role password; .env is updated only
+            // after the new password verifies against the live database
+            let env_now = auth::current_env();
+            if !env_now.totp_secret.is_empty() {
+                let code = admin_body.get("code").and_then(Value::as_str).unwrap_or("");
+                if !auth::totp_verify(&env_now.totp_secret, code) {
+                    return with_status(json!({"error": "2FA code required to change the database password"}), 403);
+                }
+            }
+            let role = admin_body.get("role").and_then(Value::as_str).unwrap_or("app");
+            let custom = admin_body.get("new_password").and_then(Value::as_str)
+                .map(str::trim).filter(|s| !s.is_empty());
+            return match auth::db_set_password(role, custom) {
+                Ok(pw) => json_res(json!({
+                    "ok": true, "role": role, "password": pw,
+                    "env_updated": if role.contains("owner") { "SOPHIA_DB_OWNER_PASSWORD" } else { "DATABASE_URL" },
+                })),
+                Err(e) => with_status(json!({"error": e}), 400),
+            }
+        }
+        if method == Method::GET && path == "/v1/admin/invites" {
+            return json_res(json!({"invites": st.invites.list()}));
+        }
+        if method == Method::POST && path == "/v1/admin/invites" {
+            let note = admin_body.get("note").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let uses = admin_body.get("uses").and_then(Value::as_u64).unwrap_or(1).clamp(1, 50) as u32;
+            return match st.invites.create(&sess.user, uses, &note) {
+                Some(inv) => json_res(json!({
+                    "ok": true, "code": inv.code, "uses_left": inv.uses_left,
+                    "url": format!("/register?code={}", inv.code),
+                })),
+                None => with_status(json!({"error": "could not generate a code"}), 500),
+            };
+        }
+        if method == Method::POST && path == "/v1/admin/invites/revoke" {
+            let code = admin_body.get("code").and_then(Value::as_str).unwrap_or("").trim().to_uppercase();
+            return json_res(json!({"ok": st.invites.revoke(&code)}));
+        }
+        if method == Method::POST && path == "/v1/admin/users/2fa-reset" {
+            let user = admin_body.get("user").and_then(Value::as_str).unwrap_or("").trim().to_string();
+            let had = st.auth.remove_user_totp(&user);
+            return json_res(json!({"ok": true, "user": user, "had_2fa": had}));
+        }
+        if method == Method::POST && path == "/v1/admin/totp/enroll" {
+            let Some(bytes) = auth::random_bytes(20) else {
+                return with_status(json!({"error": "no rng"}), 500);
+            };
+            let secret = auth::base32_encode(&bytes);
+            st.auth.set_pending_totp(Some(secret.clone()));
+            let otpauth = format!(
+                "otpauth://totp/sophia:{}?secret={}&issuer=sophia&algorithm=SHA1&digits=6&period=30",
+                sess.user, secret
+            );
+            return json_res(json!({"secret": secret, "otpauth": otpauth}));
+        }
+        if method == Method::POST && path == "/v1/admin/totp/confirm" {
+            let code = admin_body.get("code").and_then(Value::as_str).unwrap_or("");
+            let Some(pending) = st.auth.pending_totp() else {
+                return with_status(json!({"error": "no enrollment in progress"}), 400);
+            };
+            if !auth::totp_verify(&pending, code) {
+                return with_status(json!({"error": "wrong code — check the authenticator's clock"}), 401);
+            }
+            if auth::env_set("ADMIN_TOTP_SECRET", &pending).is_err() {
+                return with_status(json!({"error": "cannot write .env"}), 500);
+            }
+            st.auth.set_pending_totp(None);
+            return json_res(json!({"ok": true}));
+        }
+        if method == Method::POST && path == "/v1/admin/local-key/rotate" {
+            // 2FA is mandatory once an authenticator is enrolled
+            if !env.totp_secret.is_empty() {
+                let code = admin_body.get("code").and_then(Value::as_str).unwrap_or("");
+                if !auth::totp_verify(&env.totp_secret, code) {
+                    return with_status(json!({"error": "2FA code required to rotate LOCAL_KEY"}), 403);
+                }
+            }
+            let new_key = match admin_body.get("new_key").and_then(Value::as_str).map(str::trim) {
+                Some(k) if !k.is_empty() => k.to_string(),
+                _ => match auth::random_bytes(32) { // 256-bit key, 64 hex chars
+                    Some(rb) => rb.iter().map(|b| format!("{b:02x}")).collect(),
+                    None => return with_status(json!({"error": "no rng"}), 500),
+                },
+            };
+            if auth::env_set("LOCAL_KEY", &new_key).is_err() {
+                return with_status(json!({"error": "cannot write .env"}), 500);
+            }
+            return json_res(json!({"ok": true, "local_key": new_key}));
+        }
+        return with_status(json!({"error": "not found"}), 404);
+    }
 
     if method == Method::GET && path.starts_with("/assets/") {
         let rel = &path["/assets/".len()..];
@@ -231,40 +1197,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         return json_res(json!({"status": "ok", "harness": true, "upstream": cfg.base, "terminal_ws": st.ws_port}));
     }
     if method == Method::GET && path == "/v1/stats" {
-        let (model, base) = {
-            let cfg = st.cfg.lock().expect("cfg lock");
-            (cfg.model.clone(), cfg.base.clone())
-        };
-        let kv_max = sysinfo::kv_max_tokens(&base, &model).await;
-        let mut out = json!({
-            "model": if model.is_empty() { "harness" } else { model.as_str() },
-            "has_vision": false,
-            "agent": {"enabled": true},
-            "system": sysinfo::system_stats(),
-            "gpu": sysinfo::gpu_stats(),
-            "kv": {"used_tokens": st.prompt_tokens.load(Ordering::Relaxed), "max_tokens": kv_max},
-            "queue": {"running": st.active.load(Ordering::Relaxed), "waiting": 0},
-            "terminal_ws": st.ws_port,
-        });
-        // Merge engine-side stats (kv format/capacity, precision, drafter, parking, vision);
-        // keep our own system/gpu/queue collectors.
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(2)).build();
-        if let Ok(client) = client {
-            let url = format!("{}/stats", base.trim_end_matches('/'));
-            if let Ok(res) = client.get(url).send().await {
-                if res.status().is_success() {
-                    if let Ok(up) = res.json::<serde_json::Value>().await {
-                        if let (Some(obj), Some(upobj)) = (out.as_object_mut(), up.as_object()) {
-                            for (k, v) in upobj {
-                                if k == "system" || k == "gpu" || k == "queue" { continue; }
-                                obj.insert(k.clone(), v.clone());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return json_res(out);
+        return json_res(build_stats(st.clone()).await);
     }
     if method == Method::GET && (path == "/v1/upstream" || path == "/v1/models" || path == "/v1/upstream/models") {
         let cfg = {
@@ -272,43 +1205,84 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             Cfg { base: cfg.base.clone(), model: cfg.model.clone(), key: cfg.key.clone() }
         };
         if path == "/v1/upstream" {
+            // The inference backend is server configuration: exposing it to
+            // every session leaks topology; only the admin may read it.
+            if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+                return with_status(json!({"error": "admin only"}), 403);
+            }
             return json_res(json!({"upstream": cfg.base, "model": cfg.model, "key_set": !cfg.key.is_empty()}));
         }
-        let base0 = if path == "/v1/upstream/models" {
+        // Models dropped into the repo's models/ dir are always offered: they
+        // stand in when the upstream does not answer, and merge into the
+        // answer when it does. An explicit ?base= asks about that server
+        // alone, so nothing local is folded in there.
+        let local = localmodels::scan();
+        let (base0, merge_local) = if path == "/v1/upstream/models" {
             match query_param(&parts.uri, "base") {
-                Some(base) if upstream::usable_base(&base) => base,
+                // A caller-supplied base URL makes the server fetch an
+                // arbitrary address (SSRF): admin-only in LIVE mode.
+                Some(_) if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) => {
+                    return with_status(json!({"error": "admin only"}), 403);
+                }
+                Some(base) if upstream::usable_base(&base) => (base, false),
                 Some(_) => return with_status(json!({"error": "bad base url"}), 400),
-                None => cfg.base.clone(),
+                None => (cfg.base.clone(), true),
             }
         } else {
-            cfg.base.clone()
-        };
-        let base = match upstream::resolve(&base0).await {
-            Some(b) => b,
-            None => {
-                return with_status(json!({"error": "no OpenAI-compatible backend found (upstream points at this server)"}), 502)
-            }
+            (cfg.base.clone(), true)
         };
         let key = if path == "/v1/upstream/models" {
             auth_header(&parts.headers).unwrap_or(cfg.key.clone())
         } else {
             cfg.key.clone()
         };
-        let mut req = reqwest_client().get(format!("{base}/models"));
-        if !key.is_empty() {
-            req = req.bearer_auth(key);
+        let (upstream_text, resolve_failed) = match upstream::resolve(&base0).await {
+            None => (None, true),
+            Some(base) => {
+                let mut req = reqwest_client().get(format!("{base}/models"));
+                if !key.is_empty() {
+                    req = req.bearer_auth(key);
+                }
+                (
+                    match req.send().await {
+                        Ok(res) => res.text().await.ok(),
+                        Err(_) => None,
+                    },
+                    false,
+                )
+            }
+        };
+        if let Some(text) = upstream_text.filter(|t| !t.is_empty()) {
+            if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                if let Some(data) = value.get("data").and_then(Value::as_array) {
+                    if merge_local {
+                        return json_res(localmodels::merge(data, local));
+                    }
+                    return json_res(value);
+                }
+            }
+            // Not the shape we expected — pass the upstream body through.
+            return Response::builder()
+                .header("content-type", "application/json")
+                .body(one_shot(text))
+                .expect("static response");
         }
-        return match req.send().await {
-            Ok(res) => match res.text().await {
-                Ok(text) if !text.is_empty() => Response::builder()
-                    .header("content-type", "application/json")
-                    .body(one_shot(text))
-                    .expect("static response"),
-                _ => with_status(json!({"error": "upstream models fetch failed"}), 502),
-            },
-            Err(_) => with_status(json!({"error": "upstream models fetch failed"}), 502),
+        // Upstream unreachable or empty: the models/ dir speaks for itself.
+        if merge_local && !local.is_empty() {
+            return json_res(json!({"object": "list", "data": local}));
         }
+        let msg = if resolve_failed {
+            "no OpenAI-compatible backend found (upstream points at this server)"
+        } else {
+            "upstream models fetch failed"
+        };
+        return with_status(json!({"error": msg}), 502)
     } else if method == Method::POST && path == "/v1/upstream/test" {
+        // Repointing inference (or probing a candidate URL) changes what
+        // every session talks to: admin-only in LIVE mode.
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
         let Some(body) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
         let base = body.get("base").and_then(Value::as_str).unwrap_or("");
         if !upstream::usable_base(base) {
@@ -347,6 +1321,10 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         }
         return json_res(out);
     } else if method == Method::POST && path == "/v1/upstream" {
+        // Same as /v1/upstream/test: the backend is a server-wide setting.
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "admin only"}), 403);
+        }
         let Some(body) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
         let base = body.get("upstream").and_then(Value::as_str).unwrap_or("");
         if !upstream::usable_base(base) {
@@ -373,9 +1351,38 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             save_cfg_file(&cfg.base, &cfg.model);
         }
         return json_res(json!({"ok": true}));
+    } else if method == Method::POST && path == "/v1/media" {
+        return media_process(&parts.uri, body).await;
     } else if method == Method::POST && path == "/v1/agent" {
         let Some(body) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
-        return agent::run(st, body).await;
+        return agent::run(st, body, session.as_ref(), caller_token.as_deref()).await;
+    } else if method == Method::POST && path == "/v1/agent/snapshot" {
+        // workspace tree for the sidebar chat's checkpoint stack
+        let Some(body) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        // Checkpoints read/write the host filesystem: admin-only, like the
+        // rest of the host surface. Non-admins get their box, not the host.
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "checkpoints are unavailable inside your sandbox"}), 403);
+        }
+        match agent::ws_from_body_gated(&body, session.as_ref(), caller_token.as_deref()).await {
+            Some(ws) if ws.is_dir() => return json_res(agent::snapshot_ws(&ws)),
+            _ => return with_status(json!({"error": "workspace is not a directory"}), 400),
+        }
+    } else if method == Method::POST && path == "/v1/agent/restore" {
+        // undo a checkpoint: put the workspace back to its snapshot
+        let Some(body) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
+        // Checkpoints read/write the host filesystem: admin-only, like the
+        // rest of the host surface. Non-admins get their box, not the host.
+        if live && !session.as_ref().map(|s| s.admin).unwrap_or(false) {
+            return with_status(json!({"error": "checkpoints are unavailable inside your sandbox"}), 403);
+        }
+        match agent::ws_from_body_gated(&body, session.as_ref(), caller_token.as_deref()).await {
+            Some(ws) if ws.is_dir() => {
+                let snap = body.get("snapshot").cloned().unwrap_or(json!({"files": []}));
+                return json_res(agent::restore_ws(&ws, &snap));
+            }
+            _ => return with_status(json!({"error": "workspace is not a directory"}), 400),
+        }
     } else if method == Method::POST && path == "/v1/browser/tool" {
         let Some(args) = read_json(body).await else { return with_status(json!({"error": "bad json"}), 400) };
         return match browser::run(&args).await {
@@ -421,11 +1428,146 @@ fn split_host_port(base: &str) -> (Option<u16>, Option<String>) {
 }
 
 fn reqwest_client() -> reqwest::Client {
-    reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(5)).build().unwrap_or_default()
+    reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(5))
+        // Total cap per request: a half-dead sandboxd (accepts TCP, never
+        // answers) must not pin a proxy task forever — that is how the
+        // 2026-12-20 freeze happened. Streaming inference has its own
+        // client (upstream.rs) and is NOT affected by this cap.
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .unwrap_or_default()
+}
+
+/// Paths that belong to tools/sandboxd.py (drive/filesystem + sandbox APIs)
+/// and should be proxied there instead of handled by the harness itself.
+fn is_sandboxd_path(path: &str) -> bool {
+    path.starts_with("/v1/drive")
+        || path.starts_with("/v1/fs/")
+        || path.starts_with("/v1/preview/")
+        || path.starts_with("/p/")
+        || path == "/v1/pool"
+        || path.starts_with("/v1/pool/")
+        || path.starts_with("/v1/sandboxes")
+        || path.starts_with("/v1/ui-state")
+        || path == "/v1/production"
+        || path == "/v1/live/status"
+}
+
+/// Reverse-proxy a sandboxd API request over loopback. The browser only ever
+/// talks to the harness (same origin); this forwards method, query, the auth /
+/// tenant / key headers, and the body to sandboxd, and streams the response
+/// back. Auth is not re-implemented here: the LIVE gate already required a
+/// session, and sandboxd re-validates the forwarded X-Sophia-Token itself.
+async fn proxy_sandboxd(method: Method, target: String, hdrs: Vec<(&str, String)>, body: Incoming) -> Response<Chan> {
+    use http_body_util::BodyExt;
+    let base = std::env::var("SANDBOXD_URL")
+        .unwrap_or_else(|_| "http://127.0.0.1:8091".to_string());
+    let base = base.trim_end_matches('/');
+    let url = format!("{}{}", base, target);
+    let payload = body.collect().await.ok().map(|b| b.to_bytes());
+    let rmethod = reqwest::Method::from_bytes(method.as_str().as_bytes())
+        .unwrap_or(reqwest::Method::GET);
+    let mut req = reqwest_client().request(rmethod, &url);
+    for (name, value) in &hdrs {
+        req = req.header(*name, value.clone());
+    }
+    if let Some(bytes) = payload {
+        req = req.body(bytes);
+    }
+    match req.send().await {
+        Ok(up) => {
+            // read status + the headers we forward before consuming the body
+            let status = up.status().as_u16();
+            let ct = up.headers().get("content-type").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let cd = up.headers().get("content-disposition").and_then(|v| v.to_str().ok()).map(str::to_string);
+            // Security headers must survive the proxy hop: the sandbox CSP
+            // keeps tenant HTML in an opaque origin even through this hop.
+            let csp = up.headers().get("content-security-policy").and_then(|v| v.to_str().ok()).map(str::to_string);
+            let bytes = up.bytes().await.unwrap_or_default();
+            let mut builder = Response::builder().status(status);
+            if let Some(ct) = ct {
+                builder = builder.header(header::CONTENT_TYPE, ct);
+            }
+            if let Some(cd) = cd {
+                builder = builder.header(header::CONTENT_DISPOSITION, cd);
+            }
+            if let Some(csp) = csp {
+                builder = builder.header("content-security-policy", csp);
+            }
+            builder
+                .header(header::CONTENT_LENGTH, bytes.len())
+                .body(body::from_bytes(bytes))
+                .expect("proxy response")
+        }
+        Err(_) => with_status(json!({"error": "sandboxd unreachable"}), 502),
+    }
+}
+
+
+mod preread {
+    use std::io;
+    use std::task::{Context, Poll};
+    use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+
+    /// A TcpStream whose leading bytes (a peeked request head) are replayed
+    /// before delegating to the socket.
+    pub struct PreRead {
+        buf: Vec<u8>,
+        pos: usize,
+        inner: tokio::net::TcpStream,
+    }
+
+    impl PreRead {
+        pub fn new(buf: Vec<u8>, inner: tokio::net::TcpStream) -> Self {
+            Self { buf, pos: 0, inner }
+        }
+    }
+
+    impl AsyncRead for PreRead {
+        fn poll_read(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &mut ReadBuf<'_>,
+        ) -> Poll<io::Result<()>> {
+            let this = &mut *self;
+            if this.pos < this.buf.len() {
+                let n = (this.buf.len() - this.pos).min(buf.remaining());
+                buf.put_slice(&this.buf[this.pos..this.pos + n]);
+                this.pos += n;
+                return Poll::Ready(Ok(()));
+            }
+            tokio::io::AsyncRead::poll_read(std::pin::Pin::new(&mut this.inner), cx, buf)
+        }
+    }
+
+    impl AsyncWrite for PreRead {
+        fn poll_write(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<io::Result<usize>> {
+            tokio::io::AsyncWrite::poll_write(std::pin::Pin::new(&mut self.inner), cx, buf)
+        }
+        fn poll_flush(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            tokio::io::AsyncWrite::poll_flush(std::pin::Pin::new(&mut self.inner), cx)
+        }
+        fn poll_shutdown(
+            mut self: std::pin::Pin<&mut Self>,
+            cx: &mut Context<'_>,
+        ) -> Poll<io::Result<()>> {
+            tokio::io::AsyncWrite::poll_shutdown(std::pin::Pin::new(&mut self.inner), cx)
+        }
+    }
 }
 
 struct Svc {
     st: Shared,
+    /// peer address of the connection — feeds the local/external gate
+    peer: Option<SocketAddr>,
 }
 
 impl hyper::service::Service<Request<Incoming>> for Svc {
@@ -435,34 +1577,182 @@ impl hyper::service::Service<Request<Incoming>> for Svc {
 
     fn call(&self, req: Request<Incoming>) -> Self::Future {
         let st = self.st.clone();
+        let mut req = req;
+        if let Some(peer) = self.peer {
+            req.extensions_mut().insert(peer);
+        }
+        let origin = req
+            .headers()
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
         Box::pin(async move {
             // Browser clients on other machines talk to this harness directly
             // (Models dialog Test/Fetch), so every response carries CORS and
             // preflights are answered here.
+            if req.method() == Method::GET && req.uri().path() == "/ws/stats" {
+                let upgrading = req
+                    .headers()
+                    .get(header::UPGRADE)
+                    .is_some()
+                    && req
+                        .headers()
+                        .get(header::CONNECTION)
+                        .and_then(|v| v.to_str().ok())
+                        .map(|s| s.to_ascii_lowercase().contains("upgrade"))
+                        .unwrap_or(false);
+                if upgrading {
+                    // Same gate as route(): local peers pass; everyone else
+                    // needs a silverqueen.pro Origin (browsers always send one
+                    // on WS handshakes), the access key, or a session token.
+                    let peer: Option<SocketAddr> = req.extensions().get::<SocketAddr>().copied();
+                    let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
+                    let local = peer.map(|p| p.ip().is_loopback()).unwrap_or(false) && host_header_is_loopback(host);
+                    let key_ok = auth::access_key_ok(&req.headers(), &req.uri());
+                    let origin_ok = auth::origin_allowed(&req.headers());
+                    let token_ok = auth::token_from_query(&req.uri()).map(|t| st.auth.verify(&t).is_some()).unwrap_or(false);
+                    if !local && !key_ok && !origin_ok && !token_ok {
+                        let mut resp = Response::new(body::from_bytes(Bytes::new()));
+                        *resp.status_mut() = hyper::StatusCode::UNAUTHORIZED;
+                        return Ok(resp);
+                    }
+                    let up = hyper::upgrade::on(req);
+                    let mut resp = Response::new(body::from_bytes(Bytes::new()));
+                    *resp.status_mut() = hyper::StatusCode::SWITCHING_PROTOCOLS;
+                    resp.headers_mut()
+                        .insert(header::UPGRADE, hyper::header::HeaderValue::from_static("websocket"));
+                    resp.headers_mut()
+                        .insert(header::CONNECTION, hyper::header::HeaderValue::from_static("Upgrade"));
+                    let st2 = st.clone();
+                    tokio::spawn(async move {
+                        if let Ok(socket) = up.await {
+                            stats_ws(st2, socket).await;
+                        }
+                    });
+                    return Ok(resp);
+                }
+            }
             if req.method() == Method::OPTIONS {
                 let mut resp = Response::new(body::from_bytes(Bytes::new()));
                 *resp.status_mut() = hyper::StatusCode::NO_CONTENT;
-                cors_headers(&mut resp);
+                cors_headers(&mut resp, origin.as_deref());
                 return Ok(resp);
             }
+            let want_br = req
+                .headers()
+                .get(header::ACCEPT_ENCODING)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| {
+                    v.split(',').any(|part| {
+                        let (name, params) = part.split_once(';').unwrap_or((part, ""));
+                        name.trim().eq_ignore_ascii_case("br") && !params.contains("q=0")
+                    })
+                })
+                .unwrap_or(false);
+            let method = req.method().clone();
             let mut resp = route(req, st).await;
-            cors_headers(&mut resp);
-            Ok(resp)
+            cors_headers(&mut resp, origin.as_deref());
+            Ok(maybe_brotli(resp, want_br, method))
         })
     }
 }
 
-fn cors_headers(resp: &mut Response<Chan>) {
+/// Brotli-compress complete, compressible responses by default. Skips: no `br`
+/// in Accept-Encoding, HEAD, 1xx/204/304, already-encoded bodies, streamed
+/// bodies, payloads under 512 bytes, and anything that doesn't get smaller.
+/// SOPHIA_COMPRESS=0 turns the whole thing off.
+fn maybe_brotli(resp: Response<Chan>, want_br: bool, method: Method) -> Response<Chan> {
+    if !want_br || method == Method::HEAD {
+        return resp;
+    }
+    if std::env::var("SOPHIA_COMPRESS").map(|v| v == "0").unwrap_or(false) {
+        return resp;
+    }
+    let code = resp.status().as_u16();
+    if (100..200).contains(&code) || code == 204 || code == 304 {
+        return resp;
+    }
+    if resp.headers().contains_key(header::CONTENT_ENCODING) {
+        return resp;
+    }
+    let compressible = resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .map(|ct| {
+            let ct = ct.split(';').next().unwrap_or("").trim();
+            ct.starts_with("text/")
+                || ct.ends_with("+json")
+                || ct.ends_with("+xml")
+                || matches!(
+                    ct,
+                    "application/json"
+                        | "application/javascript"
+                        | "application/xml"
+                        | "application/x-www-form-urlencoded"
+                        | "image/svg+xml"
+                )
+        })
+        .unwrap_or(false);
+    if !compressible {
+        return resp;
+    }
+    let Some(orig) = resp.body().orig_bytes() else { return resp };
+    if orig.len() < 512 {
+        return resp;
+    }
+    let mut enc = brotli::CompressorWriter::new(Vec::new(), 4096, 5, 22);
+    if enc.write_all(orig).is_err() {
+        return resp;
+    }
+    let _ = enc.flush();
+    let compressed = enc.into_inner();
+    let clen = compressed.len();
+    if clen >= orig.len() {
+        return resp;
+    }
+    let mut out = Response::builder()
+        .status(resp.status())
+        .body(body::from_bytes(Bytes::from(compressed)))
+        .expect("compressed response");
+    for (k, v) in resp.headers().iter() {
+        if k == header::CONTENT_LENGTH {
+            continue;
+        }
+        out.headers_mut().insert(k.clone(), v.clone());
+    }
+    out.headers_mut().insert(header::CONTENT_ENCODING, header::HeaderValue::from_static("br"));
+    out.headers_mut().insert(header::VARY, header::HeaderValue::from_static("accept-encoding"));
+    out.headers_mut().insert(header::CONTENT_LENGTH, header::HeaderValue::from(clen));
+    out
+}
+
+fn cors_headers(resp: &mut Response<Chan>, origin: Option<&str>) {
     let h = resp.headers_mut();
-    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*".parse().expect("static header"));
     h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, PUT, DELETE, OPTIONS".parse().expect("static header"));
-    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type, authorization".parse().expect("static header"));
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type, authorization, x-sophia-token, x-sophia-local-key, x-sophia-tenant, x-sophia-access-key".parse().expect("static header"));
+    // Echo the Origin only for loopback dev and silverqueen.pro pages; every
+    // other origin gets no ACAO header at all, so cross-origin scripts from
+    // random websites cannot read responses.
+    if let Some(origin) = origin.filter(|o| auth::cors_origin_allowed(o)) {
+        if let Ok(v) = header::HeaderValue::from_str(origin) {
+            h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
+            h.insert(header::VARY, header::HeaderValue::from_static("origin"));
+        }
+    }
 }
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some(args) = parse_args(&argv) else { return Ok(()) };
+
+    // Exposed beyond loopback → registered sessions (or the access key) are
+    // mandatory even if .env says LIVE=false.
+    if !bind_is_loopback(&args.host) {
+        auth::force_live();
+        eprintln!("[harness] non-loopback bind {}: live mode forced — registered sessions or the access key are required", args.host);
+    }
 
     let (file_base, file_model) = load_cfg_file();
     let base = if !file_base.is_empty() {
@@ -479,6 +1769,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let st = Arc::new(State {
         workspace: std::sync::Mutex::new(None),
+        auth: Arc::new(auth::Auth::default()),
+        invites: Arc::new(invites::InviteStore::new()),
         ws_port: terminal::ws_port(args.port),
         cfg: Mutex::new(Cfg { base, model, key: String::new() }),
         active: AtomicI64::new(0),
@@ -486,6 +1778,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         own_ips: own_ips(),
         port: args.port,
     });
+    st.auth.load_sessions(); // survive restarts: reload persisted sessions
     let upstream = st.cfg.lock().expect("cfg lock").base.clone();
     eprintln!("[harness] serving on {}:{}, upstream {upstream}", args.host, args.port);
     tokio::spawn(terminal::serve(st.clone(), terminal::ws_port(args.port)));
@@ -494,11 +1787,77 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port)).await?;
     let builder = hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new());
     loop {
-        let (stream, _) = listener.accept().await?;
-        let svc = Svc { st: st.clone() };
+        let (mut stream, peer_addr) = listener.accept().await?;
+        // Peek the request head so WebSocket upgrades are caught before hyper
+        // sees them (tungstenite needs the raw handshake bytes).
+        let mut head: Vec<u8> = Vec::with_capacity(256);
+        let mut tmp = [0u8; 1024];
+        loop {
+            let n = stream.read(&mut tmp).await?;
+            if n == 0 {
+                break;
+            }
+            head.extend_from_slice(&tmp[..n]);
+            if head.windows(4).any(|w| w == b"\r\n\r\n") || head.len() >= 8192 {
+                break;
+            }
+        }
+        let is_ws = match head.windows(4).position(|w| w == b"\r\n\r\n") {
+            Some(p) => {
+                let text = String::from_utf8_lossy(&head[..p + 4]).to_ascii_lowercase();
+                text.starts_with("get /ws/stats") && text.contains("upgrade: websocket")
+            }
+            None => false,
+        };
+        if is_ws {
+            // Same gate as route(): local peers pass; everyone else needs a
+            // silverqueen.pro Origin (browsers always send one on WS
+            // handshakes), the access key, or a session token.
+            let head_l = String::from_utf8_lossy(&head).to_ascii_lowercase();
+            let host = head_header(&head_l, "host").unwrap_or_default();
+            let local = peer_addr.ip().is_loopback() && host_header_is_loopback(&host);
+            let key_ok = {
+                let expected = auth::current_env().access_key;
+                let presented = head_query(&head_l)
+                    .into_iter()
+                    .find(|(k, _)| k == "access_key")
+                    .map(|(_, v)| v)
+                    .or_else(|| head_header(&head_l, "x-sophia-access-key"));
+                auth::access_key_matches(&expected, presented)
+            };
+            let origin_ok = head_header(&head_l, "origin").map(|o| auth::origin_url_ok(&o)).unwrap_or(false)
+                || head_header(&head_l, "referer").map(|r| auth::origin_url_ok(&r)).unwrap_or(false);
+            let token_ok = head_query(&head_l)
+                .into_iter()
+                .find(|(k, _)| k == "token")
+                .and_then(|(_, v)| st.auth.verify(&v))
+                .is_some();
+            if !local && !key_ok && !origin_ok && !token_ok {
+                let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+                continue;
+            }
+            let st2 = st.clone();
+            tokio::spawn(async move {
+                let pr = preread::PreRead::new(head, stream);
+                if let Ok(mut ws) = tokio_tungstenite::accept_async(pr).await {
+                    use futures_util::SinkExt;
+                    use tokio_tungstenite::tungstenite::Message;
+                    loop {
+                        let stats = build_stats(st2.clone()).await;
+                        if ws.send(Message::Text(stats.to_string().into())).await.is_err() {
+                            break;
+                        }
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    }
+                }
+            });
+            continue;
+        }
+        let svc = Svc { st: st.clone(), peer: Some(peer_addr) };
         let builder = builder.clone();
+        let pr = preread::PreRead::new(head, stream);
         tokio::spawn(async move {
-            let _ = builder.serve_connection(TokioIo::new(stream), svc).await;
+            let _ = builder.serve_connection(TokioIo::new(pr), svc).await;
         });
     }
 }

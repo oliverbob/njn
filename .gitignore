@@ -6,7 +6,15 @@
 /qwen4-engine/profiles/
 /tmp/
 
+# secrets / machine-local env (template is .env.example)
+/.env
+# tunnel credentials (template is tunnel.example.toml)
+/tunnel.toml
+
 # local infra state (drive/ keeps docs + scripts; runtime state stays out)
+/drive/www/
+/drive/invites.json
+/drive/production/
 /engines/seppia/build/
 /drive/incus/
 /drive/docker/bin/

@@ -99,11 +99,31 @@ member: the HTTPS edge proxy. `cargo run -p auto-https-proxy -- <config.toml>`.
 - Tests: `cargo test -p auto-https-proxy`.
 
 Not wired into `run.sh`: it is an optional public-exposure edge. The sophia
-server's actual public exposure is the **gntl/frp tunnel system** —
+server's actual public exposure is the **tunnel system** —
 `sophia.silverqueen.pro` → the harness's listen port (currently `127.0.0.1:2020`;
-`run.sh` defaults to `8003`, so keep the gntl entry and `run.sh` in sync). The
-tunnel is configured and managed in the gntl webadmin
-(`~/Documents/gntl/configs`) — that is the single source of truth for the
-exposure. This edge's own WebSocket tunnel (`tunnel_agent`) is therefore *not*
-the sophia exposure path; keep it for other edge use cases, and do not run both
-paths for the same service.
+`run.sh` defaults to `8003`, so keep the entry and `run.sh` in sync).
+
+## Tunnel stack (replacing frp)
+
+The frp pair (frps on silverqueen.pro, gntl-managed frpc) is being replaced by
+our own Rust implementation, **goldtnl** — "like http (caddy) and tunnel (frp)
+in one":
+
+- **`gntl-server`** (`rust/sophia-frps` here; canonical home
+  `~/repo/goldtnl`, github.com/oliverbob/goldtnl): TLS + yamux + control channel
+  + vhost routing.
+- **`gntl-tunnel`** (`rust/sophia-tunnel` here, same source in goldtnl as
+  `client/`): login, proxy registration, work connections, admin dashboard
+  (`http://127.0.0.1:4041`).
+
+Wire format, handshake and crypto are documented in
+`rust/sophia-frps/PROTOCOL.md` (mirrored in goldtnl as `server/PROTOCOL.md`).
+Both binaries are built here (`cargo build -p sophia-frps -p sophia-tunnel`)
+and in goldtnl (`cargo build --release`); the goldtnl pair is the long-term
+home, this tree keeps the working copies until cutover.
+
+Status (2026-12-20): end-to-end verified on isolated ports locally and on
+162.35.101.26 (server on 7001/7002, loopback-only, fresh token; production
+frps/Caddy untouched). Cutover of public traffic (Caddy vhost forwarding +
+retiring frpc/frps for sophia) is pending an explicit go-ahead — do not flip
+it without one.

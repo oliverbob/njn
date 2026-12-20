@@ -31,6 +31,16 @@ ROOT="$PWD"
 ENG="$ROOT/qwen4-engine"
 SERVE="$ENG/scripts/fullvram_serve.sh"
 
+# .env — LIVE=true switches the harness into sandboxed serving mode: every
+# user must log in, each gets a private production container (their Cloud
+# drive), Local stays owner-only behind LOCAL_KEY. Sourced here so this
+# script, the harness binary and sandboxd all see the same knobs.
+if [ -f "$ROOT/.env" ]; then
+  set -a
+  . "$ROOT/.env"
+  set +a
+fi
+
 # NVIDIA GPU present (driver tool installed AND working)? Everything CUDA below
 # gates on this; machines without one take the harness-mode path.
 have_nvidia() { command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; }
@@ -158,11 +168,91 @@ stop_proxy() {
     fi
 }
 
+# LIVE mode: keep the sandbox allocator (per-user production containers) up.
+# It validates session tokens against the harness on $PORT, so start it only
+# where the harness serves (harness mode), and point it there explicitly.
+ensure_sandboxd() {
+    [ "${LIVE:-}" = "true" ] || return 0
+    command -v python3 >/dev/null 2>&1 || {
+        echo "[run] LIVE=true but python3 is missing — sandboxd not started" >&2
+        return 0
+    }
+    ensure_dockerd
+    ensure_local_container
+    if [ -f drive/sandboxd.pid ] && kill -0 "$(cat drive/sandboxd.pid)" 2>/dev/null; then
+        return 0
+    fi
+    mkdir -p drive
+    # session tokens are issued/verified by the RUST HARNESS (--proxy port),
+    # not by the engine on $PORT — fall back to $PORT only without a proxy
+    SOPHIA_AUTH_URL="${SOPHIA_AUTH_URL:-http://127.0.0.1:${PROXY_PORT:-$PORT}}" \
+        nohup python3 "$ROOT/tools/sandboxd.py" >> "$ROOT/drive/sandboxd.log" 2>&1 &
+    echo $! > drive/sandboxd.pid
+    echo "[run] sandboxd: per-user production sandboxes on :${SANDBOX_PORT:-8091} (pid $(cat drive/sandboxd.pid), log drive/sandboxd.log)"
+}
+
+# LIVE mode: the production docker daemon must be up before sandboxd can
+# allocate containers. boot.sh is mount-aware (data drive first, so dockerd
+# never lands on the boot disk) and idempotent. Containers are created with
+# --restart unless-stopped, so they survive daemon and machine restarts.
+ensure_dockerd() {
+    [ "${LIVE:-}" = "true" ] || return 0
+    local sock="$ROOT/drive/docker/runtime/production/docker.sock"
+    if [ -S "$sock" ] && DOCKER_HOST="unix://$sock" "$ROOT/drive/docker/bin/docker" info >/dev/null 2>&1; then
+        return 0
+    fi
+    echo "[run] production docker daemon down — starting via drive/docker/boot.sh"
+    "$ROOT/drive/docker/boot.sh" production \
+        || echo "[run] WARNING: dockerd did not come up; sandbox ops will fail" >&2
+}
+
+# The Local drive is backed by one dedicated `ubuntu` container (the owner's
+# box): its rootfs is what the Local tab browses, and the repo's drive/local
+# is bind-mounted inside it as /workspace so host and container share that
+# tree. Created idempotently — a fresh install boots with the Local drive
+# already backed. sandboxd falls back to the plain directory when the
+# container is not running.
+docker_prod() {
+    DOCKER_HOST="unix://$ROOT/drive/docker/runtime/production/docker.sock" \
+        "$ROOT/drive/docker/bin/docker" "$@"
+}
+
+ensure_local_container() {
+    local sock="$ROOT/drive/docker/runtime/production/docker.sock"
+    if [ ! -S "$sock" ]; then
+        echo "[run] local ubuntu container: production docker daemon down — skipping" >&2
+        return 0
+    fi
+    if ! docker_prod inspect ubuntu >/dev/null 2>&1; then
+        if ! docker_prod image inspect ubuntu:24.04 >/dev/null 2>&1; then
+            docker_prod pull ubuntu:24.04 >/dev/null 2>&1 || {
+                echo "[run] WARNING: ubuntu:24.04 pull failed; local container not created" >&2
+                return 0
+            }
+        fi
+        if docker_prod run -d --name ubuntu --restart unless-stopped \
+                -v "$ROOT/drive/local:/workspace" ubuntu:24.04 sleep infinity >/dev/null; then
+            echo "[run] local container: ubuntu created (drive/local -> /workspace)"
+        else
+            echo "[run] WARNING: could not create the ubuntu local container" >&2
+        fi
+        return 0
+    fi
+    if [ "$(docker_prod inspect -f '{{.State.Running}}' ubuntu 2>/dev/null)" != "true" ]; then
+        docker_prod start ubuntu >/dev/null 2>&1 && echo "[run] local container: ubuntu started"
+    fi
+}
+
 # `run.sh stop` — self-contained: tear down the proxy and whatever serves the
 # public port (engine, agentd, or harness). Does not depend on the engine tree
 # being present, so it works on client-only machines too.
 stop_stack() {
     stop_proxy
+    if [ "${LIVE:-}" = "true" ] && [ -f drive/sandboxd.pid ]; then
+        kill "$(cat drive/sandboxd.pid)" 2>/dev/null || true
+        rm -f drive/sandboxd.pid
+        echo "[run] sandboxd stopped"
+    fi
     local pids p
     pids=$(port_pids "$PORT")
     # also the engine's internal backend port when the full GPU stack is up
@@ -235,6 +325,47 @@ install_cmd() {
     echo "[install] harness proxies to: \${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1} (override to point at any OpenAI-compatible server)"
 }
 
+# Ensure the Rust client (sophia-rs) and the Rust harness proxy are built and
+# installed so the Rust track is available from a shell after this script
+# runs. The C++ client is retired: rust/ is the only implementation.
+# First run on a fresh machine auto-provisions: bootstraps rustup when no
+# Rust toolchain exists (opt out: --no-install / SOPHIA_AUTOINSTALL=0), then
+# builds and installs both binaries into ~/.local/bin.
+ensure_rust_cli() {
+  if command -v sophia-rs >/dev/null 2>&1 && command -v sophia-harness >/dev/null 2>&1; then
+    return 0
+  fi
+  command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
+  if ! command -v cargo >/dev/null 2>&1; then
+    if [ "${SOPHIA_AUTOINSTALL:-1}" != 1 ]; then
+      echo "[run] NOTE: cargo not found — skipping Rust client install (--no-install set)"
+      return 0
+    fi
+    if ! command -v curl >/dev/null 2>&1; then
+      echo "[run] WARNING: cargo not found and curl missing — cannot bootstrap rustup; skipping Rust client install" >&2
+      return 0
+    fi
+    echo "[run] first run: no Rust toolchain found — installing rustup (minimal profile)..."
+    if ! curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable; then
+      echo "[run] WARNING: rustup bootstrap failed — skipping Rust client install" >&2
+      return 0
+    fi
+    export PATH="$HOME/.cargo/bin:$PATH"
+  fi
+  echo "[run] building Rust clients (first build can take a few minutes)..."
+  if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness); then
+    echo "[run] WARNING: Rust client build failed" >&2
+    return 0
+  fi
+  mkdir -p "$HOME/.local/bin"
+  cp -f rust/target/release/sophia-rs "$HOME/.local/bin/sophia-rs"
+  cp -f rust/target/release/sophia-harness "$HOME/.local/bin/sophia-harness"
+  if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
+    ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null
+  fi
+  echo "[run] installed sophia-rs + sophia-harness (Rust clients) into ~/.local/bin"
+}
+
 CMD="${1:-start}"
 STATS_MODE=0
 case "$CMD" in
@@ -269,8 +400,43 @@ case "$CMD" in
   restart)
     stop_stack
     ;;
+  tui)
+    # Terminal UI against this repo's server: build the clients if needed,
+    # make sure something serves $PORT (a harness can start here; a GPU
+    # engine must already be up), then hand the terminal to sophia-rs.
+    ensure_rust_cli
+    SR=""
+    for cand in "$(command -v sophia-rs 2>/dev/null)" "$HOME/.local/bin/sophia-rs" "$ROOT/rust/target/release/sophia-rs"; do
+      if [ -n "$cand" ] && [ -x "$cand" ]; then SR="$cand"; break; fi
+    done
+    [ -n "$SR" ] || { echo "run.sh: ERROR: sophia-rs not built — run './run.sh install --with-rustup'" >&2; exit 1; }
+    if [ -z "$(port_pids "$PORT")" ]; then
+      if [ -f "$ROOT/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" ] && have_nvidia; then
+        echo "run.sh: :$PORT is free but this machine serves the GPU engine — start it first: ./run.sh start" >&2
+        exit 1
+      fi
+      HB=""
+      for cand in "$(command -v sophia-harness 2>/dev/null)" "$HOME/.local/bin/sophia-harness" "$ROOT/rust/target/release/sophia-harness"; do
+        if [ -n "$cand" ] && [ -x "$cand" ]; then HB="$cand"; break; fi
+      done
+      [ -n "$HB" ] || { echo "run.sh: ERROR: sophia-harness not built — run './run.sh install'" >&2; exit 1; }
+      echo "[run] nothing on :$PORT — starting harness in background (log: logs/harness.tui.log)"
+      mkdir -p logs
+      export NJN_WEB_DIR="$ROOT/web"
+      nohup "$HB" --host 127.0.0.1 --port "$PORT" \
+        --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}" \
+        > logs/harness.tui.log 2>&1 &
+      echo $! > logs/harness.tui.pid
+      for _ in $(seq 1 10); do
+        [ -n "$(port_pids "$PORT")" ] && break
+        sleep 1
+      done
+    fi
+    export SOPHIA_URL="http://127.0.0.1:${PORT}"
+    exec "$SR"
+    ;;
   -h|--help|help)
-    echo "usage: ./run.sh [--seppia] [--proxy N] [install|start|stats|stop|restart]   (tunables live in the settings block below)"
+    echo "usage: ./run.sh [--seppia] [--proxy N] [install|start|stats|stop|restart|tui]   (tunables live in the settings block below)"
     echo "  install = provision this machine explicitly (build + install sophia-rs/"
     echo "            sophia-harness into ~/.local/bin; --with-rustup bootstraps Rust)."
     echo "            Usually unneeded: the first plain run auto-provisions the same"
@@ -281,6 +447,9 @@ case "$CMD" in
     echo "  --proxy N = front the engine with the Rust harness proxy on 0.0.0.0:N,"
     echo "             forwarding to 127.0.0.1:$PORT/v1 (pid in logs/proxy.pid;"
     echo "             stop/restart tear it down; log in logs/proxy.N.log)"
+    echo "  tui = launch the sophia-rs terminal UI against :$PORT — auto-starts the"
+    echo "        harness here when nothing serves the port; its model list is the"
+    echo "        upstream's plus everything in models/"
     echo "  SLOTS=N  = N concurrent connections on one VRAM-resident model (default 4 = multi-user"
     echo "             chat, ~8K ctx per connection at CTX=32768; SLOTS=1 for single-session"
     echo "             long-context; qwen4-engine: --parallel N; seppia: --max-batch N on v0.8.0+;"
@@ -345,7 +514,7 @@ export PORT
 
 # Bind address (used by the harness fallback below; the engine itself binds
 # 127.0.0.1 via fullvram_serve.sh).
-HOST="${HOST:-0.0.0.0}"
+HOST="${HOST:-127.0.0.1}"  # loopback: the tunnel (and nothing else) reaches the harness
 
 # Engine tuning passes through as environment to fullvram_serve.sh:
 # KVFLAGS, AIMD, CHAIN, CORPUS, COMBO, SPEC_EXTRA, GGML_CUDA_GRAPH_OPT,
@@ -360,46 +529,6 @@ MODEL="./models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf"
 DRAFTER_LOCAL="$ROOT/models/DFlash2-qwen4.gguf"
 DRAFTER_PATH="${DRAFTER_PATH:-$([ -f "$DRAFTER_LOCAL" ] && echo "$DRAFTER_LOCAL" || echo "${SOPHIA:-$HOME/repo/sophia}/Qwen4-35B-A3B/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf")}"
 
-# Ensure the Rust client (sophia-rs) and the Rust harness proxy are built and
-# installed so the Rust track is available from a shell after this script
-# runs. The C++ client is retired: rust/ is the only implementation.
-# First run on a fresh machine auto-provisions: bootstraps rustup when no
-# Rust toolchain exists (opt out: --no-install / SOPHIA_AUTOINSTALL=0), then
-# builds and installs both binaries into ~/.local/bin.
-ensure_rust_cli() {
-  if command -v sophia-rs >/dev/null 2>&1 && command -v sophia-harness >/dev/null 2>&1; then
-    return 0
-  fi
-  command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
-  if ! command -v cargo >/dev/null 2>&1; then
-    if [ "${SOPHIA_AUTOINSTALL:-1}" != 1 ]; then
-      echo "[run] NOTE: cargo not found — skipping Rust client install (--no-install set)"
-      return 0
-    fi
-    if ! command -v curl >/dev/null 2>&1; then
-      echo "[run] WARNING: cargo not found and curl missing — cannot bootstrap rustup; skipping Rust client install" >&2
-      return 0
-    fi
-    echo "[run] first run: no Rust toolchain found — installing rustup (minimal profile)..."
-    if ! curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable; then
-      echo "[run] WARNING: rustup bootstrap failed — skipping Rust client install" >&2
-      return 0
-    fi
-    export PATH="$HOME/.cargo/bin:$PATH"
-  fi
-  echo "[run] building Rust clients (first build can take a few minutes)..."
-  if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness); then
-    echo "[run] WARNING: Rust client build failed" >&2
-    return 0
-  fi
-  mkdir -p "$HOME/.local/bin"
-  cp -f rust/target/release/sophia-rs "$HOME/.local/bin/sophia-rs"
-  cp -f rust/target/release/sophia-harness "$HOME/.local/bin/sophia-harness"
-  if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
-    ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null
-  fi
-  echo "[run] installed sophia-rs + sophia-harness (Rust clients) into ~/.local/bin"
-}
 ensure_rust_cli
 
 echo "[run] strata stopping disabled — proceeding directly to server start"
@@ -458,9 +587,11 @@ if [ "$NEED_HARNESS" = 1 ]; then
   export NJN_WEB_DIR="$ROOT/web"
   echo "[run] web UI:   http://${HOST}:${PORT}/ (served from $ROOT/web)"
   echo "[run] upstream: ${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1} — override with HARNESS_UPSTREAM=... ./run.sh"
+  echo "[run] TUI:      sophia-rs in another terminal (or ./run.sh tui) — same server, model list = upstream + models/"
   HB_ARGS=(--host "$HOST" --upstream "${HARNESS_UPSTREAM:-http://127.0.0.1:11434/v1}"
            --port "${PORT:-8003}")
   [ -n "${HARNESS_MODEL:-}" ] && HB_ARGS+=(--model "$HARNESS_MODEL")
+  ensure_sandboxd
   exec "$HB" "${HB_ARGS[@]}"
 fi
 # weights present: engine serves on $PORT; optionally front it with the proxy

@@ -13,7 +13,27 @@ directory — no root, no system-wide daemon, no files outside `drive/docker/`.
 | `runtime/` | Socket (`docker.sock`), rootlesskit state, `dockerd.log`, pidfile — `XDG_RUNTIME_DIR` (chmod 700) |
 | `start.sh` | Launches the daemon in the background, waits for the socket |
 | `stop.sh` | Stops the daemon and cleans up child processes |
+| `boot.sh` | Mount-aware boot: verifies the data drive is mounted, then starts the daemon (idempotent) |
+| `install-boot.sh` | Installs a systemd **user** service (+ linger) so the daemon comes up at boot, unattended |
 | `env.sh` | `source` to set `DOCKER_HOST` + `PATH` for this daemon |
+
+## Boot persistence (survives restarts)
+
+The production profile's data root (`production/config.env` → `DATA_ROOT`,
+on the nvme data disk) must be mounted **before** dockerd starts — otherwise
+dockerd would create its data root on the boot disk. `boot.sh` enforces that
+order and fails loudly when the drive is missing (set `DATA_ON_ROOTFS=1` in
+`config.env` only if the data root legitimately lives on the boot filesystem).
+
+```sh
+./install-boot.sh            # once: systemd user service + loginctl enable-linger
+```
+
+After that, every boot: drive mount (fstab/systemd) → dockerd → and all
+containers come back on their own — sandboxd creates them with
+`--restart unless-stopped`, so user sandboxes and production containers are
+relaunched by dockerd with no further action. `run.sh` also calls
+`boot.sh` (via `ensure_dockerd`) before starting sandboxd in LIVE mode.
 
 ## Usage
 

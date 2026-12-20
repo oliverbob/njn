@@ -1,0 +1,32 @@
+# sophia-tunnel configuration template.
+#
+# Copy to tunnel.toml (gitignored) and fill in your values. run.sh starts the
+# tunnel automatically when tunnel.toml exists and --proxy N is used; the
+# --proxy port is passed as --local so the two never drift apart.
+#
+#   server: frps address. "host" defaults to port 7000 (frp's default).
+#   token:  frps auth token (frpc [auth] token).
+#
+# One [[tunnels]] block per exposed service:
+#   subdomain:            public name — https://<subdomain>.<frps domain>
+#   local:                what to expose, "host:port"
+#   name:                 proxy name on frps (default "<subdomain>-http")
+#   key:                  account key (gtnl-...), published as ginto_key
+#                         metadata so the silverqueen.pro edge recognizes it
+#   host_header_rewrite:  optional Host rewrite applied by frps
+#   enabled:              default true
+
+server = "silverqueen.pro:7000"
+token = "REPLACE-ME"
+
+[[tunnels]]
+subdomain = "sophia"
+local = "127.0.0.1:2020"
+# name = "sophia-http"
+# key = "gtnl-REPLACE-ME"
+# host_header_rewrite = "127.0.0.1"
+
+[admin]
+enabled = true
+# ngrok-style dashboard; loopback-only by default
+listen = "127.0.0.1:4041"

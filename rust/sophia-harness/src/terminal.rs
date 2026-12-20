@@ -28,7 +28,9 @@ pub fn ws_port(main_port: u16) -> u16 {
 }
 
 pub async fn serve(st: crate::state::Shared, port: u16) {
-    let listener = match tokio::net::TcpListener::bind(("0.0.0.0", port)).await {
+    // Loopback only: the terminal is a shell on the hosting machine; nothing
+    // off-box should ever reach it (the tunnel carries HTTP on :2020 alone).
+    let listener = match tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
         Ok(l) => l,
         Err(e) => {
             eprintln!("[term] bind {port}: {e}");
@@ -38,12 +40,54 @@ pub async fn serve(st: crate::state::Shared, port: u16) {
     eprintln!("[term] websocket terminal listening on {port}");
     loop {
         let Ok((stream, _peer)) = listener.accept().await else { continue };
-        let st = st.clone();
+        let st2 = st.clone();
         tokio::spawn(async move {
-            match tokio_tungstenite::accept_async(stream).await {
-                Ok(ws) => session(st, ws).await,
-                Err(e) => eprintln!("[term] handshake: {e}"),
-            }
+            // LIVE mode: the terminal is a shell — require a valid session
+            // token (?token=…) before the websocket handshake completes.
+            let ws = if crate::auth::current_env().live {
+                let sth = st2.clone();
+                use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+                match tokio_tungstenite::accept_hdr_async(stream, move |req: &Request, resp: Response| {
+                    let tok = req
+                        .uri()
+                        .query()
+                        .and_then(|q| q.split('&').find_map(|p| p.strip_prefix("token=")))
+                        .unwrap_or("");
+                    if crate::auth::current_env().live {
+                        // The terminal is a shell on the hosting machine: in
+                        // LIVE mode only admin sessions may open one.
+                        let ok = sth
+                            .auth
+                            .verify(tok)
+                            .map(|s| s.admin)
+                            .unwrap_or(false);
+                        if !ok {
+                            return Err(tokio_tungstenite::tungstenite::http::Response::builder()
+                                .status(401)
+                                .body(None)
+                                .expect("static 401"));
+                        }
+                    }
+                    Ok(resp)
+                })
+                .await
+                {
+                    Ok(ws) => ws,
+                    Err(e) => {
+                        eprintln!("[term] handshake rejected: {e}");
+                        return;
+                    }
+                }
+            } else {
+                match tokio_tungstenite::accept_async(stream).await {
+                    Ok(ws) => ws,
+                    Err(e) => {
+                        eprintln!("[term] handshake: {e}");
+                        return;
+                    }
+                }
+            };
+            session(st2, ws).await;
         });
     }
 }

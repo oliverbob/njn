@@ -255,6 +255,86 @@ bash scripts/serve_autorecover.sh run bash scripts/hybrid_window.sh
   `run` exits 0 only after a 1-token completion succeeds. Also `wait [secs]`
   (blocks until healthy) and `status`.
 
+## Live mode — sandboxed multi-user serving
+
+`.env` (gitignored; template `.env.example`) switches the harness into
+**live mode** with `LIVE=true`:
+
+- **Login required.** Every user signs in (`POST /v1/auth/login`, or the UI
+  login screen) before the harness or the sandbox allocator serves anything;
+  sessions are bearer tokens (`X-Sophia-Token`), 12 h, refreshed on use.
+- **Per-user production.** Each logged-in user gets a private container
+  `docker-<random>` (default OS, own IP from the sandbox pool) — that is
+  their **Cloud** drive after login. Containers are labelled with the
+  account; start/stop/exec/logs/remove are tenant-checked, so nobody can
+  reach anyone else's sandbox.
+- **Local is owner-only.** The **Local** drive tab is hidden from everyone
+  but admins (`ADMINS=` in `.env`), and is additionally locked server-side
+  behind `LOCAL_KEY` (send it as `X-Sophia-Local-Key`). Empty `LOCAL_KEY`
+  = locked for everyone.
+- **Rotatable key + 2FA.** The admin **Settings** sheet enrolls a Google
+  Authenticator (TOTP, RFC 6238) and rotates `LOCAL_KEY` with a code —
+  ordinary users have no access to either. Rotation writes `.env` in place.
+
+Accounts live in `.env` as `user:salt:sha1hex` entries. The recommended way
+to create them is the **/live setup console** (`http://<host>:<port>/live`):
+on a fresh system it offers one-shot owner setup (username + password; salt
+and hash are generated automatically), then enforces password + TOTP login
+(Google Authenticator) for **admin** accounts. Non-admin users sign in with
+password only — but 2FA is there if they want it: **Account → 2FA** lets any
+user enroll their own authenticator (QR scan), and their logins then require
+a code. Admins can clear a user's 2FA from the console (*users* list →
+`2fa`). From the console you also: manage
+users, rotate the 256-bit `LOCAL_KEY`, **set/rotate the database role
+passwords** (`sophia_app` / `sophia_owner` — verified against the live
+database before `.env` is touched), and **enable/disable live mode itself**
+(disabled = plain single-user default; enabled = login-gated sandboxed
+serving). Flipping live mode is gated: admin account + enrolled 2FA + a
+**login test** (fresh password+TOTP verification, 15-minute TTL) must all
+pass first, so you can never lock yourself out mid-flip. Once any account
+exists the console is admin-only. CLI equivalent: `python3 tools/acc.py add
+<user>`.
+
+**Registration** — invite codes are **optional by default**: `/register` (and
+the Register tab of the login veil) creates an account without any code.
+Admins can flip *open registration* off in the console (*Registration invites*
+card) to require admin-minted codes — single- or multi-use, `drive/invites.json`
+(gitignored), consumed atomically so two people can't redeem the same code.
+Mint codes from the console and send `/register?code=…` links for tracked
+invites. New accounts are ordinary users: their own production container and
+cloud drive, no admin rights.
+
+`./run.sh` sources `.env` and, in harness mode with `LIVE=true`, keeps
+`tools/sandboxd.py` (the sandbox allocator, port 8091) running; it validates
+tokens against the harness. `LIVE` unset/false = plain single-user mode.
+
+**External access** — when the harness binds anything other than loopback
+(`--host 0.0.0.0`, a LAN IP, or the tunnel), live mode is **forced** even if
+`.env` says `LIVE=false`: functional routes then require either
+
+- a **registered session** (the login flow above), or
+- the **access key** `SOPHIA_ACCESS_KEY` in `.env`, sent as the
+  `X-Sophia-Access-Key` header or `?access_key=` query param — the rotatable
+  machine API for callers outside the logged-in flow. Drive/sandbox APIs and
+  everything under `/v1/admin/*` still require a real session.
+
+Additionally, non-loopback requests must originate from a `silverqueen.pro`
+page (`Origin`/`Referer` under `silverqueen.pro`, e.g. the panel,
+`comchain.silverqueen.pro` and its iframe embed, `sq.silverqueen.pro`) or
+present the access key; loopback (`127.0.0.1`/`::1`) is untouched. The public
+surface stays open: `/health`, `/`, `/live`, `/register`, `/assets/*` and the
+`/p/` capability URLs. **Rotating the key**: set a new `SOPHIA_ACCESS_KEY` in
+`.env` — it is re-read on every request, takes effect immediately, and touches
+nothing else.
+
+**User-drives database.** The durable state behind the cloud drives (users,
+drives, file index, audit, sandbox registry) lives in a self-hosted
+**YugabyteDB** (Apache 2.0, distributed SQL) inside the production docker
+environment — never on a dev machine. Schema, deployment, and ops:
+[`drive/db/`](drive/db/README.md). Point `DATABASE_URL` in `.env` at it;
+empty = feature disabled. Per-user isolation is enforced twice: container
+labels/ownership in sandboxd, and fail-closed RLS policies in the database.
+
 ## Environment (as measured)
 
 - OS: Arch Linux (Omarchy), kernel `7.3.6-17-omarchy`

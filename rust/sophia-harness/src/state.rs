@@ -17,6 +17,10 @@ pub struct Cfg {
 
 pub struct State {
     pub cfg: std::sync::Mutex<Cfg>,
+    /// login sessions + admin settings (LIVE mode); see auth.rs
+    pub auth: Arc<crate::auth::Auth>,
+    /// single-use registration invites; see invites.rs
+    pub invites: Arc<crate::invites::InviteStore>,
     /// current agent workspace; the live terminal spawns shells here
     pub workspace: std::sync::Mutex<Option<std::path::PathBuf>>,
     /// port of the WebSocket terminal listener
