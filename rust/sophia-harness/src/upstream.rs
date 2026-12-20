@@ -41,10 +41,33 @@ fn origin_port(base: &str) -> Option<u16> {
     Some(default)
 }
 
-/// True when `base` points back at this server's listen port.
+/// True when `base` points back at THIS server: same listen port AND a host
+/// that is this machine (loopback or one of our own addresses). Port alone is
+/// not enough — a harness on :8003 must not mistake a remote engine that
+/// happens to also use :8003 for itself (that misroute sent chats to local
+/// ollama and answered "model not found").
 pub fn is_self(base: &str) -> bool {
     let self_port = SELF_PORT.load(std::sync::atomic::Ordering::Relaxed);
-    self_port != 0 && origin_port(base) == Some(self_port)
+    if self_port == 0 || origin_port(base) != Some(self_port) {
+        return false;
+    }
+    host_is_local(base)
+}
+
+/// Is `base`'s host this machine (loopback or one of our own addresses)?
+fn host_is_local(base: &str) -> bool {
+    let rest = base.split_once("://").map(|(_, r)| r).unwrap_or(base);
+    let hostport = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let hostport = hostport.rsplit_once('@').map(|(_, h)| h).unwrap_or(hostport);
+    let host = match hostport.rsplit_once(':') {
+        Some((h, p)) if !p.is_empty() && p.bytes().all(|c| c.is_ascii_digit()) => h,
+        _ => hostport,
+    };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    if matches!(host, "" | "localhost" | "127.0.0.1" | "::1") {
+        return true;
+    }
+    crate::own_ips().iter().any(|ip| ip == host)
 }
 
 /// Ordered OpenAI-compatible endpoints to try when the configured upstream is
