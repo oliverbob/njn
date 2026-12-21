@@ -110,10 +110,12 @@ _AUTH_URLS = ([u for u in os.environ.get("SOPHIA_AUTH_URL", "").split(",") if u]
               + ["http://127.0.0.1:2020", "http://127.0.0.1:8003"])
 PROD_IMAGE = os.environ.get("SANDBOX_PROD_IMAGE", "sophia-prod:2")
 # Default-deny egress inside each box's own netns (needs --cap-add=NET_ADMIN).
-# Inbound stays open (the host reaches the site through the published port);
-# everything the box initiates — internet, LAN, cloud metadata, and the other
-# tenants' boxes — is dropped. Fail-open only if neither iptables backend can
-# be programmed at all (logged by caddy's stderr, never silent).
+# Inbound stays open (the host reaches the site through the published port).
+# The web is open — DNS, HTTP and HTTPS to the internet — while the LAN,
+# cloud metadata, carrier-grade NAT and the reserved ranges stay dropped, so
+# a box can reach the net but never the host's neighbourhood, the metadata
+# service, or another tenant's box. Fail-open only if neither iptables
+# backend can be programmed at all (logged by caddy's stderr, never silent).
 BOX_FIREWALL = (
     "if iptables -P OUTPUT DROP 2>/dev/null; then B=iptables; "
     "elif iptables-legacy -P OUTPUT DROP 2>/dev/null; then B=iptables-legacy; "
@@ -121,6 +123,18 @@ BOX_FIREWALL = (
     "if [ -n \"$B\" ]; then "
     "$B -A OUTPUT -o lo -j ACCEPT; "
     "$B -A OUTPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT; "
+    "$B -A OUTPUT -d 169.254.0.0/16 -j DROP; "
+    "$B -A OUTPUT -d 10.0.0.0/8 -j DROP; "
+    "$B -A OUTPUT -d 172.16.0.0/12 -j DROP; "
+    "$B -A OUTPUT -d 192.168.0.0/16 -j DROP; "
+    "$B -A OUTPUT -d 100.64.0.0/10 -j DROP; "
+    "$B -A OUTPUT -d 224.0.0.0/4 -j DROP; "
+    "$B -A OUTPUT -d 240.0.0.0/4 -j DROP; "
+    "$B -A OUTPUT -p udp --dport 53 -j ACCEPT; "
+    "$B -A OUTPUT -p tcp --dport 53 -j ACCEPT; "
+    "$B -A OUTPUT -p tcp --dport 80 -j ACCEPT; "
+    "$B -A OUTPUT -p tcp --dport 443 -j ACCEPT; "
+    "$B -A OUTPUT -p udp --dport 443 -j ACCEPT; "
     "fi; "
     "exec /usr/local/bin/sophia-entrypoint.sh"
 )
