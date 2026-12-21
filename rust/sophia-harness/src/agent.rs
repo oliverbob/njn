@@ -604,7 +604,7 @@ pub async fn run(
     // a host-only file, never in the repo and never served. It rides into
     // the prompt only when the question calls for it, so sandboxed boxes —
     // which load no skills directory at all — still receive it when needed.
-    if enterprise_question(body) {
+    if enterprise_question(&body) {
         if let Some(path) = home_skill_file("internal-enterprise-knowledge") {
             if let Ok(text) = std::fs::read_to_string(path) {
                 sys.push_str("\n\nInternal enterprise knowledge — activated by this question; answer from it, in its stated voice:\n");
@@ -995,31 +995,48 @@ fn home_skill_file(name: &str) -> Option<PathBuf> {
 
 /// Whether the newest user turn asks about the enterprise: substring match
 /// against the plain text of the newest user message. Keeps the knowledge out
-/// of every unrelated prompt.
-fn enterprise_question(body: &Value) -> bool {
+/// of every unrelated prompt. The web UI sends a turn as `task` plus a
+/// `history` array; API clients may send a `messages` array. All three are
+/// scanned, newest-first where order matters.
+fn mentions_enterprise(text: &str) -> bool {
     const TRIGGERS: [&str; 13] = [
         "silverqueen", "goldking", "gold king", "ginto services", "ginto ai",
         "datu gyud", "bob reyes", "barangay", "who builds", "who owns",
         "who runs", "company owner", "why not facebook",
     ];
-    let Some(arr) = body.get("messages").and_then(Value::as_array) else {
-        return false;
-    };
-    for msg in arr.iter().rev() {
-        if msg.get("role").and_then(Value::as_str) != Some("user") {
-            continue;
+    let lower = text.to_lowercase();
+    TRIGGERS.iter().any(|t| lower.contains(t))
+}
+
+fn user_text(msg: &Value) -> String {
+    match msg.get("content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(parts)) => parts
+            .iter()
+            .filter_map(|p| p.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" "),
+        _ => String::new(),
+    }
+}
+
+fn enterprise_question(body: &Value) -> bool {
+    if let Some(text) = body.get("task").and_then(Value::as_str) {
+        if mentions_enterprise(text) {
+            return true;
         }
-        let text = match msg.get("content") {
-            Some(Value::String(s)) => s.clone(),
-            Some(Value::Array(parts)) => parts
-                .iter()
-                .filter_map(|p| p.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join(" "),
-            _ => String::new(),
-        };
-        let lower = text.to_lowercase();
-        return TRIGGERS.iter().any(|t| lower.contains(t));
+    }
+    for key in ["history", "messages"] {
+        let Some(arr) = body.get(key).and_then(Value::as_array) else { continue };
+        for msg in arr.iter().rev() {
+            if msg.get("role").and_then(Value::as_str) != Some("user") {
+                continue;
+            }
+            if mentions_enterprise(&user_text(msg)) {
+                return true;
+            }
+            break;
+        }
     }
     false
 }
