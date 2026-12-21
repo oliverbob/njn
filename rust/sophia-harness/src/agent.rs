@@ -197,6 +197,34 @@ fn canon(p: &str) -> Option<PathBuf> {
     std::fs::canonicalize(p).ok()
 }
 
+/// The shared key for the member-stats endpoint: env first, then the
+/// key file, so the secret never has to live in a command line or a repo.
+fn stats_key() -> Option<String> {
+    if let Ok(k) = std::env::var("SOPHIA_STATS_KEY") {
+        if !k.trim().is_empty() {
+            return Some(k.trim().to_string());
+        }
+    }
+    let home = std::env::var("HOME").ok()?;
+    let path = std::path::Path::new(&home).join(".config/njn/sophia-stats-key");
+    let k = std::fs::read_to_string(path).ok()?;
+    let k = k.trim().to_string();
+    if k.is_empty() { None } else { Some(k) }
+}
+
+/// A Sophia account name created from a wallet identity is the wallet uuid
+/// without hyphens; put them back to ask for that member's stats.
+fn uuid_from_username(user: &str) -> Option<String> {
+    let u = user.to_ascii_lowercase();
+    if u.len() != 32 || !u.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some(format!(
+        "{}-{}-{}-{}-{}",
+        &u[0..8], &u[8..12], &u[12..16], &u[16..20], &u[20..32]
+    ))
+}
+
 fn tools_schema(sandboxed: bool) -> Value {
     let mut tools = json!([
         {"type": "function", "function": {"name": "list_dir", "description": "List entries of a directory.",
@@ -209,6 +237,8 @@ fn tools_schema(sandboxed: bool) -> Value {
             "parameters": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}}},
         {"type": "function", "function": {"name": "set_workspace", "description": "Change the active workspace directory.",
             "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
+        {"type": "function", "function": {"name": "member_stats", "description": "Read the calling member's OWN limited stats — post count, reactions received, friend count and names, and 7-day activity. No arguments; it always answers for the member in the current session and nothing else. Use it only when the member asks about their own record.",
+            "parameters": {"type": "object", "properties": {}}}},
         {"type": "function", "function": {"name": "browser", "description": "Inspect or drive a headless Chromium browser (CDP). Actions: open {url}, snapshot (page text/links), click {selector}, type {selector,text}, eval {expression}, screenshot (saves a PNG), tabs, agent {op: frames|exec|remember|recall|forget|notes|journal} for the persistent bridge (cross-frame DOM + memory), close.",
             "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["open", "snapshot", "click", "type", "eval", "screenshot", "tabs", "agent", "close"]},
                 "url": {"type": "string"}, "selector": {"type": "string"}, "text": {"type": "string"}, "expression": {"type": "string"},
@@ -246,6 +276,7 @@ async fn run_tool(
     ws: &Path,
     skill_roots: &[PathBuf],
     exec: &Exec,
+    sess: Option<&auth::Session>,
 ) -> ToolResult {
     if name == "set_workspace" {
         let want = want_path(args);
@@ -424,6 +455,37 @@ async fn run_tool(
                     Ok(()) => ToolResult { ok: true, output: format!("wrote {joined}") },
                     Err(e) => ToolResult { ok: false, output: e.to_string() },
                 },
+            }
+        }
+        "member_stats" => {
+            let Some(sess) = sess else {
+                return ToolResult { ok: false, output: "member stats need a signed-in member.".into() };
+            };
+            let Some(uuid) = uuid_from_username(&sess.user) else {
+                return ToolResult {
+                    ok: true,
+                    output: "This account has no linked wallet identity, so there are no member stats for it.".into(),
+                };
+            };
+            let Some(key) = stats_key() else {
+                return ToolResult { ok: false, output: "member stats are not configured on this host.".into() };
+            };
+            let client = match reqwest::Client::builder().timeout(Duration::from_secs(10)).build() {
+                Ok(c) => c,
+                Err(_) => return ToolResult { ok: false, output: "stats client unavailable.".into() },
+            };
+            match client
+                .get(format!("https://sq.silverqueen.pro/user/{uuid}"))
+                .header("X-Sophia-Stats-Key", key)
+                .send()
+                .await
+            {
+                Ok(r) => {
+                    let status = r.status().as_u16();
+                    let body = r.text().await.unwrap_or_default();
+                    ToolResult { ok: status < 400, output: format!("status {status}\n{body}") }
+                }
+                Err(e) => ToolResult { ok: false, output: format!("stats upstream unreachable: {e}") },
             }
         }
         "bash" => {
@@ -657,6 +719,14 @@ pub async fn run(
     }
     let (tx, rx) = mpsc::channel::<Bytes>(64);
     let st = st.clone();
+    // The spawned task outlives the request's borrow of the session, so it
+    // carries its own owned copy.
+    let sess_owned = sess.map(|s| auth::Session {
+        user: s.user.clone(),
+        admin: s.admin,
+        expires: s.expires,
+        api: s.api,
+    });
     tokio::spawn(async move {
         macro_rules! emit {
             ($ev:expr, $data:expr) => {{
@@ -797,7 +867,7 @@ pub async fn run(
                     // stubborn model must not get them executed either
                     ToolResult { ok: false, output: "unavailable in plan mode (read-only)".into() }
                 } else {
-                    run_tool(&name, &args, &workspace, &skill_roots, &exec).await
+                    run_tool(&name, &args, &workspace, &skill_roots, &exec, sess_owned.as_ref()).await
                 };
                 if name == "set_workspace" && tr.ok {
                     workspace = PathBuf::from(&tr.output);
