@@ -97,7 +97,7 @@ details.eng>summary::-webkit-details-marker{display:none}
    instead of sliding underneath (they used to be covered when expanded) */
 :root{--rnw:34px}
 body:not(.rnav-closed){--rnw:64px}
-.bar{display:flex;align-items:center;gap:12px;height:48px;flex:none;padding:0 calc(var(--rnw) + 12px) 0 16px;border-bottom:0;position:relative;z-index:20}
+.bar{display:flex;align-items:center;gap:12px;height:48px;flex:none;padding:0 calc(var(--rnw) + 12px) 0 16px;border-bottom:0;position:sticky;top:0;z-index:20}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 10px;border:1px solid var(--edge);border-radius:6px;background:var(--card);font:11.5px var(--mono);color:var(--ink2)}
 .btn:hover{border-color:var(--edge2);color:var(--ink)}
 .btn.icon{width:32px;padding:0}
@@ -474,7 +474,9 @@ body.rnav-closed .rn-toggle svg{transform:rotate(180deg)}
 #login-veil.hide{display:none}
 /* SilverQueen embed (framed by the wallet composer): no admin chrome, no
    account chip — the member arrived through a handoff, not a login. */
-html.sq-embed header.bar{display:none}
+/* The embed keeps the header: it carries the hamburger that opens the
+   sessions rail, and members reach their history through it. Only the
+   account chip stays out of the framed view. */
 html.sq-embed #userchip{display:none}
 /* mode=chat: conversation history only — the stack-panel dock (sandboxes,
    drive, hosting, workspace chat, terminal) belongs to the full studio,
