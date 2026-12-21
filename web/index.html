@@ -518,6 +518,22 @@ html.sq-mode-chat #rightnav{display:none}
 .um-item:hover{background:var(--card2)}
 .um-item svg{flex:none;opacity:.75}
 .um-sep{height:1px;background:var(--edge);margin:6px 4px}
+/* The Lightpanda search card: a panda-headed result list, in the spirit of
+   the ginto.ai search UI. One card per web_search call. */
+.lp-card{border:1px solid var(--edge);border-radius:10px;background:var(--card);margin:8px 0;overflow:hidden}
+.lp-head{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--edge);font:600 12.5px var(--mono);color:var(--ink2)}
+.lp-panda{font-size:15px;line-height:1}
+.lp-spin{width:11px;height:11px;border:2px solid var(--edge);border-top-color:var(--ink2);border-radius:50%;animation:lp-spin .8s linear infinite}
+@keyframes lp-spin{to{transform:rotate(360deg)}}
+.lp-count{margin-left:auto;border:1px solid var(--edge);border-radius:999px;padding:0 8px;color:var(--ink3)}
+.lp-item{display:flex;flex-direction:column;gap:2px;padding:8px 12px;border-bottom:1px solid var(--edge);text-decoration:none}
+.lp-item:last-child{border-bottom:0}
+.lp-item:hover{background:var(--card2)}
+.lp-t{font:600 13px var(--sans);color:var(--link)}
+.lp-s{font:12px/1.45 var(--sans);color:var(--ink3)}
+.lp-h{font:11px var(--mono);color:var(--ink3)}
+.lp-h{font:11px var(--mono);color:var(--ink3)}
+.lp-empty{padding:10px 12px;font:12px var(--sans);color:var(--ink3)}
 </style>
 <script>try{const t=localStorage.getItem('sophia.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 <script>
@@ -1851,6 +1867,41 @@ document.addEventListener('toggle', (e) => {
     if (el.open) openKeys.add(el.dataset.tkey); else openKeys.delete(el.dataset.tkey);
   }
 }, true);
+function hostOf(link) {
+  try { return new URL(link).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+}
+
+// One web_search call renders as a panda-headed card: spinner and query while
+// it runs, then the result list — title, snippet, host — like ginto.ai's.
+function lpSearchHtml(tool) {
+  let args = {};
+  try { args = JSON.parse(tool.args || '{}'); } catch (e) { args = {}; }
+  const q = args.query ? esc(args.query) : '';
+  const uid = tool.uid || 'lp' + Math.random().toString(36).slice(2, 8);
+  if (tool.ok === null) {
+    return `<div class="lp-card" data-lp="${uid}"><div class="lp-head"><span class="lp-panda">🐼</span>`
+      + `<span class="lp-spin" aria-hidden="true"></span><span class="lp-txt">Searching the web${q ? ' · ' + q : ''}…</span></div></div>`;
+  }
+  let data = null;
+  try { data = JSON.parse(tool.output || ''); } catch (e) { data = null; }
+  const results = (data && Array.isArray(data.results)) ? data.results : [];
+  const engine = data && data.engine ? esc(data.engine) : '';
+  let html = `<div class="lp-card" data-lp="${uid}"><div class="lp-head"><span class="lp-panda">🐼</span>`
+    + `<span class="lp-txt">Web search${engine ? ' · ' + engine : ''}${q ? ' · ' + q : ''}</span>`
+    + `<span class="lp-count">${results.length}</span></div>`;
+  if (results.length === 0) {
+    html += '<div class="lp-empty">No results.</div>';
+  } else {
+    for (const r of results) {
+      html += `<a class="lp-item" href="${esc(r.link || '#')}" target="_blank" rel="noopener noreferrer">`
+        + `<span class="lp-t">${esc(r.title || r.link || '')}</span>`
+        + (r.snippet ? `<span class="lp-s">${esc(r.snippet)}</span>` : '')
+        + `<span class="lp-h">${esc(hostOf(r.link))}</span></a>`;
+    }
+  }
+  return html + '</div>';
+}
+
 function agentCard(m) {
   const ag = (m.agent ||= { turns: [], status: null, workspace: '', roots: [], error: null });
   const wrap = document.createElement('article');
@@ -1872,6 +1923,10 @@ function agentCard(m) {
         const desc = tool.sub.desc || a.description || 'task';
         const acts = (tool.sub.tools || []).map((st) => `${st.ok === null ? '…' : st.ok ? '✓' : '✗'} ${esc(st.name)}`).join('<br>');
         parts.push(`<details class="toolbox" data-tkey="${key}"${ok(key)}><summary><span class="car">›</span>${mark} subagent · ${esc(desc)}</summary><div class="tb-body">${tool.sub.prompt ? `<pre>${esc(tool.sub.prompt.slice(0, 400))}</pre>` : ''}${acts ? `<div class="out">${acts}</div>` : ''}${tool.sub.text ? `<pre class="out">${esc(tool.sub.text.slice(-8000))}</pre>` : ''}${tool.output != null ? `<pre class="out${tool.ok ? '' : ' err'}">${esc(String(tool.output).slice(0, 1600))}</pre>` : ''}</div></details>`);
+        continue;
+      }
+      if (tool.name === 'web_search') {
+        parts.push(lpSearchHtml(tool));
         continue;
       }
       let pretty = tool.args || '';
@@ -2556,10 +2611,22 @@ async function runAgent(s, uiArg) {
       if (obj.name === 'serve_viewer') { let a = {}; try { a = JSON.parse(obj.arguments || '{}'); } catch (e) {} if (ui.serveViewer) { try { ui.serveViewer(a); } catch (e) {} } }
       if (!cur) openTurn();
       cur.tools.push({ name: obj.name || '?', args: obj.arguments || '', id: obj.id || '', ok: null, output: null, sub: obj.name === 'task' ? { desc: '', prompt: '', text: '', tools: [], done: false, ok: null } : null });
+      if (obj.name === 'web_search') {
+        window.__lpSeq = (window.__lpSeq || 0) + 1;
+        cur.tools[cur.tools.length - 1].uid = 'lp' + window.__lpSeq;
+      }
     } else if (event === 'tool_result') {
       if (obj.name === 'browser') ui.browserShot();
       const tool = cur && [...cur.tools].reverse().find((t) => t.ok === null && t.name === obj.name);
       if (tool) { tool.ok = Boolean(obj.ok); tool.output = String(obj.output || ''); }
+      if (tool && tool.name === 'web_search' && tool.uid) {
+        const el = document.querySelector('[data-lp="' + tool.uid + '"]');
+        if (el) {
+          const tmp = document.createElement('div');
+          tmp.innerHTML = lpSearchHtml(tool);
+          if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
+        }
+      }
       if (viaChat) closedTurn = true;
     } else if (['sub_start', 'sub_delta', 'sub_tool_call', 'sub_tool_result', 'sub_done'].includes(event)) {
       const host = cur && [...cur.tools].reverse().find((x) => x.sub && !x.sub.done);
