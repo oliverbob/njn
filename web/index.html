@@ -3659,14 +3659,13 @@ $('btn-send').addEventListener('click', () => {
   submit();
 });
 
-/* ---- voice: talk to Sophia, hear the summary back -----------------------
-   The mic opens a speech-recognition session; finals ride the normal send
-   path, so a spoken message is a message like any other. When a reply
-   lands and the session is live, its one-sentence summary is synthesized
-   by tools/voice (Kokoro) through /v1/speech and played — the summary,
-   never the whole reply, so speech stays a glance and the words stay
-   reading material. */
-const Voice = { listening: false, convo: false, rec: null, interim: '', audio: null, state: 'off', paused: false };
+/* ---- voice: two paths, like the real thing -------------------------------
+   Tap the mic and it dictates: words land in the box and the author stays
+   the author. Hold the mic and it opens a voice session: the sheet takes
+   over, finals send themselves, and replies come back spoken — one summary
+   sentence, never the whole reply. If anything breaks mid-session the
+   session ends and says so; it never listens to a dead microphone. */
+const Voice = { listening: false, convo: false, rec: null, interim: '', audio: null, state: 'off', paused: false, mode: '' };
 const VOICE_TEXT = {
   off: '', prep: 'Preparing the microphone…', listening: 'Listening…',
   paused: 'Paused. Ready when you are.', thinking: 'Thinking…', speaking: 'Speaking…',
@@ -3694,6 +3693,11 @@ function voiceMicState() {
   btn.classList.toggle('listening', Voice.listening);
   btn.classList.toggle('speaking', Boolean(Voice.audio));
   btn.setAttribute('aria-pressed', Voice.listening ? 'true' : 'false');
+  const label = Voice.listening
+    ? (Voice.mode === 'session' ? 'End the voice session' : 'Stop dictation')
+    : 'Dictate — hold for a voice session';
+  btn.title = label;
+  btn.setAttribute('aria-label', label);
 }
 // Empty composer carries the mic; the moment there is text, the arrow takes
 // its place — and a running turn keeps its stop affordance either way.
@@ -3734,30 +3738,55 @@ function voiceStopListening(sendFinal) {
   if (sendFinal) voiceSendFinal();
   else voiceBubble('');
 }
-function voiceStartListening() {
+function voiceStartListening(mode) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { toast('This browser has no speech recognition — try Chrome or Edge.'); return; }
   const rec = new SR();
   rec.continuous = true;
   rec.interimResults = true;
   rec.lang = 'en-US';
+  Voice.mode = mode;
   Voice.listening = true;
-  Voice.convo = true;
+  if (mode === 'session') Voice.convo = true;
   Voice.rec = rec;
   Voice.interim = '';
   let lastFinal = 0;
-  voiceSetState('prep');
-  rec.onstart = () => { if (Voice.listening) voiceSetState('listening'); };
+  if (mode === 'session') voiceSetState('prep');
+  rec.onstart = () => { if (Voice.listening && mode === 'session') voiceSetState('listening'); };
   rec.onresult = (ev) => {
     let interim = '';
     for (let i = ev.resultIndex; i < ev.results.length; i++) {
       const res = ev.results[i];
-      if (res.isFinal) { Voice.interim += (res[0] ? res[0].transcript : '') + ' '; lastFinal = Date.now(); }
-      else interim += res[0] ? res[0].transcript : '';
+      if (res.isFinal) {
+        const said = res[0] && res[0].transcript ? res[0].transcript : '';
+        lastFinal = Date.now();
+        if (mode === 'dictation') {
+          // Words land in the box; the author stays the author.
+          const box = $('inbox');
+          box.value = (box.value ? box.value.replace(/\s+$/, '') + ' ' : '') + said;
+          autoGrow();
+        } else {
+          Voice.interim += said + ' ';
+          // Barge-in: a reply still speaking is not a conversation.
+          if (Voice.state === 'speaking' && Voice.audio) {
+            Voice.audio.pause();
+            Voice.audio = null;
+            voiceSetState('listening');
+          }
+        }
+      } else interim += res[0] && res[0].transcript ? res[0].transcript : '';
     }
-    voiceBubble((Voice.interim + interim).trim());
+    if (mode === 'session') voiceBubble((Voice.interim + interim).trim());
+    else voiceBubble(interim.trim());
   };
   rec.onend = () => {
+    if (mode === 'dictation') {
+      Voice.listening = false;
+      Voice.rec = null;
+      voiceMicState();
+      voiceBubble('');
+      return;
+    }
     if (Voice.paused || !Voice.listening) return;
     // Chrome ends a session on silence: if a final utterance landed and the
     // pause held, send it and keep the session alive for the next one.
@@ -3779,9 +3808,27 @@ function voiceStartListening() {
   };
   try { rec.start(); } catch (e) { /* double start */ }
 }
+let voiceMicTimer = null;
+let voiceMicHeld = false;
+$('btn-mic').addEventListener('pointerdown', () => {
+  voiceMicHeld = false;
+  voiceMicTimer = setTimeout(() => {
+    voiceMicHeld = true;
+    if (!Voice.listening) voiceStartListening('session');
+  }, 550);
+});
+$('btn-mic').addEventListener('pointerup', () => { clearTimeout(voiceMicTimer); });
+$('btn-mic').addEventListener('pointercancel', () => { clearTimeout(voiceMicTimer); voiceMicHeld = false; });
 $('btn-mic').addEventListener('click', () => {
-  if (Voice.listening) { voiceStopListening(true); voiceSetState('off'); }
-  else voiceStartListening();
+  if (voiceMicHeld) { voiceMicHeld = false; return; }
+  if (Voice.listening && Voice.mode === 'session') {
+    voiceStopListening(true);
+    Voice.convo = false;
+    voiceSetState('off');
+    return;
+  }
+  if (Voice.listening && Voice.mode === 'dictation') { voiceStopListening(false); return; }
+  voiceStartListening('dictation');
 });
 $('voice-pause').addEventListener('click', () => {
   if (Voice.state === 'paused') {
