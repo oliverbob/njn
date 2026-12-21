@@ -239,6 +239,8 @@ fn tools_schema(sandboxed: bool) -> Value {
             "parameters": {"type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}},
         {"type": "function", "function": {"name": "member_stats", "description": "Read the calling member's OWN limited stats — post count, reactions received, friend count and names, and 7-day activity. No arguments; it always answers for the member in the current session and nothing else. Use it only when the member asks about their own record.",
             "parameters": {"type": "object", "properties": {}}}},
+        {"type": "function", "function": {"name": "web_search", "description": "Search the web through the headless Lightpanda browser and return the top results (title, link, snippet). Use it for current or factual information you do not already hold, and to follow a lead found in a source. Prefer engine bing; duckduckgo and google usually bot-block headless browsers. Never for questions this deployment must refuse.",
+            "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "engine": {"type": "string", "enum": ["bing", "duckduckgo", "google"]}}, "required": ["query"]}}},
         {"type": "function", "function": {"name": "browser", "description": "Inspect or drive a headless Chromium browser (CDP). Actions: open {url}, snapshot (page text/links), click {selector}, type {selector,text}, eval {expression}, screenshot (saves a PNG), tabs, agent {op: frames|exec|remember|recall|forget|notes|journal} for the persistent bridge (cross-frame DOM + memory), close.",
             "parameters": {"type": "object", "properties": {"action": {"type": "string", "enum": ["open", "snapshot", "click", "type", "eval", "screenshot", "tabs", "agent", "close"]},
                 "url": {"type": "string"}, "selector": {"type": "string"}, "text": {"type": "string"}, "expression": {"type": "string"},
@@ -486,6 +488,38 @@ async fn run_tool(
                     ToolResult { ok: status < 400, output: format!("status {status}\n{body}") }
                 }
                 Err(e) => ToolResult { ok: false, output: format!("stats upstream unreachable: {e}") },
+            }
+        }
+        "web_search" => {
+            let query = args.get("query").and_then(Value::as_str).unwrap_or("");
+            if query.trim().is_empty() {
+                return ToolResult { ok: false, output: "web_search needs a query.".into() };
+            }
+            let cli = std::env::var("SOPHIA_WEBSEARCH_CLI").unwrap_or_else(|_| {
+                "/home/oliverbob/repo/njn/tools/websearch/cli.mjs".into()
+            });
+            let mut cmd = tokio::process::Command::new("node");
+            cmd.arg(&cli).arg(query);
+            if let Some(engine) = args.get("engine").and_then(Value::as_str) {
+                if !engine.is_empty() {
+                    cmd.arg(engine);
+                }
+            }
+            match tokio::time::timeout(Duration::from_secs(90), cmd.output()).await {
+                Ok(Ok(out)) => {
+                    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+                    if out.status.success() && stdout.contains("\"success\":true") {
+                        ToolResult { ok: true, output: stdout.chars().take(8000).collect() }
+                    } else {
+                        let stderr = String::from_utf8_lossy(&out.stderr);
+                        ToolResult {
+                            ok: false,
+                            output: format!("web_search failed: {}", stderr.chars().take(500).collect::<String>()),
+                        }
+                    }
+                }
+                Ok(Err(e)) => ToolResult { ok: false, output: format!("web_search could not run: {e}") },
+                Err(_) => ToolResult { ok: false, output: "web_search timed out.".into() },
             }
         }
         "bash" => {

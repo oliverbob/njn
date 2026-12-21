@@ -80,3 +80,6 @@ __pycache__/
 # machine-local reference-server config (template: ref_env.sh.example)
 /qwen4-engine/scripts/ref_env.sh
 /drive/sandboxd/
+
+# websearch tool deps (binary + npm tree live on the host, not in git)
+/tools/websearch/node_modules/
