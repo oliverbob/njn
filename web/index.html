@@ -3082,9 +3082,11 @@ async function fetchModels(quiet, preselect) {
     } catch { /* engine origin: no server proxy route */ }
   }
   // Members see the brand, not the internals: raw model ids (quant names,
-  // engine builds) are admin-only knowledge.
+  // engine builds) are admin-and-local knowledge. Loopback direct access
+  // counts as local — the owner's own box, not the public origin.
+  const seesAll = SESS.admin || isLoopbackHost(location.hostname);
   const rows = (Array.isArray(list) ? list : [])
-    .filter((m) => SESS.admin || MODEL_ALIASES[m.id] === BRAND_LINE || showModel(m.id) === BRAND_LINE);
+    .filter((m) => seesAll || MODEL_ALIASES[m.id] === BRAND_LINE || showModel(m.id) === BRAND_LINE);
   for (const m of rows) sel.add(new Option(showModel(m.id || m.name), m.id));
   if (keep && [...sel.options].some((o) => o.value === keep)) sel.value = keep;
   $('md-status').textContent = quiet ? '' : (Array.isArray(list) ? list.length + ' models' + (viaServer ? ' (via server)' : '') : 'fetch failed — server unreachable or CORS-blocked');
