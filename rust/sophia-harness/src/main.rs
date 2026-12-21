@@ -848,6 +848,37 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         return proxy_sandboxd(method, target, hdrs, body).await;
     }
 
+    // ── voice: speech synthesis ─────────────────────────────────────────────
+    // Words in, audio out: the web UI sends the summary of a reply and gets
+    // it spoken back. Kokoro lives in tools/voice on a loopback port; this
+    // hop keeps it same-origin for the page and behind the live-mode gate.
+    if method == Method::POST && path == "/v1/speech" {
+        if (live && session.is_none()) {
+            return with_status(json!({"error": "login required for speech"}), 401);
+        }
+        use http_body_util::BodyExt;
+        let payload = body.collect().await.ok().map(|b| b.to_bytes()).unwrap_or_default();
+        return match reqwest_client()
+            .post("http://127.0.0.1:8199/synthesize")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(payload)
+            .send()
+            .await
+        {
+            Ok(up) => {
+                let status = up.status().as_u16();
+                let bytes = up.bytes().await.unwrap_or_default();
+                let mut builder = Response::builder().status(status);
+                builder = builder.header(header::CONTENT_TYPE, "audio/wav");
+                builder
+                    .header(header::CONTENT_LENGTH, bytes.len())
+                    .body(body::from_bytes(bytes))
+                    .expect("speech response")
+            }
+            Err(_) => with_status(json!({"error": "speech service unreachable"}), 502),
+        }
+    }
+
     // ── auth surface (never gated) ─────────────────────────────────────────
     if method == Method::POST && path == "/v1/auth/login" {
         // Brute-force throttle: a few failures per (peer, user) per window —

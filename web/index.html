@@ -534,6 +534,15 @@ html.sq-mode-chat #rightnav{display:none}
 .lp-h{font:11px var(--mono);color:var(--ink3)}
 .lp-h{font:11px var(--mono);color:var(--ink3)}
 .lp-empty{padding:10px 12px;font:12px var(--sans);color:var(--ink3)}
+/* Voice: the mic button beside send, and the interim bubble above the bar. */
+.qmic{display:grid;place-items:center;width:2rem;height:2rem;margin-left:.35rem;border:1px solid var(--edge);border-radius:999px;background:transparent;color:var(--ink2);cursor:pointer;flex:none}
+.qmic:hover{background:color-mix(in srgb, var(--ink2) 10%, transparent)}
+.qmic.listening{color:#fff;background:#c2453d;border-color:#c2453d;animation:voicpulse 1.3s ease-out infinite}
+.qmic.speaking{color:var(--ink);border-color:var(--ink2)}
+@keyframes voicpulse{0%{box-shadow:0 0 0 0 color-mix(in srgb, #c2453d 55%, transparent)}100%{box-shadow:0 0 0 10px transparent}}
+.qmic.listening{color:#fff;background:#c2453d;border-color:#c2453d;animation:voicpulse 1.3s ease-out infinite}
+.qmic.speaking{color:var(--ink);border-color:var(--ink2)}
+.voice-bubble{margin:0 .6rem .35rem;padding:.4rem .6rem;border:1px dashed var(--edge);border-radius:.6rem;color:var(--ink3);font:12.5px var(--sans);white-space:pre-wrap}
 </style>
 <script>try{const t=localStorage.getItem('sophia.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 <script>
@@ -783,6 +792,7 @@ html.sq-mode-chat #rightnav{display:none}
           <label class="effpill" title="Reasoning effort"><span>effort</span><span class="effwrap2"><select id="effort" aria-label="Reasoning effort"><option value="">default</option><option value="none">none</option><option value="minimal">minimal</option><option value="low">low</option><option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option></select><svg class="car" width="10" height="10" viewBox="0 0 12 12"><path d="M3 4.5L6 7.5L9 4.5" fill="none" stroke="currentColor"/></svg></span></label>
         </div>
         <div class="thumbs hide" id="thumbs"></div>
+        <div class="voice-bubble hide" id="voice-bubble" aria-live="polite"></div>
         <div class="qbar" id="qbar">
           <input type="file" id="file-in" accept="image/*" multiple class="hide">
           <button type="button" class="qicon" id="btn-attach" title="Attach media" aria-label="Attach media" aria-expanded="false"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -797,6 +807,9 @@ html.sq-mode-chat #rightnav{display:none}
           <button type="button" class="qsend" id="btn-send" aria-label="Send" title="Send">
             <svg class="arrowico" viewBox="0 0 16 16" width="16" height="16"><path d="M8 13V4M4.5 7.5L8 4l3.5 3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
             <svg class="stopico" viewBox="0 0 16 16" width="14" height="14"><rect x="4" y="4" width="8" height="8" rx="1.5" fill="currentColor"/></svg>
+          </button>
+          <button type="button" class="qmic" id="btn-mic" aria-label="Talk to Sophia" title="Talk to Sophia" aria-pressed="false">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><rect x="6.1" y="2.1" width="3.8" height="7.4" rx="1.9"/><path d="M4.3 8.3a3.7 3.7 0 0 0 7.4 0M8 12v1.9"/></svg>
           </button>
         </div>
       </div>
@@ -2644,6 +2657,7 @@ async function runAgent(s, uiArg) {
     else if (event === 'done') {
       m.agent.status = obj.status || 'error';
       if (obj.content && cur && !cur.text) cur.text = obj.content;
+      if (Voice.convo) voiceReplySpoken(String((cur && cur.text) || ''));
       const harness = m.agent.harness;
       if (harness) {
         const comp = Number(harness.usage?.completion_tokens || 0);
@@ -3612,6 +3626,149 @@ $('btn-send').addEventListener('click', () => {
   if (S.turn) { S.abort?.abort(); S.shrinkAbort?.abort(); return; }
   submit();
 });
+
+/* ---- voice: talk to Sophia, hear the summary back -----------------------
+   The mic opens a speech-recognition session; finals ride the normal send
+   path, so a spoken message is a message like any other. When a reply
+   lands and the session is live, its one-sentence summary is synthesized
+   by tools/voice (Kokoro) through /v1/speech and played — the summary,
+   never the whole reply, so speech stays a glance and the words stay
+   reading material. */
+const Voice = { listening: false, convo: false, rec: null, interim: '', audio: null };
+function voiceMicState() {
+  const btn = $('btn-mic');
+  if (!btn) return;
+  btn.classList.toggle('listening', Voice.listening);
+  btn.classList.toggle('speaking', Boolean(Voice.audio));
+  btn.setAttribute('aria-pressed', Voice.listening ? 'true' : 'false');
+}
+function voiceBubble(text) {
+  const el = $('voice-bubble');
+  if (!el) return;
+  el.classList.toggle('hide', !text);
+  el.textContent = text || '';
+}
+function voiceSendFinal() {
+  const text = Voice.interim.trim();
+  Voice.interim = '';
+  voiceBubble('');
+  if (!text0(text)) return;
+  $('inbox').value = text;
+  submit();
+}
+function text0(s) { return typeof s === 'string' && s.trim() !== ''; }
+function voiceSendFinal() {
+  const text = Voice.interim.trim();
+  Voice.interim = '';
+  voiceBubble('');
+  if (!text0(text)) return;
+  $('inbox').value = text;
+  submit();
+}
+function voiceStopListening(sendFinal) {
+  Voice.listening = false;
+  const rec = Voice.rec;
+  Voice.rec = null;
+  voiceMicState();
+  if (rec) {
+    rec.onend = null;
+    rec.onresult = null;
+    try { rec.stop(); } catch (e) { /* already stopped */ }
+  }
+  if (sendFinal) voiceSendFinal();
+  else voiceBubble('');
+}
+function voiceStartListening() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SRok(SR)) { toast('This browser has no speech recognition — try Chrome or Edge.'); return; }
+  const rec = new SR();
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.lang = 'en-US';
+  Voice.listening = true;
+  Voice.convo = true;
+  Voice.rec = rec;
+  Voice.interim = '';
+  let lastFinal = 0;
+  voiceMicState();
+  rec.onresult = (ev) => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const res = ev.results[i];
+      if (res.isFinal) { Voice.interim += (res[0] ? res[0].transcript : '') + ' '; lastFinal = Date.now(); }
+      else interim += res[0] ? res[0].transcript : '';
+    }
+    voiceBubble((Voice.interim + interim).trim());
+  };
+  rec.onend = () => {
+    if (!Voice.listening) return;
+    // Chrome ends a session on silence: if a final utterance landed and the
+    // pause held, send it and keep the session alive for the next one.
+    if (Voice.interim.trim() && Date.now() - lastFinal > 900) voiceSendFinal();
+    if (Voice.listening) { try { rec.start(); } catch (e) { /* restart race */ } }
+  };
+  rec.onerror = (ev) => {
+    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+      toast('Microphone access was refused for this page.');
+      voiceStopListening(false);
+    }
+  };
+  try { rec.start(); } catch (e) { /* double start */ }
+}
+$('btn-mic').addEventListener('click', () => {
+  if (Voice.listening) { voiceStopListening(true); }
+  else voiceStartListening();
+});
+async function voiceSpeak(text) {
+  const t = String(text || '').trim();
+  if (!text0(t)) return;
+  try {
+    if (Voice.audio) { Voice.audio.pause(); Voice.audio = null; voiceMicState(); }
+    const res = await fetch('/v1/speech', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, authHeaders({})),
+      body: JSON.stringify({ text: t }),
+    });
+    if (!res0ok(res)) throw new Error('speech ' + res.status);
+    const url = URL.createObjectURL(await res.blob());
+    const audio = new Audio(url);
+    Voice.audio = audio;
+    voiceMicState();
+    const done = () => { URL.revokeObjectURL(url); if (Voice.audio === audio) { Voice.audio = null; voiceMicState(); } };
+    audio.onended = done;
+    audio.onerror = done;
+    await audio.play();
+  } catch (e) {
+    Voice.audio = null;
+    voiceMicState();
+  }
+}
+function res0ok(r) { return r && r.ok; }
+async function voiceReplySpoken(text) {
+  const reply = String(text || '').trim();
+  if (!text0(reply)) return;
+  let summary = reply;
+  try {
+    const res = await fetch('/v1/chat/completions', {
+      method: 'POST',
+      headers: Object.assign({ 'content-type': 'application/json' }, authHeaders({})),
+      body: JSON.stringify({
+        model: S.model, stream: false, enable_thinking: false,
+        max_completion_tokens: 96, temperature: 0.3,
+        messages: [
+          { role: 'system', content: 'Compress the reply into one short sentence for speaking aloud. Reply with only that sentence.' },
+          { role: 'user', content: reply.slice(0, 6000) },
+        ],
+      }),
+    });
+    if (res0ok(res)) {
+      const j = await res.json();
+      const s = String((((j.choices || [])[0] || {}).message || {}).content || '').trim();
+      if (s) summary = s;
+    }
+  } catch (e) { /* speak the reply as written */ }
+  await voiceSpeak(summary);
+}
 for (const sug of document.querySelectorAll('[data-sug]')) {
   sug.addEventListener('click', () => {
     $('inbox').value = sug.dataset.sug;
