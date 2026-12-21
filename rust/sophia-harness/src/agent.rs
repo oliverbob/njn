@@ -999,10 +999,12 @@ fn home_skill_file(name: &str) -> Option<PathBuf> {
 /// `history` array; API clients may send a `messages` array. All three are
 /// scanned, newest-first where order matters.
 fn mentions_enterprise(text: &str) -> bool {
-    const TRIGGERS: [&str; 13] = [
+    const TRIGGERS: [&str; 22] = [
         "silverqueen", "goldking", "gold king", "ginto services", "ginto ai",
         "datu gyud", "bob reyes", "barangay", "who builds", "who owns",
-        "who runs", "company owner", "why not facebook",
+        "who runs", "company owner", "why not facebook", "who made",
+        "who created", "who built", "made you", "created you", "built you",
+        "open source", "open-source", "about sophia",
     ];
     let lower = text.to_lowercase();
     TRIGGERS.iter().any(|t| lower.contains(t))
