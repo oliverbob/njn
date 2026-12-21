@@ -135,6 +135,10 @@ BOX_FIREWALL = (
     "$B -A OUTPUT -p tcp --dport 80 -j ACCEPT; "
     "$B -A OUTPUT -p tcp --dport 443 -j ACCEPT; "
     "$B -A OUTPUT -p udp --dport 443 -j ACCEPT; "
+    # ICMP echo out, so members and agents can diagnose reachability the way
+    # they do anywhere else. Echo replies ride the established rule; private
+    # destinations stay dropped by the ranges above, in order.
+    "$B -A OUTPUT -p icmp --icmp-type 8 -j ACCEPT; "
     "fi; "
     "exec /usr/local/bin/sophia-entrypoint.sh"
 )
