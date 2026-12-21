@@ -546,7 +546,7 @@ html.sq-mode-chat #rightnav{display:none}
 /* The voice session sheet: status line, waveform, pause and end. It follows
    the state machine — prep, listening, paused, thinking, speaking, error —
    the way the voice screens do, so the session is always legible. */
-.voice-sheet{position:fixed;left:50%;transform:translateX(-50%);bottom:6.4rem;z-index:60;display:flex;flex-direction:column;align-items:center;gap:.45rem;padding:.7rem 1.2rem;border:1px solid var(--edge);border-radius:1rem;background:var(--panel);box-shadow:0 12px 32px rgba(0,0,0,.28);min-width:15rem}
+.voice-sheet{position:fixed;left:50%;transform:translateX(-50%);bottom:8.8rem;z-index:60;display:flex;flex-direction:column;align-items:center;gap:.45rem;padding:.7rem 1.2rem;border:1px solid var(--edge);border-radius:1rem;background:var(--panel);box-shadow:0 12px 32px rgba(0,0,0,.28);min-width:15rem;max-width:calc(100vw - 1.6rem)}
 .voice-status{font:600 12.5px var(--sans);color:var(--ink2)}
 .voice-wave{display:flex;align-items:center;gap:3px;height:22px}
 .voice-wave span{width:3px;height:6px;border-radius:2px;background:var(--ink3)}
@@ -562,6 +562,13 @@ html.sq-mode-chat #rightnav{display:none}
 .voice-btn{display:grid;place-items:center;width:2.2rem;height:2.2rem;border:1px solid var(--edge);border-radius:999px;background:transparent;color:var(--ink2);cursor:pointer}
 .voice-btn:hover{background:color-mix(in srgb, var(--ink2) 10%, transparent)}
 .voice-btn-end{color:#c2453d;border-color:#c2453d}
+/* Small screens: the voice UI reads at reading size, not at caption size. */
+@media (max-width:640px){
+  .voice-status{font-size:14px}
+  .voice-bubble{font-size:14px}
+  .voice-btn{width:2.8rem;height:2.8rem}
+  #toast{font-size:13px}
+}
 </style>
 <script>try{const t=localStorage.getItem('sophia.theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}</script>
 <script>
@@ -3741,6 +3748,12 @@ function voiceStopListening(sendFinal) {
 function voiceStartListening(mode) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) { toast('This browser has no speech recognition — try Chrome or Edge.'); return; }
+  if (!window.isSecureContext) {
+    const why = 'The microphone needs a secure (https) page.';
+    toast(why);
+    if (mode === 'session') voiceSetState('error', why);
+    return;
+  }
   const rec = new SR();
   rec.continuous = true;
   rec.interimResults = true;
@@ -3798,13 +3811,16 @@ function voiceStartListening(mode) {
   };
   rec.onerror = (ev) => {
     if (ev.error === 'aborted' || ev.error === 'no-speech') return;
-    if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-      toast('Microphone access was refused for this page.');
-    }
-    // Anything else that kills recognition ends the session honestly
-    // instead of listening to a dead microphone.
+    const why = ev.error === 'not-allowed' || ev.error === 'service-not-allowed'
+      ? 'Microphone access was refused — allow the microphone for this site.'
+      : ev.error === 'audio-capture'
+        ? 'No microphone was found on this device.'
+        : ev.error === 'network'
+          ? 'Speech recognition could not reach its service.'
+          : 'Listening stopped — speech recognition is unavailable.';
+    toast(why);
     voiceStopListening(false);
-    voiceSetState('error', 'Listening stopped — speech recognition is unavailable.');
+    if (mode === 'session') voiceSetState('error', why);
   };
   try { rec.start(); } catch (e) { /* double start */ }
 }
