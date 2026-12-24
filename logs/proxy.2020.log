@@ -78,3 +78,16 @@ Error: Os { code: 98, kind: AddrInUse, message: "Address already in use" }
 [voice] writer: text #3 {"type":"reply_done"}
 [voice] tts: 10536ms
 [voice] writer: bin #1 62508 B
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 4 msgs
+[voice] writer: done after 4 msgs (1 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 2437ms
+[voice] writer: bin #1 62508 B
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:2020/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022

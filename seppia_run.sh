@@ -57,28 +57,6 @@ elif [ "$SLOTS_N" != 1 ]; then
     echo "[seppia_run] NOTE: $SEPPIA_BIN has no --max-batch; requested $SLOTS_N slots but serving single-stream"
 fi
 
-# ---- VRAM headroom for image generation -------------------------------------
-# .env's SOPHIA_IMAGE_HEADROOM_GB (GB) stays free on the GPU for local image
-# editing; derive the engine budget from it unless SEPPIA_VRAM was set
-# explicitly, so `./run.sh --seppia` never eats the headroom the image editor
-# needs. 2GB margin covers everything else resident on the box.
-if [ -z "${SEPPIA_VRAM:-}" ]; then
-    _dir="$(cd "$(dirname "$0")" && pwd)"
-    if [ -z "${SOPHIA_IMAGE_HEADROOM_GB:-}" ] && [ -f "$_dir/.env" ]; then
-        SOPHIA_IMAGE_HEADROOM_GB="$(grep -m1 '^SOPHIA_IMAGE_HEADROOM_GB=' "$_dir/.env" | cut -d= -f2-)"
-    fi
-    _tot_mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits 2>/dev/null | head -1 | tr -dc '0-9')"
-    _head_gb="$(printf '%s' "${SOPHIA_IMAGE_HEADROOM_GB:-4}" | tr -dc '0-9')"
-    if [ -n "$_tot_mib" ] && [ -n "${_head_gb:-}" ]; then
-        _budget_mib=$(( _tot_mib - _head_gb * 1024 - 2 * 1024 ))
-        if [ "$_budget_mib" -gt 0 ]; then
-            SEPPIA_VRAM="$(( _budget_mib / 1024 ))gb"
-            echo "[seppia_run] vram budget derived: ${SEPPIA_VRAM} (total ${_tot_mib}MiB - image headroom ${_head_gb}GiB - 2GiB margin)"
-        fi
-    fi
-fi
-export SEPPIA_VRAM
-
 exec "$SEPPIA_BIN" serve "$MODEL" \
     --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host \
     --ctx "${SEPPIA_CTX:-1048576}" --vram-budget "${SEPPIA_VRAM:-18gb}" \
