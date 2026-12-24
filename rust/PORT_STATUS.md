@@ -53,5 +53,5 @@ Legend: ✅ in Rust · 🚧 partial ·  not yet · each wave verified with `carg
 - ✅ ACME cert issuance (Let's Encrypt TLS-ALPN-01, staging default), HTTP→HTTPS
   redirector, TLS reverse proxy, compression, WebSocket tunneling — verbatim port.
 - ⬜ not wired into `run.sh`; sophia's public exposure is the gntl/frp tunnel
-  (`sophia.silverqueen.pro` → the harness port, managed in the gntl webadmin —
+  (a public hostname → the harness port, managed in the gntl webadmin —
   see rust/README.md), so this edge stays optional.

@@ -313,8 +313,8 @@ td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)
           <li><strong>Start your website first.</strong> Ginto Tunnel does not run it for
               you &mdash; it forwards to something already running. If you don't have one
               yet, <a href="#" id="guideSophia">Sophia Code</a> will build one.</li>
-          <li><strong>Get an account key.</strong> Keys live at
-              <a href="https://silverqueen.pro/account/keys" target="_blank" rel="noreferrer">silverqueen.pro/account/keys</a>.
+          <li><strong>Get an account key.</strong> Keys come from your tunnel
+              provider's account page (the one that issued your server address).
               Each key begins with <code>gtnl-</code>.</li>
           <li><strong>Paste the key below</strong>, type the port your website is using,
               and hit <strong>+</strong>. The subdomain comes from the key &mdash; or type
@@ -330,7 +330,7 @@ td.path{white-space:normal;word-break:break-all;max-width:420px;color:var(--ink)
       <h2>Create Website Tunnel</h2>
       <div class="formgrid">
         <label class="f">
-          <span>Account key (<a href="https://silverqueen.pro/account/keys" target="_blank" rel="noreferrer">get one</a>)</span>
+          <span>Account key (from your tunnel provider's account page)</span>
           <input class="field" id="ctKey" placeholder="gtnl-..." autocomplete="off" spellcheck="false">
         </label>
         <label class="f">
@@ -690,7 +690,7 @@ $("ctKey").addEventListener("input", () => {
   if (sd) {
     sub.value = sd;
     sub.readOnly = true;
-    sub.title = "Chosen when you generate the key at silverqueen.pro/account/keys";
+    sub.title = "Chosen when you generate the key at your tunnel provider's account page";
   } else {
     sub.readOnly = false;
     sub.title = "";

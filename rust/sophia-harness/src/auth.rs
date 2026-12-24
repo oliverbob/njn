@@ -44,6 +44,11 @@ pub struct Env {
     pub open_registration: bool,
     /// METERING — API-key access + per-key metering (default: off)
     pub metering: bool,
+    /// SOPHIA_VOICE — the realtime voice call surface (default: off). The
+    /// code ships in the repo; without this key in an untracked .env the
+    /// listener and the upgrade path stay dark, so a public checkout of the
+    /// tree exposes nothing.
+    pub voice: bool,
     /// SOPHIA_ACCESS_KEY — rotatable key for machine callers outside the
     /// logged-in flow (empty = disabled)
     pub access_key: String,
@@ -101,6 +106,7 @@ pub fn current_env() -> Env {
                 if !v.trim().is_empty() { e.open_registration = truthy(v); }
             }
             "METERING" => e.metering = truthy(v),
+            "SOPHIA_VOICE" => e.voice = truthy(v),
             _ => {}
         }
     }
@@ -119,6 +125,7 @@ fn default_env() -> Env {
         database_url: String::new(),
         open_registration: true, // unset = open (codes optional)
         metering: false,
+        voice: false,
         access_key: String::new(),
         accounts: Vec::new(),
         admins: Vec::new(),
@@ -427,7 +434,7 @@ impl Auth {
     }
 
     /// Issue a session for an account whose identity was already proven by an
-    /// external authority: the SilverQueen embed handoff spends a one-time
+    /// external authority: the wallet embed handoff spends a one-time
     /// comchain token against /internal/music/authorize before calling this.
     /// No password and no 2FA are checked — the wallet session *is* the
     /// credential. The account must already exist (the handoff creates it on
@@ -564,14 +571,23 @@ pub fn token_from_query(uri: &hyper::Uri) -> Option<String> {
     uri.query()?.split('&').find_map(|pair| pair.strip_prefix("token=").map(str::to_string)).filter(|s| !s.is_empty())
 }
 
-// ── external access: silverqueen.pro origins + rotatable access key ─────────
+// ── external access: configured public origins + rotatable access key ───────
 
-/// True for silverqueen.pro itself and any of its subdomains (sophia, sq,
-/// comchain, … at any depth). Strictly the domain or a `.silverqueen.pro`
-/// suffix — `silverqueen.pro.evil.co` and `notsilverqueen.pro` do not pass.
-pub fn host_under_silverqueen(host: &str) -> bool {
+/// True for the domains listed in SOPHIA_PUBLIC_DOMAINS (comma-separated,
+/// e.g. "example.com,app.example.com") — an entry matches the domain itself
+/// and any of its subdomains at any depth. Strictly `host` or a `.{domain}`
+/// suffix: `example.com.evil.co` and `notexample.com` do not pass. Unset
+/// (the default) means no public domains: non-loopback callers need the
+/// access key.
+pub fn host_under_public_domains(host: &str) -> bool {
+    let list = std::env::var("SOPHIA_PUBLIC_DOMAINS").unwrap_or_default();
     let h = host.to_ascii_lowercase();
-    h == "silverqueen.pro" || h.ends_with(".silverqueen.pro")
+    list.split(',')
+        .filter_map(|d| {
+            let d = d.trim().trim_start_matches('.').to_ascii_lowercase();
+            if d.is_empty() { None } else { Some(d) }
+        })
+        .any(|d| h == d || h.ends_with(&format!(".{d}")))
 }
 
 /// Host part of an Origin/Referer URL value ("https://host[:port]/path").
@@ -587,16 +603,16 @@ fn url_host(url: &str) -> &str {
     }
 }
 
-/// An Origin/Referer value whose host is under silverqueen.pro?
+/// An Origin/Referer value whose host is one of the configured public
+/// domains (SOPHIA_PUBLIC_DOMAINS)?
 pub fn origin_url_ok(url: &str) -> bool {
-    host_under_silverqueen(url_host(url))
+    host_under_public_domains(url_host(url))
 }
 
-/// May `parent` frame Sophia for the SilverQueen embed? The handoff token
+/// May `parent` frame Sophia for the wallet embed? The handoff token
 /// alone is not enough: the origin that opened the frame must be a wallet
-/// surface we own. Loopback dev origins (any port) always pass; the
-/// production list is extendable with SOPHIA_EMBED_ORIGINS (comma-separated,
-/// exact origins).
+/// surface we own (SOPHIA_EMBED_ORIGINS, comma-separated exact origins).
+/// Loopback dev origins (any port) always pass.
 pub fn embed_parent_ok(parent: &str) -> bool {
     let p = parent.trim().trim_end_matches('/').to_ascii_lowercase();
     if parent.trim().is_empty() {
@@ -612,11 +628,7 @@ pub fn embed_parent_ok(parent: &str) -> bool {
             }
         }
     }
-    let mut allowed = vec![
-        "https://sq.silverqueen.pro".to_string(),
-        "https://comchain.silverqueen.pro".to_string(),
-        "https://bc.silverqueen.pro".to_string(),
-    ];
+    let mut allowed: Vec<String> = Vec::new();
     if let Ok(list) = std::env::var("SOPHIA_EMBED_ORIGINS") {
         for item in list.split(',') {
             let o = item.trim().trim_end_matches('/').to_ascii_lowercase();
@@ -646,10 +658,10 @@ pub fn wallet_username(external_id: &str) -> Option<String> {
     Some(format!("w{}", &hex[..31]))
 }
 
-/// Non-loopback requests must come from a silverqueen.pro page: the Origin
-/// header (browsers send it on cross-origin fetches and WS handshakes) or,
-/// failing that, the Referer. Neither → false (the caller must present the
-/// access key instead).
+/// Non-loopback requests must come from a configured public-domain page
+/// (SOPHIA_PUBLIC_DOMAINS): the Origin header (browsers send it on
+/// cross-origin fetches and WS handshakes) or, failing that, the Referer.
+/// Neither → false (the caller must present the access key instead).
 pub fn origin_allowed(headers: &hyper::header::HeaderMap) -> bool {
     let header = headers
         .get(hyper::header::ORIGIN)
@@ -658,16 +670,16 @@ pub fn origin_allowed(headers: &hyper::header::HeaderMap) -> bool {
 }
 
 /// CORS echo policy: loopback dev origins, same-network (private-range)
-/// origins, and silverqueen.pro pages get their Origin echoed back; anything
-/// else gets no ACAO header at all, so a random website cannot read
-/// responses.
+/// origins, and configured public-domain pages (SOPHIA_PUBLIC_DOMAINS) get
+/// their Origin echoed back; anything else gets no ACAO header at all, so a
+/// random website cannot read responses.
 pub fn cors_origin_allowed(origin: &str) -> bool {
     let host = url_host(origin);
     let host = host.to_ascii_lowercase();
     if matches!(host.as_str(), "localhost" | "127.0.0.1" | "::1") {
         return true;
     }
-    if host_under_silverqueen(&host) {
+    if host_under_public_domains(&host) {
         return true;
     }
     // Pages served from a private network address are the owner's own

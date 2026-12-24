@@ -24,3 +24,4 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal", "process", "io-util", "sync"] }
 tokio-tungstenite = "0.26"
 portable-pty = "0.8"
+sophia-stt = { path = "../sophia-stt" }

@@ -5,7 +5,7 @@
 //! proxies by subdomain, and bridges incoming requests to local services.
 //! Built to replace the gntl/frpc setup for exposing the sophia harness:
 //!
-//!   ./run.sh --proxy 2020   →   https://sophia.silverqueen.pro → 127.0.0.1:2020
+//!   ./run.sh --proxy 2020   →   https://<public-host> → 127.0.0.1:2020
 //!
 //! Usage:
 //!   sophia-tunnel [--config tunnel.toml] [--local 127.0.0.1:PORT]

@@ -6,8 +6,7 @@ use std::time::Instant;
 use super::{App, Evt, MicMode, VERBOSITY_LADDER, COMPACT_IN_LADDER, COMPACT_OUT_LADDER};
 
 impl App {
-    /// Toggle voice input: arecord -> whisper CLI -> transcript at caret.
-    /// Mirrors the C++ client (SOPHIA_WHISPER / SOPHIA_WHISPER_MODEL env overrides).
+    /// Toggle voice input: arecord -> STT backend (sophia-stt) -> transcript at caret.
     pub fn mic_toggle(&mut self) {
         match self.mic_mode {
             MicMode::Idle => {
@@ -48,12 +47,19 @@ impl App {
         let wav = self.mic_wav_tmp();
         let tx = self.evt_tx.clone();
         std::thread::spawn(move || {
-            let bin = std::env::var("SOPHIA_WHISPER").unwrap_or_else(|_| "whisper".into());
-            let model = std::env::var("SOPHIA_WHISPER_MODEL").unwrap_or_else(|_| "base".into());
-            let _ = std::process::Command::new(&bin)
-                .arg(&wav)
-                .args(["--model", &model, "--device", "cpu", "--fp16", "False",
-                       "--output_format", "txt"])
+            let Some(plan) = sophia_stt::resolve() else {
+                let _ = tx.send(Evt::Error(
+                    "no speech-to-text backend — run ./run.sh voice".into(),
+                ));
+                return;
+            };
+            let dir = wav
+                .parent()
+                .unwrap_or(std::path::Path::new("."))
+                .to_path_buf();
+            let args = sophia_stt::argv(&plan, &wav, &dir, None, Some("cpu"));
+            let _ = std::process::Command::new(&plan.bin)
+                .args(&args)
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .status();

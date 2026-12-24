@@ -17,6 +17,7 @@ mod localmodels;
 mod skills;
 mod terminal;
 mod state;
+mod voice;
 mod sysinfo;
 mod upstream;
 
@@ -307,8 +308,9 @@ static VISION_CACHE: std::sync::Mutex<Option<(bool, std::time::Instant)>> = std:
 
 /// Whether the configured model accepts image input, per the engine's own
 /// /v1/models metadata (the engine exposes no /stats route, so the merge
-/// below never supplies this). Cached for a minute.
-async fn vision_flag(base: &str, model: &str) -> Option<bool> {
+/// below never supplies this). Cached for a minute. Shared with the voice
+/// call so a camera shot only rides turns the model can actually see.
+pub(crate) async fn vision_flag(base: &str, model: &str) -> Option<bool> {
     {
         let g = VISION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((v, at)) = g.as_ref() {
@@ -363,11 +365,17 @@ async fn build_stats(st: Shared) -> serde_json::Value {
             "model": if model.is_empty() { "harness" } else { model.as_str() },
             "has_vision": false,
             "agent": {"enabled": true},
+            "voice": crate::auth::current_env().voice,
             "system": sysinfo::system_stats(),
             "gpu": sysinfo::gpu_stats(),
             "kv": {"used_tokens": st.prompt_tokens.load(Ordering::Relaxed), "max_tokens": kv_max},
             "queue": {"running": st.active.load(Ordering::Relaxed), "waiting": 0},
             "terminal_ws": st.ws_port,
+            "voice_ws": if crate::auth::current_env().voice {
+                Some(voice::voice_port(st.ws_port))
+            } else {
+                None
+            },
         });
         // The harness IS the production surface: never advertise the GPU's
         // identity there (the engine's own UI on :8003 keeps the full name).
@@ -591,22 +599,29 @@ async fn media_process(uri: &hyper::Uri, body: Incoming) -> Response<Chan> {
         wavc.args(["-ac", "1", "-ar", "16000"]);
         wavc.arg(&wav);
         if cmd_out(60, wavc).await.is_some() {
-            let model = std::env::var("SOPHIA_WHISPER_MODEL").unwrap_or_else(|_| "base".into());
+            // CPU by default — the GPU belongs to the model engine;
+            // SOPHIA_WHISPER_DEVICE overrides.
             let device = std::env::var("SOPHIA_WHISPER_DEVICE").unwrap_or_else(|_| "cpu".into());
-            let bin = std::env::var("SOPHIA_WHISPER_BIN").unwrap_or_else(|_| "whisper".into());
-            let mut wh = tokio::process::Command::new(&bin);
-            wh.arg(&wav);
-            wh.args(["--model", &model, "--device", &device]);
-            wh.args(["--output_format", "txt", "--output_dir"]);
-            wh.arg(&dir);
-            if cmd_out(240, wh).await.is_some() {
-                let txt = dir.join("a.txt");
-                if let Ok(t) = std::fs::read_to_string(&txt) {
-                    let t = t.trim().to_string();
-                    if !t.is_empty() {
-                        transcript = Some(t);
+            let wh = sophia_stt::resolve().map(|plan| {
+                let args = sophia_stt::argv(&plan, &wav, &dir, None, Some(device.as_str()));
+                let mut c = tokio::process::Command::new(&plan.bin);
+                c.args(&args);
+                c
+            });
+            if let Some(c) = wh {
+                if cmd_out(240, c).await.is_some() {
+                    let txt = dir.join("a.txt");
+                    if let Ok(t) = std::fs::read_to_string(&txt) {
+                        let t = t.trim().to_string();
+                        if !t.is_empty() {
+                            transcript = Some(t);
+                        }
                     }
+                } else {
+                    eprintln!("[attach] transcription failed");
                 }
+            } else {
+                eprintln!("[attach] no speech-to-text backend — run ./run.sh voice");
             }
         }
     } else {
@@ -657,28 +672,62 @@ fn login_ok(ip: std::net::IpAddr, user: &str) {
 
 async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
     let (parts, body) = req.into_parts();
+    let peerlog = parts.extensions.get::<SocketAddr>().copied();
     let path = parts.uri.path();
     let method = parts.method;
+    // Temporary diagnostic: with SOPHIA_REQLOG set, every request path is
+    // logged so an embedded client's traffic can be followed end to end.
+    if std::env::var("SOPHIA_REQLOG").is_ok() {
+        eprintln!(
+            "[reqlog] {} {}?{} from={} ua={}",
+            method,
+            path,
+            parts.uri.query().unwrap_or(""),
+            peerlog.map(|a| a.ip().to_string()).unwrap_or_else(|| "?".into()),
+            parts
+                .headers
+                .get("user-agent")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("-")
+        );
+    }
+
+    // Camera-gate beacon from the embedded UI: log what the frame saw
+    // (error name, featurePolicy verdict, ancestor chain, URL) so
+    // permission refusals can be diagnosed from the server log alone.
+    if method == Method::GET && path == "/v1/debug/camgate" {
+        let q = parts.uri.query().unwrap_or("");
+        eprintln!("[camgate-get] {} ua={}", q, parts.headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or("-"));
+        return json_res(json!({"ok": true}));
+    }
+    if method == Method::POST && path == "/v1/debug/camgate" {
+        let b = read_json(body).await;
+        eprintln!(
+            "[camgate] {}",
+            b.map(|v| v.to_string()).unwrap_or_else(|| "<unparsable>".into())
+        );
+        return json_res(json!({"ok": true}));
+    }
 
     // ── external gate ───────────────────────────────────────────────────────
     // Requests that did not originate on this machine (loopback peer AND
-    // loopback Host header) must come from a silverqueen.pro page (Origin /
-    // Referer — the panel, the comchain iframe, sq.*) or present the
-    // rotatable access key (X-Sophia-Access-Key / ?access_key=) for machine
-    // callers. The small public surface stays reachable for everyone.
+    // loopback Host header) must come from a configured public-domain page
+    // (SOPHIA_PUBLIC_DOMAINS — Origin / Referer) or present the rotatable
+    // access key (X-Sophia-Access-Key / ?access_key=) for machine callers.
+    // The small public surface stays reachable for everyone.
     let peer: Option<SocketAddr> = parts.extensions.get::<SocketAddr>().copied();
     let host_hdr = parts.headers.get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
     let local = peer.map(|p| p.ip().is_loopback()).unwrap_or(false) && host_header_is_loopback(host_hdr);
     // Same-network trust: peers on a private network (the owner's other
     // machines) are our own — no origin/access-key wall between them. Two
     // surfaces stay gated regardless: the proxy port (SOPHIA_GATED_PORTS,
-    // default 2020) and anything hosted under silverqueen.pro — the public
-    // domain keeps its login/access-key wall even for LAN peers. (Strip the
-    // port from Host before the domain check: "foo.silverqueen.pro:8360"
+    // default 2020) and anything hosted under a configured public domain —
+    // the public surface keeps its login/access-key wall even for LAN peers.
+    // (Strip the port from Host before the domain check: a "host:port"
     // must not slip past the suffix match.)
     let host_name = host_hdr.split(':').next().unwrap_or("");
     let lan_ok = peer.map(|p| private_ip(p.ip())).unwrap_or(false)
-        && !auth::host_under_silverqueen(host_name)
+        && !auth::host_under_public_domains(host_name)
         && !gated_port(st.port);
     // Client opt-out of the ambient local/LAN admin identity ("sign out of
     // local admin"): with the header, this request is treated as anonymous.
@@ -778,8 +827,8 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
     // or from the owner's network with no session gets the local superadmin
     // identity — the same token-less path sandboxd already serves for the
     // local :8003 UI (directory-backed drives, no LOCAL_KEY prompt). The
-    // gated proxy port and silverqueen.pro hosts never reach this (see
-    // lan_ok above).
+    // gated proxy port and configured public-domain hosts never reach this
+    // (see lan_ok above).
     if live && (local || lan_ok) && !no_local && session.is_none() {
         session = Some(auth::Session {
             user: "local".into(),
@@ -858,6 +907,18 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         }
         use http_body_util::BodyExt;
         let payload = body.collect().await.ok().map(|b| b.to_bytes()).unwrap_or_default();
+        // The call path cleans what it speaks; clean here too so dictation
+        // and reply speech never read markers or stage directions aloud.
+        let payload = match serde_json::from_slice::<Value>(&payload) {
+            Ok(Value::Object(mut m)) => match m.get("text").and_then(Value::as_str).map(str::to_string) {
+                Some(t) => {
+                    m.insert("text".into(), Value::String(voice::clean_spoken(&t)));
+                    Bytes::from(serde_json::to_vec(&Value::Object(m)).unwrap_or_default())
+                }
+                None => payload,
+            },
+            _ => payload,
+        };
         return match reqwest_client()
             .post("http://127.0.0.1:8199/synthesize")
             .header(header::CONTENT_TYPE, "application/json")
@@ -877,6 +938,50 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
             Err(_) => with_status(json!({"error": "speech service unreachable"}), 502),
         }
+    }
+
+    // ── member: the signed-in member's own profile ────────────────────────
+    // The greeting surface needs a name for the member in front of it, and
+    // the whitelisted snapshot already carries one (plus the join date).
+    // Same key, same uuid, same scoping as member_stats: never anyone else.
+    if method == Method::GET && path == "/v1/member/me" {
+        let Some(sess) = session.as_ref() else {
+            return with_status(json!({"error": "login required"}), 401);
+        };
+        let Some(uuid) = agent::uuid_from_username(&sess.user) else {
+            return json_res(json!({"member": false}));
+        };
+        let Some(key) = agent::stats_key() else {
+            return json_res(json!({"member": false}));
+        };
+        let Some(stats_base) = agent::stats_base() else {
+            return json_res(json!({"member": false}));
+        };
+        let fetched = reqwest::Client::new()
+            .get(format!("{stats_base}/user/{uuid}"))
+            .header("X-Sophia-Stats-Key", key)
+            .send()
+            .await;
+        return match fetched {
+            Ok(r) if r.status().is_success() => {
+                let v: Value = r.json().await.unwrap_or(Value::Null);
+                // The service wraps its payload in {"success":..,"data":{..}};
+                // older shapes put profile at the top level — accept both.
+                let v = v.get("data").unwrap_or(&v);
+                let p = v.get("profile").unwrap_or(&Value::Null);
+                let name = p
+                    .get("display_name")
+                    .and_then(Value::as_str)
+                    .or_else(|| p.get("handle").and_then(Value::as_str))
+                    .unwrap_or("");
+                json_res(json!({
+                    "member": true,
+                    "name": name,
+                    "joined_at": p.get("joined_at").and_then(Value::as_str).unwrap_or(""),
+                }))
+            }
+            _ => json_res(json!({"member": false})),
+        };
     }
 
     // ── auth surface (never gated) ─────────────────────────────────────────
@@ -931,7 +1036,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             }
         };
     }
-    // SilverQueen embed handoff: a one-time `gmt_music_` token minted by the
+    // Wallet embed handoff: a one-time `gmt_music_` token minted by the
     // member's signed-in comchain session, carried in the framed Sophia's URL
     // hash. Prove it against comchain — single-use, 10-minute TTL, issuer-
     // pinned — and hand back a session for the member's linked Sophia
@@ -949,11 +1054,18 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
             return with_status(json!({"error": "invalid handoff credential"}), 401);
         }
         // Server-side call: the browser keeps no credential beyond the
-        // handoff itself, and comchain's endpoint is the single-use gate.
-        let base = std::env::var("SOPHIA_COMCHAIN_URL")
-            .unwrap_or_else(|_| "https://comchain.silverqueen.pro".to_string());
+        // handoff itself, and the comchain endpoint is the single-use gate.
+        // Both ends are operator-configured (no defaults baked in): the
+        // authorize endpoint, and — optionally — the issuer it must name.
+        let Ok(base) = std::env::var("SOPHIA_COMCHAIN_URL") else {
+            return with_status(json!({"error": "wallet embed handoff is not configured"}), 501);
+        };
+        let base = base.trim().to_string();
+        if base.is_empty() {
+            return with_status(json!({"error": "wallet embed handoff is not configured"}), 503);
+        }
         let url = format!("{}/api/v1/internal/music/authorize", base.trim_end_matches('/'));
-        let want_issuer = std::env::var("SOPHIA_EMBED_ISSUER").unwrap_or_else(|_| "silverqueen".to_string());
+        let want_issuer = std::env::var("SOPHIA_EMBED_ISSUER").unwrap_or_default();
         let external = tokio::time::timeout(std::time::Duration::from_secs(8), async {
             let client = reqwest::Client::builder().build().ok()?;
             let res = client.post(url.as_str()).json(&json!({"token": token})).send().await.ok()?;
@@ -982,6 +1094,9 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         let Some(external) = external else {
             return with_status(json!({"error": "invalid or inactive handoff credential"}), 401);
         };
+        if std::env::var("SOPHIA_REQLOG").is_ok() {
+            eprintln!("[reqlog] embed verified parent={parent} ext_len={}", external.len());
+        }
         let Some(user) = auth::wallet_username(&external) else {
             return with_status(json!({"error": "invalid handoff credential"}), 401);
         };
@@ -1502,6 +1617,28 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         let approve = body.get("approve").and_then(Value::as_bool).unwrap_or(false);
         return json_res(browser::resolve_install(approve).await);
     }
+    if method == Method::GET && path == "/v1/face/still" {
+        // The app's ambient head: Sophia's portrait, proxied from the face
+        // sidecar. Public by design — it is her public face.
+        let base = std::env::var("SOPHIA_FACE_SERVER")
+            .unwrap_or_else(|_| "http://127.0.0.1:8300".to_string());
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .build()
+            .expect("http client");
+        let got = match client.get(format!("{base}/still")).send().await {
+            Ok(r) if r.status().is_success() => r.bytes().await.ok(),
+            _ => None,
+        };
+        return match got {
+            Some(b) => hyper::Response::builder()
+                .header("cache-control", "no-store")
+                .header("content-type", "image/jpeg")
+                .body(crate::body::from_bytes(b))
+                .expect("resp"),
+            None => with_status(json!({"error": "face server unavailable"}), 502),
+        };
+    }
     if method == Method::GET && path == "/v1/browser/wake" {
         return hyper::Response::builder()
             .header("content-type", "text/html; charset=utf-8")
@@ -1680,7 +1817,7 @@ async fn route(req: Request<Incoming>, st: Shared) -> Response<Chan> {
         if !self_reference {
             let mut pr = reqwest_client().get(format!("{base}/models"));
             // probe with the key the caller supplied, so a gated base (the
-            // :2020 proxy, sophia.silverqueen.pro) answers honestly
+            // :2020 proxy, or any public front) answers honestly
             if let Some(k) = body.get("api_key").and_then(Value::as_str).filter(|k| !k.is_empty()) {
                 pr = pr.bearer_auth(k);
             }
@@ -1872,7 +2009,7 @@ fn html_resp(parts: &hyper::header::HeaderMap, html: String) -> hyper::Response<
             .expect("304");
     }
     hyper::Response::builder()
-        .header("cache-control", "no-cache")
+        .header("cache-control", "no-store")
         .header("etag", etag)
         .header("content-type", "text/html; charset=utf-8")
         .body(crate::body::one_shot(html))
@@ -2107,8 +2244,9 @@ impl hyper::service::Service<Request<Incoming>> for Svc {
                         .unwrap_or(false);
                 if upgrading {
                     // Same gate as route(): local peers pass; everyone else
-                    // needs a silverqueen.pro Origin (browsers always send one
-                    // on WS handshakes), the access key, or a session token.
+                    // needs a configured public-domain Origin (browsers always
+                    // send one on WS handshakes), the access key, or a session
+                    // token.
                     let peer: Option<SocketAddr> = req.extensions().get::<SocketAddr>().copied();
                     let host = req.headers().get(header::HOST).and_then(|v| v.to_str().ok()).unwrap_or("");
                     let local = peer.map(|p| p.ip().is_loopback()).unwrap_or(false) && host_header_is_loopback(host);
@@ -2235,9 +2373,9 @@ fn cors_headers(resp: &mut Response<Chan>, origin: Option<&str>) {
     let h = resp.headers_mut();
     h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, POST, PUT, DELETE, OPTIONS".parse().expect("static header"));
     h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, "content-type, authorization, x-sophia-token, x-sophia-api-key, x-sophia-local-key, x-sophia-tenant, x-sophia-access-key".parse().expect("static header"));
-    // Echo the Origin only for loopback dev and silverqueen.pro pages; every
-    // other origin gets no ACAO header at all, so cross-origin scripts from
-    // random websites cannot read responses.
+    // Echo the Origin only for loopback dev and configured public-domain
+    // pages; every other origin gets no ACAO header at all, so cross-origin
+    // scripts from random websites cannot read responses.
     if let Some(origin) = origin.filter(|o| auth::cors_origin_allowed(o)) {
         if let Ok(v) = header::HeaderValue::from_str(origin) {
             h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, v);
@@ -2287,6 +2425,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let upstream = st.cfg.lock().expect("cfg lock").base.clone();
     eprintln!("[harness] serving on {}:{}, upstream {upstream}", args.host, args.port);
     tokio::spawn(terminal::serve(st.clone(), terminal::ws_port(args.port)));
+    if auth::current_env().voice {
+        tokio::spawn(voice::serve(st.clone(), voice::voice_port(args.port)));
+    }
     crate::browser::set_port(args.port);
 
     let listener = tokio::net::TcpListener::bind((args.host.as_str(), args.port)).await?;
@@ -2307,16 +2448,78 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 break;
             }
         }
-        let is_ws = match head.windows(4).position(|w| w == b"\r\n\r\n") {
+        let ws_kind = match head.windows(4).position(|w| w == b"\r\n\r\n") {
             Some(p) => {
                 let text = String::from_utf8_lossy(&head[..p + 4]).to_ascii_lowercase();
-                text.starts_with("get /ws/stats") && text.contains("upgrade: websocket")
+                if !text.contains("upgrade: websocket") {
+                    None
+                } else if text.starts_with("get /ws/stats") {
+                    Some("stats")
+                } else if text.starts_with("get /v1/voice") {
+                    Some("voice")
+                } else if text.starts_with("get /v1/face") {
+                    Some("face")
+                } else {
+                    None
+                }
             }
-            None => false,
+            None => None,
         };
+        if ws_kind.as_deref() == Some("voice") {
+            // The call surface: dark unless SOPHIA_VOICE is set in an
+            // untracked .env, and a session-gated call when it is.
+            if !auth::current_env().voice {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+                continue;
+            }
+            let head_l = String::from_utf8_lossy(&head).to_ascii_lowercase();
+            let token_ok = head_query(&head_l)
+                .into_iter()
+                .find(|(k, _)| k == "token")
+                .and_then(|(_, v)| st.auth.verify(&v))
+                .is_some();
+            if auth::current_env().live && !token_ok {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+                continue;
+            }
+            let st2 = st.clone();
+            tokio::spawn(async move {
+                let pr = preread::PreRead::new(head, stream);
+                if let Some((ws, member)) = voice::handshake(pr, st2.clone()).await {
+                    voice::session(st2, ws, member).await;
+                }
+            });
+            continue;
+        }
+        if ws_kind.as_deref() == Some("face") {
+            // Talking-head frames: same session gate as a call, own socket.
+            let head_l = String::from_utf8_lossy(&head).to_ascii_lowercase();
+            let token_ok = head_query(&head_l)
+                .into_iter()
+                .find(|(k, _)| k == "token")
+                .and_then(|(_, v)| st.auth.verify(&v))
+                .is_some();
+            if auth::current_env().live && !token_ok {
+                let _ = stream
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                    .await;
+                continue;
+            }
+            let st2 = st.clone();
+            tokio::spawn(async move {
+                let pr = preread::PreRead::new(head, stream);
+                voice::face_proxy(pr, st2).await;
+            });
+            continue;
+        }
+        let is_ws = ws_kind.as_deref() == Some("stats");
         if is_ws {
             // Same gate as route(): local peers pass; everyone else needs a
-            // silverqueen.pro Origin (browsers always send one on WS
+            // configured public-domain Origin (browsers always send one on WS
             // handshakes), the access key, or a session token.
             let head_l = String::from_utf8_lossy(&head).to_ascii_lowercase();
             let host = head_header(&head_l, "host").unwrap_or_default();

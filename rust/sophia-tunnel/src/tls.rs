@@ -31,7 +31,7 @@ pub async fn connect(server: String, tls: &crate::config::TlsConfig, timeout: Du
         // stream via a thin newtype-free path: callers use TlsConn only for
         // its IO. To keep types simple we require TLS for frps connections;
         // `enable = false` is rejected here.
-        anyhow::bail!("tls.enable = false is not supported (frps on silverqueen.pro requires TLS)");
+        anyhow::bail!("tls.enable = false is not supported (the production frps edge requires TLS)");
     }
 
     let config = build_client_config(tls)?;

@@ -14,6 +14,29 @@ Local serving experiments around **Qwen4-35B-A3B** on a single RTX 4090: a
 `llama.cpp`-fork engine (`qwen4-engine/`), standalone CUDA kernels, speculative
 decoding, and the serving + measurement stack around them.
 
+## What is Sophia?
+
+`sophia` is the client stack around the engine — a local **agent + chat
+workspace** for the model — with two frontends over one shared agent runtime:
+
+- **TUI** — the `sophia` command (`sophia-rs`, from `rust/sophia-cli`), a
+  terminal client; `/agent on` switches to tool-using agent mode.
+- **Web UI** ("sophia harness") — `web/index.html`, served by `sophia-harness`:
+  chat, agent, live terminal, and a browser pane.
+
+The runtime is **`sophia-harness`** (`rust/sophia-harness`): it serves
+`/v1/agent` (the tool loop — browser, bash, files — plus **skills**), hosts the
+web UI, and proxies OpenAI traffic (`/v1/chat/completions`, `/v1/models`) to an
+upstream — the `qwen4-engine` on GPU, or any OpenAI-compatible server (e.g.
+Ollama) in harness mode. Both frontends share this runtime, so a skill or tool
+change applies to both. **`sophia-browserd`** (`rust/sophia-browserd`) is a
+lazy, managed Chromium sidecar behind `sophia install` / `sophia use` /
+`sophia browser`.
+
+Entry points: `./run.sh` (serve; auto-provisions clients), `./run.sh install`
+(provision the Rust clients), and the `sophia` command (dispatcher). See
+[`AGENTS.md`](AGENTS.md) for the full component map and operating notes.
+
 ## Status
 
 Current best decode: **227.6 tok/s** (MTP depth-3 speculative decoding, 8k
@@ -147,7 +170,7 @@ qwen4-engine/
   kernels/dense_gemm/   fused fp-activation int8 GEMV
 tools/                  agent gateway (agentd.py)
 web/                    web UI
-rust/                   TUI client (sophia-rs)
+rust/                   Rust clients (sophia-rs TUI, sophia-harness, sophia-browserd)
 run.sh                  serve entry point (start|stop|restart)
 ```
 
@@ -180,6 +203,67 @@ keepalive freeze, and the port lifecycle.
 ./run.sh stop       # stop whatever serves $PORT
 ./run.sh restart
 ```
+
+An optional, faster serving config for GPU boxes is the **seppia** engine
+behind the harness proxy (stop first, to free the port):
+
+```bash
+./run.sh stop && ./run.sh --seppia --proxy 2020
+```
+
+It is opt-in — plain `./run.sh` above stays the general entry point on every
+machine. `--seppia` runs the vendored seppia engine (full context window, the
+fastest path); without it `run.sh` falls back to the default qwen4-engine
+path, a smaller test-sized context. `--proxy 2020` puts the Rust harness proxy
+on `0.0.0.0:2020` forwarding to the engine on `$PORT` (default `8003`).
+
+### Autostart as a service (survives reboot)
+
+`./run.sh autostart` installs sophia as a **systemd user service** that starts
+automatically at boot and restarts on failure. It is machine-local (it writes
+`~/.config/systemd/user/sophia.service` and enables linger for your user) — it
+is not baked into the repo, so every machine opts in itself. The unit runs the
+canonical start: a best-effort `run.sh stop`, then `run.sh --seppia --proxy
+2020` — never a bare `./run.sh`. Pass your own flags to change it
+(`./run.sh autostart --seppia --proxy 8080`).
+
+```bash
+./run.sh autostart            # install + enable + start now
+./run.sh autostart status     # service state + recent log
+./run.sh autostart off        # stop + disable + remove the service
+```
+
+While the service owns the engine it pauses this repo's `seppia` keepalive
+watchdog (and hands it back on stop), so the two never fight over VRAM.
+Stopping it is therefore either `./run.sh autostart off`, or — if you only want
+to take the server down without uninstalling the service —
+`systemctl --user stop sophia`. (On a machine without systemd the command prints
+the manual Task Scheduler / launchd equivalent instead of failing silently.)
+
+The same start also brings up the **sandbox stack** (production docker daemon +
+the per-user sandbox allocator), and a small supervisor
+(`tools/sandboxd_keepalive.sh`, started by `run.sh`) keeps both converged: if
+either dies — or fails to come up at boot — it is retried within seconds, so
+the agent's per-user containers survive reboots and crashes. The containers
+themselves are created with `--restart unless-stopped`, so docker brings them
+back with the daemon.
+
+### The `sophia` / `njn` / `njn-sophia` commands
+
+`run.sh` installs three names for the same dispatcher: **`sophia`**,
+**`njn-sophia`**, and **`njn`**. They are interchangeable — `sophia install
+<package>`, `sophia use <browser|headless>`, and `sophia browser …` are
+identical to `njn install <package>`, etc. Run any of them with no arguments to
+launch the TUI against the server on `$PORT`.
+
+### Public exposure & tunnels (goldtnl)
+
+For the HTTP edge and tunnels, work from **`~/repo/goldtnl`** (the GSL-licensed
+Caddy/frp replacement — `gntl-server` + `gntl-tunnel`, github.com/oliverbob/
+goldtnl), or the built-in equivalents here: `rust/sophia-frps` (`gntl-server`)
+and `rust/sophia-tunnel` (`gntl-tunnel`) are working copies of the same system,
+and `auto-https-proxy` is the optional TLS edge. See `rust/README.md`
+("Tunnel stack") for the current cutover status.
 
 ### Any machine, with or without a GPU
 
@@ -223,6 +307,47 @@ Pass-through knobs (env, forwarded to `fullvram_serve.sh` / the engine):
 Notes: starting takes the port (anything else on it, e.g. the reference
 server, is stopped), freezes the seppia keepalive watchdog for the session,
 and gates on free VRAM (~22 GB for full offload) before loading.
+
+### Browser sidecar — `sophia install` / `sophia use`
+
+`sophia-browserd` lives in `rust/` and is built + installed by `run.sh` like the
+other clients. It is a lazy, package-managed Chromium for the agent and for
+one-shot screenshots — nothing is downloaded until you ask:
+
+```bash
+sophia install headless     # small headless-only Chromium (chrome-headless-shell)
+sophia install browser      # full headed Chromium (pulls headless as a dep)
+sophia use headless         # default sidecar launches to headless
+sophia use browser           # ... or headed (the default)
+sophia browser status       # installs, resolved binary, current mode
+sophia browser run <url> [--screenshot P] [--headless] [--w N] [--h N]
+```
+
+Resolution order is `$SOPHIA_BROWSERD_EXEC` → managed install → system
+chromium/chrome, so a box that already has a browser downloads nothing. State
+(resumable downloads, mode, progress) lives under
+`~/.local/share/sophia-browserd/`. The `sophia` dispatcher routes `install`,
+`use`, and `browser` to the sidecar and everything else to the TUI
+(`sophia-rs`).
+
+### Voice in/out — `./run.sh voice`
+
+The voice call surface (plus the TUI mic key and audio-attachment
+transcription) runs on a pluggable whisper backend — OpenAI whisper CLI,
+whisper-ctranslate2, or whisper.cpp — chosen in `.env`
+(`SOPHIA_STT_BACKEND`); replies are spoken by the Kokoro-82M TTS server
+(`tools/voice/`). Both are CPU-first: on a machine where the GPU belongs to
+the model engine, the voice stack never touches VRAM.
+
+```bash
+./run.sh voice          # install the STT backend named in .env (+ its model)
+./run.sh voice tts      # provision the Kokoro TTS server (venv + ~354 MB model)
+./run.sh voice status   # what is installed, what is running
+```
+
+A plain `./run.sh start` auto-installs the backend named in `.env` (once)
+and starts TTS when `SOPHIA_VOICE=1`. Backend comparison, model table, env
+reference and troubleshooting: **docs/voice.md**.
 
 ### Hybrid drafter: serving & benchmarking
 
@@ -318,14 +443,15 @@ tokens against the harness. `LIVE` unset/false = plain single-user mode.
   machine API for callers outside the logged-in flow. Drive/sandbox APIs and
   everything under `/v1/admin/*` still require a real session.
 
-Additionally, non-loopback requests must originate from a `silverqueen.pro`
-page (`Origin`/`Referer` under `silverqueen.pro`, e.g. the panel,
-`comchain.silverqueen.pro` and its iframe embed, `sq.silverqueen.pro`) or
-present the access key; loopback (`127.0.0.1`/`::1`) is untouched. The public
-surface stays open: `/health`, `/`, `/live`, `/register`, `/assets/*` and the
-`/p/` capability URLs. **Rotating the key**: set a new `SOPHIA_ACCESS_KEY` in
-`.env` — it is re-read on every request, takes effect immediately, and touches
-nothing else.
+Additionally, non-loopback requests must originate from a page under one of
+the configured **public domains** (`SOPHIA_PUBLIC_DOMAINS`, comma-separated —
+`Origin`/`Referer` checks accept that domain and its subdomains) or present
+the access key; with the variable unset, no public domain is trusted and
+external callers need the key. Loopback (`127.0.0.1`/`::1`) is untouched. The
+public surface stays open: `/health`, `/`, `/live`, `/register`, `/assets/*`
+and the `/p/` capability URLs. **Rotating the key**: set a new
+`SOPHIA_ACCESS_KEY` in `.env` — it is re-read on every request, takes effect
+immediately, and touches nothing else.
 
 **User-drives database.** The durable state behind the cloud drives (users,
 drives, file index, audit, sandbox registry) lives in a self-hosted
@@ -396,3 +522,82 @@ prefill); runs are gated on the GPU being free.
 
 Raw: `qwen4-engine/results/iq4xs.c8192.*.json`. The 128k context OOMs on a
 24 GB card (KV-cache alloc).
+
+## Live camera on voice calls
+
+While a call is open, the camera sheet streams a live view to Sophia: one
+downscaled JPEG per second (≤512 px long edge, JPEG q≈0.6) rides the call
+socket as a `video_frame` message. The harness keeps only the newest frame in
+the call's ephemeral slot and attaches it to each voice turn, so Sophia
+answers against what your camera sees *now*, not a snapshot of when the sheet
+opened. The cadence is the `setInterval` period in `camLiveStart()` in
+`web/index.html` (1000 ms today); the status pill in the sheet reports call
+state (`Listening… / Thinking… / Speaking…`) and whether the feed is live.
+
+Framing lives in the voice system prompt (`rust/sophia-harness/src/voice.rs`):
+the frame is never called a photo — it is Sophia's own live camera, seen from
+her point of view. The conversation stays the topic and the view is context:
+she speaks from inside what she sees, in first person, and mentions the view
+only when it matters. The sheet carries a flip button (`#cam-flip`) that swaps
+facing mode environment ↔ user mid-call by stopping the video track and
+re-acquiring on the other mode; the call and the feed are uninterrupted.
+
+
+## Talking head on voice calls (MuseTalk)
+
+Voice calls can show a photoreal face that lip-syncs Sophia's replies. It is a
+local sidecar, `tools/voice/face-server.py` (port 8300), running MuseTalk v1.5
+in fp16 — no cloud, no per-member flag: the harness probes the sidecar's
+`/still` when a call opens, and if nothing answers the call proceeds faceless
+exactly as before.
+
+The path a reply takes: the voice TTS pump posts each synthesised WAV to
+`/speak`; the sidecar runs whisper-tiny over it and denoises the face crop at
+25 fps (batch 4 on the 4090, faster than realtime), streaming JPEG frames as
+`[pts_ms u32][seq u32] + jpeg` over its `/ws` socket. Those frames reach the
+browser on a dedicated connection: the harness exposes `/v1/face`, which
+proxies the sidecar's socket to whoever is logged in, so the call socket
+stays audio-only and a dropped frame can never desync the voice path. The
+sidecar pushes the idle still the moment a frame socket connects, and the
+voice sheet draws every frame on a round canvas. Barge-in posts `/stop`,
+which aborts the render mid-utterance.
+
+The face itself is an avatar built once from a single portrait: landmarks,
+VAE latents and the blend mask live in `~/repo/LiveTalking/data/avatars/<id>`
+(rebuild with `/tmp/opencode/build-avatar.py`-style steps: landmarks →
+face-parse mask → VAE latents). Weights live in `~/repo/MuseTalk/models` and
+are symlinked into `~/repo/LiveTalking/models`.
+
+VRAM is the constraint that shapes everything. The head holds ~2.6 GiB at
+fp16 steady state, but `unet.pth` was saved on a GPU, so a naive load puts its
+3.2 GiB of fp32 weights straight into VRAM and peaks ~5 GiB during the fp16
+transition — fatal next to the engine. `face-server.py` therefore builds the
+unet on CPU (`use_float16=True`, `device=cpu`) and moves it once. The engine
+runs with `SEPPIA_VRAM=16gb` (16 GiB budget + ~1.3 GiB context/scratch): at
+18gb the head and the engine do not fit on a 24 GiB card together, at 16gb
+they do with ~2 GiB to spare for whisper and KV growth.
+
+The sidecar runs as a user service — `sophia-face.service` (enabled, auto-restart,
+survives reboots via linger): `systemctl --user status sophia-face`. Restart it
+after rebuilding the avatar; the harness picks frames up on the next call.
+
+The front camera previews mirrored (selfie convention, `.cam-pop video.mirror`
+in `web/index.html`); the frames sent to Sophia stay true-orientation so
+anything she reads comes through the way the world looks.
+
+## GPU memory partition (one card, several hungry tenants)
+
+The 4090 hosts the inference engine, the talking head, and small desktop
+spikes. Each tenant gets a hard ceiling so nobody can starve another:
+
+| tenant | ceiling | enforced by |
+|---|---|---|
+| seppia engine | ~15 gb resident: 12 gb pool budget + ~2.9 gb dense/drafter/context; KV capped at the 256k ctx | `--vram-budget` in `seppia_keepalive.sh` (env `SEPPA_VRAM_BUDGET`; pool budget, process total runs ~2.9 gb above it) |
+| talking head (MuseTalk fp16) | ~4.4 gb | `torch.cuda.set_per_process_memory_fraction(0.18)`; on OOM it shrinks its own batch and retries — never the engine's memory |
+| whisper STT | 0 gb GPU — runs CPU (`-ng`) | launch flag in `run.sh` |
+| Kokoro TTS | 0 gb GPU — CPU onnxruntime | launch |
+| reserve | remainder (~2-3 gb) for spikes/fragmentation | `sophia-vram-watch` warns under 700 MiB free |
+
+Measured reality: engine ~17.5 gb resident at the 15 gb budget, head ~3-4 gb
+when rendering, free ~2-3 gb. The watchdog (`sophia-vram-watch.service`) logs
+free memory every 20 s and warns when the reserve is gone.

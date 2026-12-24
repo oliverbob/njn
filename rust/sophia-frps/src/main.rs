@@ -83,7 +83,6 @@ fn build_tls() -> Result<(
 )> {
     let certified = rcgen::generate_simple_self_signed(vec![
         "localhost".to_string(),
-        "silverqueen.pro".to_string(),
     ])?;
     let cert_der =
         rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());

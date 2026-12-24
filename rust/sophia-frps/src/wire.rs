@@ -109,7 +109,7 @@ pub struct NewProxyResp {
 }
 
 /// Client -> server on a fresh work connection. Only `run_id` is needed for
-/// token auth without extra scopes (which is what silverqueen.pro uses).
+/// token auth without extra scopes (which is what the production edge uses).
 #[derive(Debug, Serialize)]
 pub struct NewWorkConn {
     pub run_id: String,

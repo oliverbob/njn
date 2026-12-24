@@ -48,7 +48,7 @@ start_seppia(){
     setsid nohup "$SOPHIA/build/sm89/seppia" serve \
       "./Qwen4-35B-A3B/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf" \
       --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 \
-      --vram-budget 18gb --host 0.0.0.0 --port "$PORT" --model-id qwen4-dflash \
+      --vram-budget "${SEPPA_VRAM_BUDGET:-12gb}" --host 0.0.0.0 --port "$PORT" --model-id qwen4-dflash \
       --drafter-path "$DRAFTER_REL" --suffix-corpus "$SUFFIX_CORPUS" \
       --kv-host-budget 4gb --kv-disk auto \
       >>"$SOPHIA/seppia.keepalive.log" 2>&1 &

@@ -13,6 +13,11 @@
 #           ./run.sh restart    stop if running, then start again
 #           ./run.sh install    provision this machine (build + install the Rust
 #                               clients; works with or without a GPU)
+#           ./run.sh voice      provision speech I/O: installs the STT backend
+#                               named in .env (SOPHIA_STT_BACKEND), `voice tts`
+#                               provisions the Kokoro TTS server (see docs/voice.md)
+#           ./run.sh autostart  install sophia as a service that survives reboot
+#                               (systemd; `autostart status` / `autostart off`)
 #
 # Runs on any machine, with or without a GPU: without an NVIDIA GPU (or without
 # local weights) run.sh falls back to harness mode — sophia-harness serves the
@@ -61,6 +66,17 @@ port_pids() {
   printf '%s\n' $pids | grep -E '^[0-9]+$' | sort -u
 }
 
+# pid alive = exists AND is not a zombie: a corpse pending reap answers
+# kill -0 too, which would make a dead child look healthy forever.
+pid_alive() {
+  local p="$1" s
+  [ -n "$p" ] || return 1
+  kill -0 "$p" 2>/dev/null || return 1
+  local st
+  st=$(ps -o stat= -p "$p" 2>/dev/null | tr -d ' ')
+  [ -n "$st" ] && [ "${st#Z}" = "$st" ]
+}
+
 stop_ref_server() {
   local pids
   pids=$(port_pids "$PORT")
@@ -105,6 +121,7 @@ export PORT
 SEPPA_MODE=0
 PROXY_PORT=""
 WITH_RUSTUP=0
+AUTOSTART_FLAG=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --seppia) SEPPA_MODE=1; shift ;;
@@ -114,8 +131,9 @@ while [ $# -gt 0 ]; do
     --proxy=*) PROXY_PORT="${1#--proxy=}"; shift ;;
     --with-rustup|--rust) WITH_RUSTUP=1; shift ;;
     --no-install) SOPHIA_AUTOINSTALL=0; export SOPHIA_AUTOINSTALL; shift ;;
+    --autostart) AUTOSTART_FLAG=1; shift ;;
     --sophia) echo "run.sh: '--sophia' is not a flag; did you mean --seppia?" >&2; exit 2 ;;
-    --*) echo "run.sh: unknown flag '$1' (try --seppia, --proxy N, --with-rustup)" >&2; exit 2 ;;
+    --*) echo "run.sh: unknown flag '$1' (try --seppia, --proxy N, --autostart, --with-rustup)" >&2; exit 2 ;;
     *) break ;;
   esac
 done
@@ -131,6 +149,9 @@ start_seppia() {
     SEPPIA_PORT="${SEPPIA_PORT:-$PORT}"
     export SEPPIA_PORT
     start_proxy
+    # LIVE mode needs its sandbox allocator (per-user production containers)
+    # up before the agent can run tools — same as the harness-mode path.
+    ensure_sandboxd
     exec "$ROOT/seppia_run.sh"
 }
 
@@ -148,6 +169,9 @@ start_proxy() {
         return 0
     fi
     mkdir -p logs
+    # Point the harness at the resident STT server so turns transcribe over
+    # HTTP instead of cold-spawning the CLI; a dead server falls back safely.
+    export SOPHIA_WHISPER_SERVER="${SOPHIA_WHISPER_SERVER:-http://127.0.0.1:${SOPHIA_WHISPER_PORT:-8290}}"
     local extra=()
     [ -n "${HARNESS_MODEL:-}" ] && extra=(--model "$HARNESS_MODEL")
     nohup "$hb" --host 0.0.0.0 --port "$PROXY_PORT" \
@@ -179,16 +203,18 @@ ensure_sandboxd() {
     }
     ensure_dockerd
     ensure_local_container
-    if [ -f drive/sandboxd.pid ] && kill -0 "$(cat drive/sandboxd.pid)" 2>/dev/null; then
+    # One supervisor loop keeps docker + sandboxd converged — after a reboot,
+    # after a crash, whenever the stack starts (tools/sandboxd_keepalive.sh).
+    if [ -f drive/sandboxd-keepalive.pid ] && pid_alive "$(cat drive/sandboxd-keepalive.pid)"; then
         return 0
     fi
     mkdir -p drive
     # session tokens are issued/verified by the RUST HARNESS (--proxy port),
     # not by the engine on $PORT — fall back to $PORT only without a proxy
     SOPHIA_AUTH_URL="${SOPHIA_AUTH_URL:-http://127.0.0.1:${PROXY_PORT:-$PORT}}" \
-        nohup python3 "$ROOT/tools/sandboxd.py" >> "$ROOT/drive/sandboxd.log" 2>&1 &
-    echo $! > drive/sandboxd.pid
-    echo "[run] sandboxd: per-user production sandboxes on :${SANDBOX_PORT:-8091} (pid $(cat drive/sandboxd.pid), log drive/sandboxd.log)"
+        nohup bash "$ROOT/tools/sandboxd_keepalive.sh" loop >> "$ROOT/drive/sandboxd-keepalive.log" 2>&1 &
+    echo $! > drive/sandboxd-keepalive.pid
+    echo "[run] sandbox keepalive: per-user production sandboxes on :${SANDBOX_PORT:-8091} (pid $(cat drive/sandboxd-keepalive.pid), log drive/sandboxd-keepalive.log)"
 }
 
 # LIVE mode: the production docker daemon must be up before sandboxd can
@@ -248,6 +274,11 @@ ensure_local_container() {
 # being present, so it works on client-only machines too.
 stop_stack() {
     stop_proxy
+    # stop the supervisor first, or it just respawns what we kill below
+    if [ -f drive/sandboxd-keepalive.pid ]; then
+        kill "$(cat drive/sandboxd-keepalive.pid)" 2>/dev/null || true
+        rm -f drive/sandboxd-keepalive.pid
+    fi
     if [ "${LIVE:-}" = "true" ] && [ -f drive/sandboxd.pid ]; then
         kill "$(cat drive/sandboxd.pid)" 2>/dev/null || true
         rm -f drive/sandboxd.pid
@@ -296,15 +327,20 @@ install_cmd() {
             return 1
         fi
     fi
-    echo "[install] building sophia-rs + sophia-harness (release)..."
-    (cd rust && cargo build --release -p sophia-cli -p sophia-harness) || {
+    echo "[install] building sophia-rs + sophia-harness + sophia-browserd (release)..."
+    (cd rust && cargo build --release -p sophia-cli -p sophia-harness -p sophia-browserd) || {
         echo "[install] ERROR: cargo build failed" >&2
         return 1
     }
     mkdir -p "$HOME/.local/bin"
-    cp -f rust/target/release/sophia-rs rust/target/release/sophia-harness "$HOME/.local/bin/"
+    cp -f rust/target/release/sophia-rs rust/target/release/sophia-harness rust/target/release/sophia-browserd "$HOME/.local/bin/"
     if [ -f "$ROOT/tools/sophia" ]; then
       ln -sf "$ROOT/tools/sophia" "$HOME/.local/bin/sophia"
+      # aliases: njn (package/download management) + njn-sophia — same
+      # dispatcher, three names (sophia / njn-sophia / njn)
+      for a in njn njn-sophia; do
+        [ -f "$ROOT/tools/$a" ] && ln -sf "$ROOT/tools/$a" "$HOME/.local/bin/$a"
+      done
     fi
     # the api-keys database belongs to the harness: provision it here so it
     # exists right after install (the harness also creates it on first use).
@@ -366,12 +402,16 @@ install_cmd() {
 # builds and installs both binaries into ~/.local/bin.
 ensure_rust_cli() {
   # the `sophia` command: TUI launcher, installed even when the binaries
-  # already exist (it lives in the repo; ~/.local/bin/sophia symlinks it)
+  # already exist (it lives in the repo; ~/.local/bin/sophia symlinks it).
+  # Aliases njn + njn-sophia point at the same dispatcher.
   if [ -f "$ROOT/tools/sophia" ]; then
     mkdir -p "$HOME/.local/bin"
     ln -sf "$ROOT/tools/sophia" "$HOME/.local/bin/sophia"
+    for a in njn njn-sophia; do
+      [ -f "$ROOT/tools/$a" ] && ln -sf "$ROOT/tools/$a" "$HOME/.local/bin/$a"
+    done
   fi
-  if command -v sophia-rs >/dev/null 2>&1 && command -v sophia-harness >/dev/null 2>&1; then
+  if command -v sophia-rs >/dev/null 2>&1 && command -v sophia-harness >/dev/null 2>&1 && command -v sophia-browserd >/dev/null 2>&1; then
     return 0
   fi
   command -v cargo >/dev/null 2>&1 || export PATH="$HOME/.cargo/bin:$PATH"
@@ -392,22 +432,263 @@ ensure_rust_cli() {
     export PATH="$HOME/.cargo/bin:$PATH"
   fi
   echo "[run] building Rust clients (first build can take a few minutes)..."
-  if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness); then
+  if ! (cd rust && cargo build --release -p sophia-cli -p sophia-harness -p sophia-browserd); then
     echo "[run] ERROR: Rust client build failed — refusing to run a stale binary" >&2
     exit 1
   fi
   mkdir -p "$HOME/.local/bin"
   cp -f rust/target/release/sophia-rs "$HOME/.local/bin/sophia-rs"
   cp -f rust/target/release/sophia-harness "$HOME/.local/bin/sophia-harness"
+  cp -f rust/target/release/sophia-browserd "$HOME/.local/bin/sophia-browserd"
   if [ -w /usr/local/bin ] && [ ! -e /usr/local/bin/sophia-rs ]; then
     ln -s "$HOME/.local/bin/sophia-rs" /usr/local/bin/sophia-rs 2>/dev/null
   fi
-  echo "[run] installed sophia-rs + sophia-harness (Rust clients) into ~/.local/bin"
+  echo "[run] installed sophia-rs + sophia-harness + sophia-browserd (Rust clients) into ~/.local/bin"
+}
+
+# Voice I/O provisioning (tools/voice-setup.sh, docs/voice.md):
+#   * an STT backend named in .env that is not installed yet gets installed
+#     once, here — the "pick it in .env and it downloads for you" path;
+#     SOPHIA_AUTOINSTALL=0 opts out (same knob as the Rust clients);
+#   * with SOPHIA_VOICE=1 the Kokoro TTS server is started when it is down.
+ensure_voice() {
+  local be="${SOPHIA_STT_BACKEND:-auto}"
+  case "$be" in
+    ""|auto) ;;
+    *)
+      if ! bash "$ROOT/tools/voice-setup.sh" check "$be" >/dev/null 2>&1; then
+        echo "[run] SOPHIA_STT_BACKEND=$be is not installed yet — running tools/voice-setup.sh (once)"
+        bash "$ROOT/tools/voice-setup.sh" stt "$be" \
+          || echo "[run] STT install failed — voice input stays dark until './run.sh voice' succeeds"
+      fi
+      ;;
+  esac
+  local voice="${SOPHIA_VOICE:-0}"
+  # Resident whisper server: keeps the STT model (and its CUDA context) warm
+  # between turns — a per-call spawn pays ~1s of init every utterance. The
+  # harness reads SOPHIA_WHISPER_SERVER and falls back to the CLI spawn when
+  # this is not answering, so a dead server never breaks a call.
+  local wbin="$HOME/.local/share/sophia/stt/src/whisper.cpp/build/bin/whisper-server"
+  local wport="${SOPHIA_WHISPER_PORT:-8290}"
+  if [ -x "$wbin" ] && ! curl -s -m 1 -o /dev/null "http://127.0.0.1:${wport}/" 2>/dev/null; then
+    local wmodel="${SOPHIA_WHISPER_MODEL:-medium}"
+    echo "[run] starting resident whisper server on :${wport} (model ${wmodel})"
+    mkdir -p "$ROOT/logs"
+    # GPU STT: whisper.cpp was built with CUDA; ggml-medium (~1.6G of VRAM)
+    # fits the headroom beside the engine, and CPU-only (-ng) ran slower than
+    # realtime — that was the voice line's lag. Keep an eye on VRAM if the
+    # engine's KV cache grows; drop to SOPHIA_WHISPER_MODEL=small if it bites.
+    nohup "$wbin" -m "$HOME/.local/share/sophia/stt/models/whisper-cpp/ggml-${wmodel}.bin" \
+      -l auto --port "$wport" -t 4 >> "$ROOT/logs/whisper-server.log" 2>&1 &
+  fi
+  if [ "$voice" = "1" ] || [ "$voice" = "true" ]; then
+    if ! curl -s -m 2 "http://127.0.0.1:${SOPHIA_TTS_PORT:-8199}/health" >/dev/null 2>&1; then
+      if [ -x "$ROOT/tools/voice/.venv/bin/python" ] && [ -f "$ROOT/tools/voice/models/kokoro-v1.0.onnx" ]; then
+        echo "[run] starting Kokoro TTS server on :${SOPHIA_TTS_PORT:-8199}"
+        mkdir -p "$ROOT/logs"
+        ( cd "$ROOT" && nohup "$ROOT/tools/voice/.venv/bin/python" "$ROOT/tools/voice/tts-server.py" \
+            >> "$ROOT/logs/tts.log" 2>&1 & echo $! > "$ROOT/logs/tts.pid" )
+        for _ in $(seq 1 30); do
+          curl -s -m 2 "http://127.0.0.1:${SOPHIA_TTS_PORT:-8199}/health" >/dev/null 2>&1 && break
+          sleep 1
+        done
+      else
+        echo "[run] SOPHIA_VOICE=1 but Kokoro TTS is not provisioned — run './run.sh voice tts'"
+      fi
+    fi
+  fi
+}
+
+# ─── autostart: serve as a service that survives reboot ──────────────────────
+# ./run.sh autostart            install + enable + start now (default config:
+#                               the standard start, --seppia --proxy 2020;
+#                               pass your own flags to override, e.g.
+#                               `./run.sh autostart --seppia --proxy 8080`)
+# ./run.sh autostart status     show service state + recent log
+# ./run.sh autostart off        stop + disable + remove the service
+# ./run.sh --autostart          same as `autostart` (flag form)
+#
+# Linux/systemd: a user unit (~/.config/systemd/user/sophia.service) with
+# `loginctl enable-linger`, so it starts at boot without anyone logging in.
+# If the user bus is unavailable it falls back to a system unit via sudo.
+# Windows/macOS: not automated yet (optional per project decision) — the
+# command prints the manual equivalents instead of failing silently.
+AUTOSTART_UNIT="sophia"
+AUTOSTART_DEFAULT_ARGS="--seppia --proxy 2020"
+
+autostart_machine_check() {
+  # "checks the linux machine": report what autostart depends on before
+  # touching anything, so a failed install is self-explanatory.
+  echo "[autostart] machine check:"
+  echo "  repo:        $ROOT"
+  if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
+    echo "  init:        systemd ($(systemctl --version 2>/dev/null | head -1))"
+  else
+    echo "  init:        no systemd — automatic service install unavailable"
+    return 1
+  fi
+  if systemctl --user daemon-reload >/dev/null 2>&1; then
+    echo "  user bus:    ok (systemctl --user usable)"
+  else
+    echo "  user bus:    unavailable — will fall back to a system unit via sudo"
+  fi
+  local linger
+  linger="$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || echo unknown)"
+  echo "  linger:      $linger (needed so the service runs at boot without a login)"
+  echo "  user:        $USER @ $(hostname)"
+  return 0
+}
+
+autostart_write_unit() {
+  # $1 = unit file path, $2 = run.sh args string, $2nd = empty|user
+  local dest="$1" args="$2" scope="${3:-user}"
+  local extra=()
+  [ "$scope" = system ] && extra=("User=$USER")
+  # If this repo's seppia keepalive watchdog is around, freeze it while the
+  # service owns the engine (same pause flag run.sh uses for GPU work) and
+  # hand it back when the service stops — the two must not race for VRAM.
+  local ka="$ROOT/qwen4-engine/scripts/seppia_keepalive.sh"
+  local after="network-online.target"
+  local pre=() post=()
+  if [ -f "$ka" ]; then
+    after="$after seppia-keepalive.service"
+    pre=("ExecStartPre=$ROOT/qwen4-engine/scripts/seppia_keepalive.sh pause")
+    post=("ExecStopPost=$ROOT/qwen4-engine/scripts/seppia_keepalive.sh resume")
+  fi
+  mkdir -p "$(dirname "$dest")"
+  cat > "$dest" <<EOF
+[Unit]
+Description=sophia (njn) server — run.sh
+Documentation=file://$ROOT/README.md
+After=$after
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=$ROOT
+Environment=PATH=$PATH
+${extra[@]+"${extra[@]}"}
+${pre[@]+"${pre[@]}"}
+# canonical start: tear down any stale stack first (best-effort), then
+# run the serving command — never a bare ./run.sh
+ExecStartPre=-$ROOT/run.sh stop
+ExecStart=$ROOT/run.sh $args
+${post[@]+"${post[@]}"}
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+
+[Install]
+WantedBy=default.target
+EOF
+}
+
+autostart_cmd() {
+  local action="${1:-on}"
+  # flags may follow the subcommand too: ./run.sh autostart --seppia --proxy N
+  local seppa="$SEPPA_MODE" proxy="$PROXY_PORT"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      on|off|status) action="$1"; shift ;;
+      --seppia) seppa=1; shift ;;
+      --proxy) [ -n "${2:-}" ] || { echo "run.sh: --proxy needs a port" >&2; exit 2; }; proxy="$2"; shift 2 ;;
+      --proxy=*) proxy="${1#--proxy=}"; shift ;;
+      *) echo "run.sh autostart: unknown argument '$1' (expected: on|off|status, or --seppia/--proxy N)" >&2; exit 2 ;;
+    esac
+  done
+
+  case "$action" in
+    on)
+      autostart_machine_check || {
+        echo "[autostart] this machine can't be autostarted automatically yet." >&2
+        echo "[autostart]   Windows: Task Scheduler — create an 'At startup' task running" >&2
+        echo "[autostart]            $ROOT\\run.sh $AUTOSTART_DEFAULT_ARGS" >&2
+        echo "[autostart]   macOS:   a launchd LaunchAgent (~/Library/LaunchAgents) with" >&2
+        echo "[autostart]            RunAtLoad + KeepAlive running '$ROOT/run.sh $AUTOSTART_DEFAULT_ARGS'" >&2
+        exit 1
+      }
+      local args=()
+      [ "$seppa" = 1 ] && args+=(--seppia)
+      [ -n "$proxy" ] && args+=(--proxy "$proxy")
+      [ "${#args[@]}" -eq 0 ] && read -r -a args <<< "$AUTOSTART_DEFAULT_ARGS"
+      local unit_args="${args[*]}"
+      echo "[autostart] service command: run.sh $unit_args"
+
+      # preferred: user unit + linger. fallback: system unit via sudo.
+      if systemctl --user daemon-reload >/dev/null 2>&1; then
+        autostart_write_unit "$HOME/.config/systemd/user/$AUTOSTART_UNIT.service" "$unit_args" user
+        if ! loginctl enable-linger "$USER" >/dev/null 2>&1; then
+          sudo -n loginctl enable-linger "$USER" >/dev/null 2>&1 \
+            || echo "[autostart] WARNING: could not enable linger — the service will only" \
+                 "start after you log in, not at boot (run 'sudo loginctl enable-linger $USER')" >&2
+        fi
+        systemctl --user daemon-reload
+        systemctl --user enable --now "$AUTOSTART_UNIT.service" || {
+          echo "[autostart] ERROR: could not enable/start the user service" >&2; exit 1; }
+        echo "[autostart] installed: systemctl --user unit '$AUTOSTART_UNIT.service' (enabled, started, linger on)"
+      elif command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1; then
+        autostart_write_unit "/tmp/$AUTOSTART_UNIT.service" "$unit_args" system
+        sudo install -m 0644 "/tmp/$AUTOSTART_UNIT.service" "/etc/systemd/system/$AUTOSTART_UNIT.service" \
+          && rm -f "/tmp/$AUTOSTART_UNIT.service"
+        sudo systemctl daemon-reload
+        sudo systemctl enable --now "$AUTOSTART_UNIT.service" || {
+          echo "[autostart] ERROR: could not enable/start the system service" >&2; exit 1; }
+        echo "[autostart] installed: system unit '$AUTOSTART_UNIT.service' (enabled, started, runs as $USER)"
+      else
+        echo "[autostart] ERROR: no usable systemd user bus, and no passwordless sudo" >&2
+        echo "[autostart]   for the system-unit fallback" >&2
+        exit 1
+      fi
+      echo "[autostart] logs:  journalctl --user -u $AUTOSTART_UNIT -f   (system: sudo journalctl -u $AUTOSTART_UNIT -f)"
+      echo "[autostart] stop:  ./run.sh autostart off    (or: systemctl --user disable --now $AUTOSTART_UNIT)"
+      ;;
+    off)
+      if systemctl --user list-unit-files "$AUTOSTART_UNIT.service" >/dev/null 2>&1 \
+         && [ -f "$HOME/.config/systemd/user/$AUTOSTART_UNIT.service" ]; then
+        systemctl --user disable --now "$AUTOSTART_UNIT.service" 2>/dev/null || true
+        rm -f "$HOME/.config/systemd/user/$AUTOSTART_UNIT.service"
+        systemctl --user daemon-reload
+        echo "[autostart] removed user unit '$AUTOSTART_UNIT.service' (stopped + disabled)"
+      elif [ -f "/etc/systemd/system/$AUTOSTART_UNIT.service" ]; then
+        sudo systemctl disable --now "$AUTOSTART_UNIT.service" 2>/dev/null \
+          || { echo "[autostart] ERROR: need sudo to remove the system unit" >&2; exit 1; }
+        sudo rm -f "/etc/systemd/system/$AUTOSTART_UNIT.service"
+        sudo systemctl daemon-reload
+        echo "[autostart] removed system unit '$AUTOSTART_UNIT.service' (stopped + disabled)"
+      else
+        echo "[autostart] no '$AUTOSTART_UNIT' service installed — nothing to do"
+      fi
+      ;;
+    status)
+      if [ -f "$HOME/.config/systemd/user/$AUTOSTART_UNIT.service" ]; then
+        systemctl --user status "$AUTOSTART_UNIT.service" --no-pager --lines=15 || true
+        echo
+        echo "logs: journalctl --user -u $AUTOSTART_UNIT -f"
+      elif [ -f "/etc/systemd/system/$AUTOSTART_UNIT.service" ]; then
+        sudo systemctl status "$AUTOSTART_UNIT.service" --no-pager --lines=15 || true
+      else
+        echo "[autostart] '$AUTOSTART_UNIT' service is not installed — './run.sh autostart' to set it up"
+        exit 1
+      fi
+      ;;
+  esac
 }
 
 CMD="${1:-start}"
+[ "$AUTOSTART_FLAG" = 1 ] && CMD=autostart
 STATS_MODE=0
 case "$CMD" in
+  autostart)
+    # install/manage the boot service (see autostart_cmd above)
+    [ "${1:-}" = "autostart" ] && shift
+    autostart_cmd "$@"
+    exit $?
+    ;;
+  voice)
+    # Speech I/O provisioning: STT backend from .env, `voice tts`, `voice status`
+    shift || true
+    exec bash "$ROOT/tools/voice-setup.sh" "$@"
+    ;;
   install)
     for a in "$@"; do
       case "$a" in --with-rustup|--rust) WITH_RUSTUP=1 ;; esac
@@ -416,10 +697,12 @@ case "$CMD" in
     exit $?
     ;;
   start)
+    ensure_voice
     [ "$SEPPA_MODE" = 1 ] && start_seppia
     stop_ref_server || true  # Ensure clean start even if already running
     ;;
   stats)
+    ensure_voice
     [ "$SEPPA_MODE" = 1 ] && start_seppia
     # Same as start, plus quantize-path instrumentation: with
     # GGML_CUDA_QUANT_STATS=1 the engine logs "quant_stats: onsite=N
@@ -476,11 +759,18 @@ case "$CMD" in
     exec "$SR"
     ;;
   -h|--help|help)
-    echo "usage: ./run.sh [--seppia] [--proxy N] [install|start|stats|stop|restart|tui]   (tunables live in the settings block below)"
+    echo "usage: ./run.sh [--seppia] [--proxy N] [--autostart] [install|start|stats|stop|restart|autostart|tui|voice]   (tunables live in the settings block below)"
     echo "  install = provision this machine explicitly (build + install sophia-rs/"
-    echo "            sophia-harness into ~/.local/bin; --with-rustup bootstraps Rust)."
+    echo "            sophia-harness + sophia-browserd into ~/.local/bin; --with-rustup bootstraps Rust)."
     echo "            Usually unneeded: the first plain run auto-provisions the same"
     echo "            way (opt out with --no-install / SOPHIA_AUTOINSTALL=0)."
+    echo "  voice   = provision speech I/O: installs the STT backend named in .env"
+    echo "            (SOPHIA_STT_BACKEND: whisper | ctranslate2 | whisper-cpp);"
+    echo "            'voice tts' provisions the Kokoro TTS server. See docs/voice.md."
+    echo "  autostart = install sophia as a systemd service that survives reboot"
+    echo "              (user unit + linger; default config: --seppia --proxy 2020,"
+    echo "              override with flags). 'autostart status' shows state;"
+    echo "              'autostart off' stops + disables + removes it."
     echo "  --seppia = run the repo seppia engine (engines/seppia) via seppia_run.sh"
     echo "             (repo build engines/seppia/build/sm89/seppia only; BUILD=1"
     echo "              builds it; SEPPIA_BIN overrides; serves on $PORT)"
@@ -497,12 +787,13 @@ case "$CMD" in
     echo "             VMM grow-on-demand KV auto-disables for SLOTS>1; restart to change)"
     echo "  stats = start with quant_stats instrumentation (onsite/scratch counters in the server log)"
     echo "clients: sophia-rs = Rust TUI/CLI (rust/) · sophia-harness = Rust proxy for weightless mode"
+    echo "         sophia-browserd = lazy managed-Chromium sidecar (rust/); driven by sophia install/use"
     echo "  no GPU / no weights: run.sh serves sophia-harness instead — web UI + OpenAI proxy on"
     echo "            \$PORT (default upstream http://127.0.0.1:11434/v1; override: HARNESS_UPSTREAM)"
     exit 0
     ;;
   *)
-    echo "run.sh: unknown command '$CMD' (expected start|stats|stop|restart)" >&2
+    echo "run.sh: unknown command '$CMD' (expected start|stats|stop|restart|install|autostart|tui|voice)" >&2
     exit 1
     ;;
 esac
@@ -644,6 +935,9 @@ if [ "$NEED_HARNESS" = 1 ]; then
 fi
 # weights present: engine serves on $PORT; optionally front it with the proxy
 start_proxy
+# LIVE mode: bring the sandbox allocator up with the engine (same as the
+# harness-mode path below — without it the agent has no sandbox to run in).
+ensure_sandboxd
 if [ ! -f "$(dirname "$MODEL")/Qwen4-35B-A3B-UD-IQ4_XS-00002-of-00002.gguf" ]; then
   echo "run.sh: ERROR: shard 2 must sit next to shard 1 in $(dirname "$MODEL")" >&2
   exit 1

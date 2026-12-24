@@ -1,17 +1,80 @@
-[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
-[term] websocket terminal listening on 2021
-[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
-[term] websocket terminal listening on 2021
-[browser] cdp session on ws://127.0.0.1:37147/devtools/page/71DF1DDB3438C48AA24E9043A3970165
-[browser] startScreencast acked
-[dbg] pump broadcast receivers=1
-[dbg] pump broadcast receivers=1
-[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
-Error: Os { code: 98, kind: AddrInUse, message: "Address already in use" }
-[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:2020/v1
+[voice] bind 2022: Address already in use (os error 98)
 [term] bind 2021: Address already in use (os error 98)
 Error: Os { code: 98, kind: AddrInUse, message: "Address already in use" }
-[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 664ms
+[voice] writer: bin #1 62508 B
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 4 msgs
+[voice] writer: done after 4 msgs (1 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 397ms
+[voice] writer: bin #1 62508 B
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:2020/v1
+[voice] realtime voice call server listening on 2022
 [term] websocket terminal listening on 2021
-[browser] cdp session on ws://127.0.0.1:46361/devtools/page/7B5515DD6EEFD04A0F6F0D8B244503D6
-[browser] startScreencast acked
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 379ms
+[voice] writer: bin #1 62508 B
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 4 msgs
+[voice] writer: done after 4 msgs (1 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 360ms
+[voice] writer: bin #1 62508 B
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 330ms
+[voice] writer: bin #1 62508 B
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 4 msgs
+[voice] writer: done after 4 msgs (1 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 374ms
+[voice] writer: bin #1 62508 B
+[voice] handshake rejected: WebSocket protocol error: No "Connection: upgrade" header
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 4 msgs
+[voice] writer: done after 4 msgs (1 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 405ms
+[voice] writer: bin #1 62508 B
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 347ms
+[voice] writer: bin #1 62508 B
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:2020/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] tts: 10536ms
+[voice] writer: bin #1 62508 B

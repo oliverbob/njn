@@ -12,11 +12,11 @@
 #   local:                what to expose, "host:port"
 #   name:                 proxy name on frps (default "<subdomain>-http")
 #   key:                  account key (gtnl-...), published as ginto_key
-#                         metadata so the silverqueen.pro edge recognizes it
+#                         metadata so the tunnel edge recognizes it
 #   host_header_rewrite:  optional Host rewrite applied by frps
 #   enabled:              default true
 
-server = "silverqueen.pro:7000"
+server = "tunnel.example.com:7000"
 token = "REPLACE-ME"
 
 [[tunnels]]

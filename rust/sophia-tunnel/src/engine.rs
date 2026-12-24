@@ -1,7 +1,7 @@
 //! frp control session over a yamux-multiplexed TLS connection.
 //!
 //! Wire details mirrored from frpc 0.67.0 (see wire.rs / crypto.rs):
-//!   - frps with `transport.tcpMux = true` (silverqueen.pro runs this) wraps
+//!   - frps with `transport.tcpMux = true` (the production edge runs this) wraps
 //!     every incoming connection in a yamux session; each yamux stream is one
 //!     frp "connection" dispatched to the Login/NewWorkConn handler.
 //!   - stream #1 is the control channel: plaintext Login/LoginResp, then an
@@ -28,8 +28,8 @@ use crate::tls;
 use crate::wire::{self, *};
 use crate::workconn;
 
-/// Wire-compatibility version reported to frps. Matches the frpc build that
-/// silverqueen.pro is known to serve (0.67.0).
+/// Wire-compatibility version reported to frps. Matches the frpc build the
+/// production edge is known to serve (0.67.0).
 pub const FRP_VERSION: &str = "0.67.0";
 
 /// frp/fmux stream window (frp sets MaxStreamWindowSize = 6 MiB).

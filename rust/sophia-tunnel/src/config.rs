@@ -4,7 +4,7 @@
 //! block per exposed service.
 //!
 //! ```toml
-//! server = "silverqueen.pro:7000"
+//! server = "tunnel.example.com:7000"
 //! token  = "..."
 //!
 //! [[tunnels]]
@@ -23,7 +23,7 @@ pub struct Config {
     /// frps address: "host" or "host:port" (port defaults to 7000, like frp).
     pub server: String,
     /// Public hostname suffix that tunnels are reachable under, e.g.
-    /// "silverqueen.pro" — a tunnel on subdomain "app" is app.<domain>.
+    /// "example.com" — a tunnel on subdomain "app" is app.<domain>.
     /// This is the address visitors type; it is usually NOT the dial address
     /// in `server` (which is the edge's IP:port). Optional: when empty the
     /// host part of `server` is used for display, which is only correct when
@@ -50,7 +50,7 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct TlsConfig {
     /// Wrap control/work connections in TLS. frpc only does this when
-    /// configured; silverqueen.pro's frps expects TLS on :7000, so default on.
+    /// configured; the production frps edge expects TLS on :7000, so default on.
     #[serde(default = "yes")]
     pub enable: bool,
     /// Verify the frps certificate. frps presents a self-signed random cert by
@@ -143,7 +143,7 @@ pub struct TunnelConfig {
     #[serde(default)]
     pub name: Option<String>,
     /// Account key (gtnl-...), published as the `ginto_key` proxy metadata so
-    /// the silverqueen.pro edge/binding machinery recognizes the tunnel.
+    /// the edge/binding machinery recognizes the tunnel.
     #[serde(default)]
     pub key: Option<String>,
     /// Human-friendly display name (dashboard only; not part of the protocol).
@@ -254,7 +254,7 @@ mod tests {
     fn parses_minimal_config() {
         let cfg: Config = toml::from_str(
             r#"
-server = "silverqueen.pro"
+server = "tunnel.example.com"
 token = "abc"
 
 [[tunnels]]
@@ -264,7 +264,7 @@ local = "127.0.0.1:2020"
         )
         .unwrap();
         cfg.validate().unwrap();
-        assert_eq!(cfg.server_addr(), "silverqueen.pro:7000");
+        assert_eq!(cfg.server_addr(), "tunnel.example.com:7000");
         assert_eq!(cfg.tunnels[0].proxy_name(), "sophia-http");
         assert!(cfg.tls.enable);
         assert!(!cfg.tls.verify);

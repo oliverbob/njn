@@ -17,3 +17,4 @@ serde_json = { workspace = true }
 tokio = { workspace = true }
 tokio-stream = { workspace = true }
 crossterm = { workspace = true }
+sophia-stt = { path = "../sophia-stt" }

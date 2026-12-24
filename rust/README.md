@@ -84,6 +84,28 @@ The repo-level `./run.sh` (server launcher) also provisions this client: it buil
 alongside the C++ `sophia` TUI (which stays the interactive default until the Rust
 REPL lands — phase 2).
 
+## sophia-browserd (browser sidecar)
+
+A lazy, package-managed Chromium, vendored here as a workspace member and
+built + installed by `run.sh` alongside the other clients. It downloads a
+browser only when you ask, and surfaces it three ways: the `sophia install` /
+`sophia use` / `sophia browser` commands (via the `tools/sophia` dispatcher), a
+stdio JSON tool server (`sophia browser serve`), and one-shot shots.
+
+```bash
+sophia install headless      # chrome-headless-shell only
+sophia install browser       # full headed Chromium (pulls headless as a dep)
+sophia use headless          # default sidecar launches headless (or: browser)
+sophia browser status        # installs, resolved binary, current mode
+sophia browser run <url> [--screenshot P] [--headless] [--w N] [--h N]
+```
+
+Resolution order is `$SOPHIA_BROWSERD_EXEC` → managed install → system
+chromium/chrome, so a box that already has a browser downloads nothing. State
+(resumable downloads, mode, progress) lives in `~/.local/share/sophia-browserd/`.
+The harness's own `browser` agent tool (phase 5 above) drives the system
+Chromium directly and is independent of this sidecar.
+
 ## auto-https-proxy crate
 
 Ported verbatim from `~/repo/sophia/auto-https-proxy` (2026-12-19) as a workspace
@@ -99,13 +121,14 @@ member: the HTTPS edge proxy. `cargo run -p auto-https-proxy -- <config.toml>`.
 - Tests: `cargo test -p auto-https-proxy`.
 
 Not wired into `run.sh`: it is an optional public-exposure edge. The sophia
-server's actual public exposure is the **tunnel system** —
-`sophia.silverqueen.pro` → the harness's listen port (currently `127.0.0.1:2020`;
-`run.sh` defaults to `8003`, so keep the entry and `run.sh` in sync).
+server's actual public exposure is the **tunnel system** — a public hostname
+(for example `sophia.<your-tunnel-domain>`) → the harness's listen port
+(currently `127.0.0.1:2020`; `run.sh` defaults to `8003`, so keep the entry
+and `run.sh` in sync).
 
 ## Tunnel stack (replacing frp)
 
-The frp pair (frps on silverqueen.pro, gntl-managed frpc) is being replaced by
+The frp pair (a public frps edge + gntl-managed frpc) is being replaced by
 our own Rust implementation, **goldtnl** — "like http (caddy) and tunnel (frp)
 in one":
 

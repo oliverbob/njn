@@ -30,6 +30,26 @@ if [ -z "$REPO" ]; then
   done
 fi
 
+# ── browser sidecar subcommands ──────────────────────────────────────────────
+# sophia install <headless|browser>, sophia use <browser|headless>, and
+# sophia browser <status|run|serve|...> are served by the sophia-browserd
+# sidecar; everything else falls through to the TUI launcher below.
+BD=""
+for c in "$(command -v sophia-browserd 2>/dev/null)" "$HOME/.local/bin/sophia-browserd" "${REPO:+$REPO/rust/target/release/sophia-browserd}"; do
+  if [ -n "$c" ] && [ -x "$c" ]; then BD="$c"; break; fi
+done
+case "${1:-}" in
+  install|use)
+    [ -n "$BD" ] || { echo "sophia: sophia-browserd not found — run './run.sh install' first" >&2; exit 1; }
+    exec "$BD" "$@"
+    ;;
+  browser)
+    [ -n "$BD" ] || { echo "sophia: sophia-browserd not found — run './run.sh install' first" >&2; exit 1; }
+    shift
+    exec "$BD" "$@"
+    ;;
+esac
+
 # ── find the TUI ─────────────────────────────────────────────────────────────
 SR=""
 for c in "$(command -v sophia-rs 2>/dev/null)" "$HOME/.local/bin/sophia-rs" "${REPO:+$REPO/rust/target/release/sophia-rs}"; do
