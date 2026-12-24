@@ -14,6 +14,20 @@ Local serving experiments around **Qwen4-35B-A3B** on a single RTX 4090: a
 `llama.cpp`-fork engine (`qwen4-engine/`), standalone CUDA kernels, speculative
 decoding, and the serving + measurement stack around them.
 
+## Engine licensing, other GPUs, and funding
+
+- **`./run.sh --seppia` on an RTX 4090** means accepting the seppia license
+  (`engines/seppia/LICENSE`). Read it before you run it; if you do not accept
+  it, stay on the `qwen4-engine` path.
+- **Other cards**: we are looking for ways to optimize this stack beyond the
+  4090. Profiles, bugs and kernel work for other GPUs are welcome.
+- **Roadmap**: QEngine and Strata custom integrations and optimizations are
+  planned next.
+- **Funding**: this work is compute-bound and we are seeking funding for
+  compute-multiplier research. If it saves you time, or you want to see it go
+  faster: buy me a coffee — or a lot of GPU hours — at
+  <https://paypal.me/oblsystems>.
+
 ## What is Sophia?
 
 `sophia` is the client stack around the engine — a local **agent + chat
