@@ -16,9 +16,8 @@ decoding, and the serving + measurement stack around them.
 
 ## Engine licensing, other GPUs, and funding
 
-- **`./run.sh --seppia` on an RTX 4090** means accepting the seppia license
-  (`engines/seppia/LICENSE`). Read it before you run it; if you do not accept
-  it, stay on the `qwen4-engine` path.
+- **`./run.sh --seppia`** runs the vendored seppia engine, which carries its
+  own license (`engines/seppia/LICENSE`) separate from this repo's.
 - **Other cards**: we are looking for ways to optimize this stack beyond the
   4090. Profiles, bugs and kernel work for other GPUs are welcome.
 - **Roadmap**: QEngine and Strata custom integrations and optimizations are
