@@ -14,6 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"
+sophia-pdns = { path = "../sophia-pdns" }
 aes = "0.8"
 futures = "0.3"
 hmac = "0.12"

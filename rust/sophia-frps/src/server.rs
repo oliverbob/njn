@@ -236,7 +236,9 @@ where
                         let mut reg = registry.lock().unwrap_or_else(|e| e.into_inner());
                         reg.entries.insert(sub.clone(), entry);
                     }
+                    let dns_sub = sub.clone();
                     my_subdomains.push(sub);
+                    tokio::task::spawn_blocking(move || sophia_pdns::sync_record_for(&dns_sub));
                 }
                 let resp = serde_json::json!({"proxy_name": np.proxy_name, "error": ""});
                 let _ = ctl_tx.send(encode_msg(TYPE_NEW_PROXY_RESP, &resp)?);
@@ -253,6 +255,10 @@ where
                 };
                 drop(reg);
                 my_subdomains.retain(|s| s != &dp.subdomain);
+                if ok {
+                    let dns_sub = dp.subdomain.clone();
+                    tokio::task::spawn_blocking(move || sophia_pdns::remove_record_for(&dns_sub));
+                }
                 let resp = serde_json::json!({
                     "ok": ok,
                     "error": if ok { "" } else { "not registered by this session" }.to_string(),
