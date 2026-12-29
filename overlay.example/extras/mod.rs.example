@@ -1,0 +1,38 @@
+// Private Rust features — gitignored; compiled only when this file exists
+// (build.rs probe sets cfg(local_extras)). Keep it out of git.
+use sophia_harness_internal::*; // or: use super::*; when placed in-tree as agent/extras
+
+/// Append your proprietary tool schemas to the agent's tool list.
+pub fn extend_schema(tools: &mut Value) {
+    if let Some(arr) = tools.as_array_mut() {
+        // arr.push(json!({ "type": "function", "function": { ...your tool... } }));
+        let _ = arr;
+    }
+}
+
+/// Hide owner-only tools from sessions that must not see them exist.
+pub fn withhold_owner_only(tools: &mut Value, owner: bool) {
+    if owner { return; }
+    if let Some(arr) = tools.as_array_mut() {
+        arr.retain(|t| !matches!(
+            t.pointer("/function/name").and_then(Value::as_str),
+            Some("your_private_tool")
+        ));
+    }
+}
+
+/// Dispatch calls to your private tools. Return None for unknown names so the
+/// core keeps handling everything else.
+pub async fn call(
+    name: &str,
+    _args: &Value,
+    _ws: &Path,
+    _exec: &Exec,
+    _sess: Option<&Session>,
+    _media_out: &mut Option<Value>,
+) -> Option<ToolResult> {
+    match name {
+        // "your_private_tool" => Some(ToolResult { ok: true, output: "...".into() }),
+        _ => None,
+    }
+}

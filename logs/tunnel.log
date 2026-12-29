@@ -1,0 +1,103 @@
+sophia-tunnel: server=silverqueen.pro:7000 tunnels=[sophia -> 127.0.0.1:2020]
+sophia-tunnel: dashboard stopped: binding dashboard on 127.0.0.1:4041: Address already in use (os error 98)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -605801846265468779 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 4726887331959817804 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 216398190885862230 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 8730813967812533261 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 1906672284203118174 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -8196319234701224890 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -459559505650963266 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 5507479049322695910 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -5560672720906917782 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -1071756989155904473 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 2278079801500888720 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 165046010078729539 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -6067303906279844043 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 6169861925207265416 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success,[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 28)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 29)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 30)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 31)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 32)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 33)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.2s (attempt 34)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.2s (attempt 35)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.2s (attempt 36)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.0s (attempt 37)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.0s (attempt 38)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.0s (attempt 39)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 40)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 41)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 42)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 43)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 44)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.1s (attempt 45)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.2s (attempt 46)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.2s (attempt 47)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.2s (attempt 48)
+[warn] session error: reading LoginResp: early eof
+[info] reconnecting in 16.0s (attempt 49)
+r success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 2114987281739182389 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -8576999591829364967 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 7754118487004733028 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length -7007033087484150613 out of range
+[info] reconnecting in 0.2s (attempt 1)
+[info] login to server success, run id [d0a2ac44394710c0]
+[warn] control read error: frame length 4909992616068780973 out of range
+[info] reconnecting in 0.2s (attempt 1)

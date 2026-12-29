@@ -1,0 +1,46 @@
+[harness] serving on 0.0.0.0:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 0.0.0.0:2020, upstream http://192.168.1.2:2020/v1
+[term] bind 2021: Address already in use (os error 98)
+Error: Os { code: 98, kind: AddrInUse, message: "Address already in use" }
+[harness] serving on 0.0.0.0:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 0.0.0.0:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 0.0.0.0:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[term] handshake rejected: HTTP error: 401 Unauthorized
+[term] handshake rejected: HTTP error: 401 Unauthorized
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] bind 2021: Address already in use (os error 98)
+Error: Os { code: 98, kind: AddrInUse, message: "Address already in use" }
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+Error response from daemon: No such container: docker-ce79d190
+failed to start containers: docker-ce79d190
+[term] handshake rejected: HTTP error: 401 Unauthorized
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021
+[harness] serving on 127.0.0.1:2020, upstream http://192.168.1.2:2020/v1
+[term] websocket terminal listening on 2021

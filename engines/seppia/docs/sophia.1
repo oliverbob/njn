@@ -1,0 +1,84 @@
+.TH SOPHIA 1 "2026-12-14" "sophia code" "User Commands"
+.SH NAME
+sophia \- terminal client for the sophia agent server (sophia code / sophiacode)
+.SH SYNOPSIS
+.B sophia
+[\-p PROMPT] [\-\-url URL] [\-\-model NAME] [\-\-resume [FILE]]
+[\-\-print\-completions [bash|zsh]]
+.SH DESCRIPTION
+.B sophia
+is the terminal client of the sophia code stack (sophiacode): a streaming REPL
+with markdown rendering, an agent mode that runs tools server-side, session
+save/resume, history compaction, and a headless mode for scripts. It talks to a
+sophia server over its OpenAI-compatible API; with no local weights the server
+runs in harness mode and proxies any OpenAI-compatible upstream.
+
+When stdin and stdout are both terminals, sophia starts a full-screen TUI
+(opencode-style): a welcome screen with the block logo, a live streaming
+conversation with markdown coloring, a right-hand context sidebar (token count
+and % of the server context window), a red-bordered input panel, a model line,
+and a footer with cwd/branch and usage. Keys: Enter sends; Backspace/arrow
+keys edit and scroll; Ctrl+P opens the command palette; Shift+Tab toggles
+agent mode; Ctrl+C cancels a stream (or quits when idle); Ctrl+D quits;
+Ctrl+L clears the transcript view. Piping input, or SOPHIA_NO_TUI=1, falls
+back to the line REPL; -p stays headless.
+.SH OPTIONS
+.TP
+.BR \-p ", " \-\-print
+Headless mode: print the answer and exit (exit status 2 on failure).
+.TP
+.BR \-\-url " " URL
+Server URL. Default http://127.0.0.1:8003; env SOPHIA_URL overrides the config.
+.TP
+.BR \-\-model " " NAME
+Model name override; empty uses the server default.
+.TP
+.BR \-\-resume " [FILE]"
+Resume a saved session; with no FILE, resumes the most recent one.
+.TP
+.BR \-\-print\-completions " [bash|zsh]"
+Print a shell completion script for the given shell.
+.SH REPL COMMANDS
+.TP
+.B /help
+Show help.
+.TP
+.B /exit , /quit
+Leave the REPL.
+.TP
+.B /clear
+Drop history and added context.
+.TP
+.B /model NAME
+Switch model (persists to config).
+.TP
+.B /models
+List models from the server.
+.TP
+.B /status
+Server stats: model, context usage, queue.
+.TP
+.B /agent [on|off]
+Toggle tool-using agent mode (server-side loop).
+.TP
+.B /add PATH
+Add a file or directory tree as persistent context.
+.TP
+.B /skills
+List skills loaded from the skill directories.
+.TP
+.B /compact
+Summarize history into a single recap message.
+.TP
+.B /save [PATH]
+Write the session JSON (default: sessions dir).
+.SH ENVIRONMENT
+.TP
+SOPHIA_URL
+Server URL override.
+.TP
+HOME
+Config (~/.config/sophia-code/config.json), sessions, and skill dirs
+(~/.config/sophia-code/skills, ~/.config/seppia/skills).
+.SH SEE ALSO
+docs/SOPHIACODE.md in the repository.

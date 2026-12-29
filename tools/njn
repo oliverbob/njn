@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# njn — alias for the sophia dispatcher: package/download management and
+# everything sophia can do, under a second name.
+#
+#   njn install <package>     (== sophia install <package>)
+#   njn use <browser|headless>
+#   njn browser <status|run ...>
+#   njn                       (launches the TUI, like `sophia`)
+#
+# Installed by run.sh as ~/.local/bin/njn (symlink to this file). The third
+# name, njn-sophia, is the same dispatcher again — sophia / njn-sophia / njn
+# are interchangeable.
+set -eu
+here="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" && pwd)"
+exec "$here/sophia" "$@"

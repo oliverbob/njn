@@ -1,0 +1,116 @@
+[run] starting resident whisper server on :8290 (model small)
+[run] stopping reference server (SIGTERM)...
+[run] reference server stopped; VRAM now 17790 MiB used
+[run] strata stopping disabled — proceeding directly to server start
+[run] VRAM busy (17796 MiB) — waiting up to 30s for it to free...
+[run] VRAM now 3864 MiB used
+[run] www mount failed
+[run] starting qwen4-engine serve (mode=df2, port=8003)...
+[fullvram] SLOTS=4 > 1: NJN_KV_VMM auto-disabled (VMM x parallel-slot crash); eager KV allocation
+[fullvram] stopping the reference server...
+[fullvram] waiting for :8003 TIME_WAIT sockets to drain (1s/5s)...
+[fullvram] waiting for :8082 TIME_WAIT sockets to drain (1s/5s)...
+[fullvram] GPU used: 1678 MiB
+[fullvram] free VRAM: 22447 MiB (full offload >= 21900, floor 15000)
+[fullvram] serving Qwen4-35B-A3B UD-IQ4_XS full-VRAM (mode=df2): engine on :8082 (internal API), agent gateway + UI on :8003
+[fullvram] kv: grow-on-demand VMM=0 init=16384 ctx=32768
+[fullvram] Ctrl-C stops the server.
+[fullvram] server log: /home/oliverbob/repo/njn/qwen4-engine/logs/fullvram.df2.20261225-140344.log
+[fullvram] threads=8 slots=4 (one VRAM-resident model, 4 connections share it)
+[fullvram] agentd on :8003 (workspace /home/oliverbob/repo/njn/qwen4-engine/..)
+[agentd] port 127.0.0.1:8003 busy ([Errno 98] Address already in use) — retrying for up to 90s; holders: TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:54700 | TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:50316
+[agentd] port 127.0.0.1:8003 busy ([Errno 98] Address already in use) — retrying for up to 90s; holders: TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:54700 | TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:50316
+[agentd] port 127.0.0.1:8003 busy ([Errno 98] Address already in use) — retrying for up to 90s; holders: TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:54700 | TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:50316
+[agentd] port 127.0.0.1:8003 busy ([Errno 98] Address already in use) — retrying for up to 90s; holders: TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:54700 | TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:50316
+[agentd] port 127.0.0.1:8003 busy ([Errno 98] Address already in use) — retrying for up to 90s; holders: TIME-WAIT 0      0          127.0.0.1:8003    127.0.0.1:50316
+[agentd] agentd on http://127.0.0.1:8003 (backend http://127.0.0.1:8082, ui /home/oliverbob/repo/njn/web, workspace /home/oliverbob/repo/njn) after 41 bind retries
+  loading mmproj_model  74% - 0.0s                                                loading mmproj_model  85% - 0.0s                                                loading mmproj_model  98% - 0.2s                                                loading mmproj_model 100% - 0.2s                                                loaded in 0.3s                                                                
+0.43.155.447 W load_hparams: use --image-max-tokens to raise it, this needs more memory
+0.45.080.531 I srv    load_model: loaded multimodal model, '../models/UD-IQ4_XS/mmproj-BF16.gguf'
+0.45.080.556 I srv    load_model: initializing, n_slots = 4, n_ctx_slot = 8192, kv_unified = 'false'
+0.45.080.590 I common_speculative_impl_draft_dflash: adding speculative implementation 'draft-dflash2'
+0.45.080.591 I common_speculative_impl_draft_dflash: - n_max=4, n_min=0, p_min=0.10
+0.45.080.591 I common_speculative_impl_draft_dflash: - block_size=8, mask_token_id=248077, n_extract=5
+0.45.080.747 I init: DFlash target features via device buffer
+0.45.107.624 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.45.107.660 I srv  server_run_i: model loaded
+0.45.107.937 I srv  server_on_li: listening on http://127.0.0.1:8082
+0.48.595.037 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.48.595.371 I slot launch_slot_: id  0 | task 4 | processing task, is_child = 0
+0.48.595.388 E srv    send_error: task id = 4, error: request (26923 tokens) exceeds the available context size (8192 tokens), try increasing it
+0.48.595.390 I slot      release: id  0 | task 4 | stop processing: n_tokens = 0, truncated = 0
+0.48.595.443 W srv          stop: cancel task, id_task = 4
+0.48.615.115 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.48.615.358 I slot launch_slot_: id  1 | task 7 | processing task, is_child = 0
+0.48.615.367 E srv    send_error: task id = 7, error: request (26923 tokens) exceeds the available context size (8192 tokens), try increasing it
+0.48.615.368 I slot      release: id  1 | task 7 | stop processing: n_tokens = 0, truncated = 0
+0.48.615.374 W srv          stop: cancel task, id_task = 7
+0.48.660.551 I slot       select: id  2 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.48.660.587 I slot launch_slot_: id  2 | task 10 | processing task, is_child = 0
+0.54.117.974 I slot print_timing: id  2 | task 10 | n_gen =    284, tg =  93.83 t/s, tg_3s =  94.16 t/s
+0.57.118.085 I slot print_timing: id  2 | task 10 | n_gen =    588, tg =  97.57 t/s, tg_3s = 101.33 t/s
+0.59.117.059 I slot print_timing: id  2 | task 10 | prompt eval time =    2441.31 ms /  5497 tokens (    0.44 ms per token,  2251.66 tokens per second)
+0.59.117.061 I slot print_timing: id  2 | task 10 |        eval time =    8015.11 ms /   788 tokens (   10.18 ms per token,    98.19 tokens per second)
+0.59.117.062 I slot print_timing: id  2 | task 10 |       total time =   10456.42 ms /  6285 tokens
+0.59.117.066 I slot print_timing: id  2 | task 10 |    graphs reused =        395
+0.59.117.066 I slot print_timing: id  2 | task 10 |   graph reallocs =          0    /     0        (same size) / (changed size)
+0.59.117.068 I slot print_timing: id  2 | task 10 | draft acceptance = 0.23943 (  385 accepted /  1608 generated), mean len =  1.96
+0.59.117.291 I slot      release: id  2 | task 10 | stop processing: n_tokens = 6284, truncated = 0
+0.59.157.119 I slot       select: id  3 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.59.157.481 I slot launch_slot_: id  3 | task 429 | processing task, is_child = 0
+0.59.294.241 E srv    send_error: task id = 429, error: request (22315 tokens) exceeds the available context size (8192 tokens), try increasing it
+0.59.294.245 I slot      release: id  3 | task 429 | stop processing: n_tokens = 0, truncated = 0
+0.59.294.257 W srv          stop: cancel task, id_task = 429
+0.59.305.136 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 292058827208
+0.59.305.418 I slot launch_slot_: id  0 | task 432 | processing task, is_child = 0
+0.59.305.822 E srv    send_error: task id = 432, error: request (22315 tokens) exceeds the available context size (8192 tokens), try increasing it
+0.59.305.828 I slot      release: id  0 | task 432 | stop processing: n_tokens = 0, truncated = 0
+0.59.305.878 W srv          stop: cancel task, id_task = 432
+19.01.764.357 I slot       select: id  1 | task -1 | selected slot by LRU, n_tokens = 0, t_last = 292058847185
+19.01.764.738 I slot launch_slot_: id  1 | task 1465 | processing task, is_child = 0
+19.03.889.448 W decode: failed to find a memory slot for batch of size 5
+19.03.889.451 W draft: llama_process returned 1
+19.03.907.394 W decode: failed to find a memory slot for batch of size 5
+19.03.907.396 W draft: llama_process returned 1
+19.03.926.508 I slot print_timing: id  1 | task 1465 | prompt eval time =    1941.85 ms /  8163 tokens (    0.24 ms per token,  4203.73 tokens per second)
+19.03.926.512 I slot print_timing: id  1 | task 1465 |        eval time =     219.31 ms /    29 tokens (    7.83 ms per token,   127.67 tokens per second)
+19.03.926.512 I slot print_timing: id  1 | task 1465 |       total time =    2161.15 ms /  8192 tokens
+19.03.926.513 I slot print_timing: id  1 | task 1465 |    graphs reused =        404
+19.03.926.514 I slot print_timing: id  1 | task 1465 |   graph reallocs =          0    /     0        (same size) / (changed size)
+19.03.926.516 I slot print_timing: id  1 | task 1465 | draft acceptance = 0.53125 (   17 accepted /    32 generated), mean len =  3.12
+19.03.927.062 I slot      release: id  1 | task 1465 | stop processing: n_tokens = 8191, truncated = 1
+19.04.013.044 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.995 (> 0.100 thold), f_keep = 1.000
+19.04.013.392 I slot launch_slot_: id  1 | task 1486 | processing task, is_child = 0
+19.04.013.849 E srv    send_error: task id = 1486, error: request (8236 tokens) exceeds the available context size (8192 tokens), try increasing it
+19.04.013.852 I slot      release: id  1 | task 1486 | stop processing: n_tokens = 8191, truncated = 0
+19.04.013.859 W srv          stop: cancel task, id_task = 1486
+19.04.019.916 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.994 (> 0.100 thold), f_keep = 0.995
+19.04.020.283 I slot launch_slot_: id  1 | task 1489 | processing task, is_child = 0
+19.04.020.728 E srv    send_error: task id = 1489, error: request (8199 tokens) exceeds the available context size (8192 tokens), try increasing it
+19.04.020.731 I slot      release: id  1 | task 1489 | stop processing: n_tokens = 8191, truncated = 0
+19.04.020.783 W srv          stop: cancel task, id_task = 1489
+19.04.033.132 I slot       select: id  2 | task -1 | selected slot by LCP similarity, f_sim_best = 0.863 (> 0.100 thold), f_keep = 0.775
+19.04.033.179 I slot launch_slot_: id  2 | task 1492 | processing task, is_child = 0
+19.08.195.384 I slot print_timing: id  2 | task 1492 | n_gen =    305, tg = 101.22 t/s, tg_3s = 101.55 t/s
+19.11.206.336 I slot print_timing: id  2 | task 1492 | n_gen =    630, tg = 104.58 t/s, tg_3s = 107.94 t/s
+19.14.223.047 I slot print_timing: id  2 | task 1492 | n_gen =    956, tg = 105.75 t/s, tg_3s = 108.06 t/s
+19.17.224.832 I slot print_timing: id  2 | task 1492 | n_gen =   1296, tg = 107.62 t/s, tg_3s = 113.27 t/s
+19.20.231.867 I slot print_timing: id  2 | task 1492 | n_gen =   1670, tg = 110.97 t/s, tg_3s = 124.38 t/s
+19.21.998.834 I slot print_timing: id  2 | task 1492 | prompt eval time =    1012.21 ms /  5644 tokens (    0.18 ms per token,  5575.90 tokens per second)
+19.21.998.837 I slot print_timing: id  2 | task 1492 |        eval time =   16806.90 ms /  1925 tokens (    8.74 ms per token,   114.48 tokens per second)
+19.21.998.837 I slot print_timing: id  2 | task 1492 |       total time =   17819.12 ms /  7569 tokens
+19.21.998.838 I slot print_timing: id  2 | task 1492 |    graphs reused =       1292
+19.21.998.838 I slot print_timing: id  2 | task 1492 |   graph reallocs =          0    /     0        (same size) / (changed size)
+19.21.998.841 I slot print_timing: id  2 | task 1492 | draft acceptance = 0.28504 ( 1025 accepted /  3596 generated), mean len =  2.14
+19.21.999.050 I slot      release: id  2 | task 1492 | stop processing: n_tokens = 7568, truncated = 0
+19.22.022.608 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.960 (> 0.100 thold), f_keep = 0.988
+19.22.022.928 I slot launch_slot_: id  1 | task 2415 | processing task, is_child = 0
+19.22.164.616 E srv    send_error: task id = 2415, error: request (8426 tokens) exceeds the available context size (8192 tokens), try increasing it
+19.22.164.620 I slot      release: id  1 | task 2415 | stop processing: n_tokens = 8191, truncated = 0
+19.22.164.682 W srv          stop: cancel task, id_task = 2415
+19.22.171.361 I slot       select: id  1 | task -1 | selected slot by LCP similarity, f_sim_best = 0.960 (> 0.100 thold), f_keep = 0.988
+19.22.171.671 I slot launch_slot_: id  1 | task 2419 | processing task, is_child = 0
+19.22.172.256 E srv    send_error: task id = 2419, error: request (8426 tokens) exceeds the available context size (8192 tokens), try increasing it
+19.22.172.259 I slot      release: id  1 | task 2419 | stop processing: n_tokens = 8191, truncated = 0
+19.22.172.344 W srv          stop: cancel task, id_task = 2419
+21.21.646.656 I srv    operator(): operator(): cleaning up before exit...

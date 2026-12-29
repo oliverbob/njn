@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# njn-sophia — alias for the sophia dispatcher (same commands as `sophia`
+# and `njn`: install/use/browser subcommands for the package + browser
+# sidecar, everything else launches the TUI).
+#
+# Installed by run.sh as ~/.local/bin/njn-sophia (symlink to this file).
+set -eu
+here="$(cd "$(dirname "$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")")" && pwd)"
+exec "$here/sophia" "$@"

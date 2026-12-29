@@ -1,0 +1,8 @@
+{"id": "code01", "prompt": "Write a C function `int is_prime(int n)` that returns 1 if n is prime and 0 otherwise. Include edge cases."}
+{"id": "code02", "prompt": "Write a Python function `def top_k(nums, k):` that returns the k largest numbers in descending order without using heapq.nlargest."}
+{"id": "code03", "prompt": "Write a Rust function `fn is_palindrome(s: &str) -> bool` that ignores ASCII case and non-alphanumeric chars."}
+{"id": "code04", "prompt": "Write a SQL query that returns, per customer, the customer_id and total order amount for orders placed in 2025, sorted by total descending, limited to 10."}
+{"id": "code05", "prompt": "Write a Bash script that takes a directory argument and prints the 10 largest regular files under it in human-readable form."}
+{"id": "code06", "prompt": "Implement a C++20 function `std::optional<int> parse_port(std::string_view s)` that validates a TCP port number [1,65535]."}
+{"id": "code07", "prompt": "Write a JavaScript function `debounce(fn, ms)` that returns a debounced version of fn."}
+{"id": "code08", "prompt": "Write a Go function `func MergeSorted(a, b []int) []int` that merges two sorted slices into one sorted slice."}

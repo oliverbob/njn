@@ -1,0 +1,12 @@
+// Private browser UI — gitignored; spliced into the served page only when
+// SOPHIA_WEB_OVERLAY points here. Optional hooks, all existence-guarded by
+// tracked code: window.sophiaOverlay.<hook>.
+(function () {
+  window.sophiaOverlay = {
+    // Called after the account chip is painted, with the session object.
+    accountChip(sess) {
+      if (!sess || !sess.user) return;
+      // e.g. append a branded line, a private balance, a support link…
+    },
+  };
+})();

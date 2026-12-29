@@ -1,0 +1,14 @@
+{
+  "name": "sophia-websearch",
+  "version": "1.0.0",
+  "description": "One-shot web search through the Lightpanda headless browser, for the Sophia harness.",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "upgrade-browser": "npx --yes @lightpanda/browser upgrade"
+  },
+  "dependencies": {
+    "@lightpanda/browser": "^1.0.1",
+    "puppeteer-core": "^23.0.0"
+  }
+}

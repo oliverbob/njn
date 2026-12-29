@@ -1,0 +1,65 @@
+[2026-12-25T12:55:48+08:00] DRYRUN: would run: true
+[2026-12-25T12:55:48+08:00] DRYRUN: seppia currently UP (restore path would no-op)
+2460981 /home/oliverbob/repo/njn/engines/seppia/build/sm89/seppia serve /home/oliverbob/repo/njn/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --drafter dflash2 --quant kv=seal2,draft=int8 --embed-host --ctx 1048576 --vram-budget 17gb --host 0.0.0.0 --port 8003 --model-id qwen4-dflash --drafter-path /home/oliverbob/repo/njn/models/DFlash2 --suffix-corpus /home/oliverbob/.cache/seppia/agent.suffix.bin --kv-host-budget 4gb --kv-disk auto
+[2026-12-25T12:55:48+08:00] DRYRUN: keepalive pause/resume target: /home/oliverbob/repo/njn/qwen4-engine/scripts/seppia_keepalive.sh (exists: yes)
+[2026-12-25T12:55:48+08:00] DRYRUN: model exists: yes; drafter: yes; suffix: yes
+[2026-12-25T13:09:47+08:00] stopping seppia (SIGTERM)
+[2026-12-25T13:09:52+08:00] seppia stopped
+[2026-12-25T13:09:54+08:00] window command finished rc=0
+[2026-12-25T13:09:54+08:00] restoring seppia (exact original command line)
+[2026-12-25T13:11:30+08:00] seppia RESTORED after ~90s
+[2026-12-25T13:11:30+08:00] window closed (command rc=0)
+[2026-12-25T13:16:24+08:00] stopping seppia (SIGTERM)
+[2026-12-25T13:16:26+08:00] seppia stopped
+[2026-12-25T13:18:15+08:00] window command finished rc=0
+[2026-12-25T13:18:15+08:00] restoring seppia (exact original command line)
+[2026-12-25T13:19:07+08:00] seppia RESTORED after ~50s
+[2026-12-25T13:19:07+08:00] window closed (command rc=0)
+[2026-12-25T13:23:52+08:00] stopping seppia (SIGTERM)
+[2026-12-25T13:23:54+08:00] seppia stopped
+[2026-12-25T13:26:14+08:00] window command finished rc=0
+[2026-12-25T13:26:14+08:00] restoring seppia (exact original command line)
+[2026-12-25T13:26:32+08:00] seppia RESTORED after ~20s
+[2026-12-25T13:26:32+08:00] window closed (command rc=0)
+[2026-12-25T13:43:32+08:00] stopping seppia (SIGTERM)
+[2026-12-25T13:43:34+08:00] seppia stopped
+[2026-12-25T13:44:06+08:00] window command finished rc=0
+[2026-12-25T13:44:06+08:00] restoring seppia (exact original command line)
+[2026-12-25T13:44:59+08:00] seppia RESTORED after ~42s
+[2026-12-25T13:44:59+08:00] window closed (command rc=0)
+[2026-12-25T13:48:38+08:00] stopping seppia (SIGTERM)
+[2026-12-25T13:48:40+08:00] seppia stopped
+[2026-12-25T13:51:27+08:00] window command finished rc=0
+[2026-12-25T13:51:27+08:00] restoring seppia (exact original command line)
+[2026-12-25T13:52:18+08:00] seppia RESTORED after ~50s
+[2026-12-25T13:52:18+08:00] window closed (command rc=0)
+[2026-12-25T17:52:47+08:00] stopping seppia (SIGTERM)
+[2026-12-25T17:52:49+08:00] seppia stopped
+[2026-12-25T17:59:49+08:00] window command finished rc=0
+[2026-12-25T17:59:49+08:00] seppia already up — nothing to restore
+[2026-12-25T17:59:49+08:00] window closed (command rc=0)
+[2026-12-25T18:01:28+08:00] stopping seppia (SIGTERM)
+[2026-12-25T18:12:01+08:00] stopping seppia (SIGTERM)
+[2026-12-25T18:12:03+08:00] seppia stopped
+[2026-12-25T18:23:50+08:00] window command finished rc=2
+[2026-12-25T18:23:50+08:00] restoring seppia (exact original command line)
+[2026-12-25T18:24:40+08:00] seppia RESTORED after ~48s
+[2026-12-25T18:24:40+08:00] window closed (command rc=2)
+[2026-12-25T18:25:07+08:00] stopping seppia (SIGTERM)
+[2026-12-25T18:25:09+08:00] seppia stopped
+[2026-12-25T18:27:14+08:00] window command finished rc=0
+[2026-12-25T18:27:14+08:00] restoring seppia (exact original command line)
+[2026-12-25T18:27:22+08:00] seppia RESTORED after ~10s
+[2026-12-25T18:27:22+08:00] window closed (command rc=0)
+[2026-12-25T18:29:20+08:00] stopping seppia (SIGTERM)
+[2026-12-25T18:29:22+08:00] seppia stopped
+[2026-12-25T18:36:52+08:00] window command finished rc=0
+[2026-12-25T18:36:52+08:00] restoring seppia (exact original command line)
+[2026-12-25T18:37:02+08:00] seppia RESTORED after ~12s
+[2026-12-25T18:37:02+08:00] window closed (command rc=0)
+[2026-12-25T18:47:45+08:00] stopping seppia (SIGTERM)
+[2026-12-25T18:47:47+08:00] seppia stopped
+[2026-12-25T18:48:13+08:00] window command finished rc=0
+[2026-12-25T18:48:13+08:00] restoring seppia (exact original command line)
+[2026-12-25T18:48:57+08:00] seppia RESTORED after ~46s
+[2026-12-25T18:48:57+08:00] window closed (command rc=0)

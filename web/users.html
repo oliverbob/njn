@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sophia — users</title>
+<style>
+/* Mobile-first: everything below is the phone layout. Wider screens add
+   columns, density and hover states inside the min-width query at the end —
+   never the other way around. Inputs are 40px tall with 16px type so the
+   phone keyboard doesn't zoom the page, tap targets are >=40px, and the
+   toast/modal respect safe-area insets. */
+:root{
+  --paper:#1b1c1e; --card:#232426; --card2:#2a2b2e;
+  --edge:rgb(255 255 255 / .08); --edge2:rgb(255 255 255 / .16);
+  --ink:#f3f4f5; --ink2:#979b9f; --ink3:#686c71;
+  --hi:#f5f5f6; --hi-ink:#111214; --link:#8bbff5;
+  --bad:#e94e2a;
+  --mono:"Martian Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"Host Grotesk",ui-sans-serif,-apple-system,"Segoe UI",sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--paper);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased}
+button,input,select{font:inherit;color:inherit;background:none;border:0}
+button{cursor:pointer;touch-action:manipulation}
+:is(button,input):focus-visible{outline:1.5px solid var(--link);outline-offset:1px}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.faint{color:var(--ink2)} .dim{color:var(--ink3)}
+.lbl{font:500 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink3)}
+.flex{display:flex;align-items:center} .sp{justify-content:space-between} .grow{flex:1;min-width:0}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 12px;border:1px solid var(--edge);border-radius:6px;background:var(--card);font:12px var(--mono);color:var(--ink2);touch-action:manipulation}
+.btn.solid{border:0;background:var(--hi);color:var(--hi-ink);font-weight:500}
+.field{width:100%;height:40px;padding:0 10px;border:1px solid var(--edge);border-radius:6px;background:var(--paper);font-size:16px}
+input[type=checkbox]{width:18px;height:18px;accent-color:var(--link)}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 12px;background:var(--paper);border-bottom:1px solid var(--edge)}
+header .mark{font:500 13px var(--mono);letter-spacing:-.02em}
+.wrap{max-width:1200px;margin:0 auto;padding:12px}
+.stats{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-bottom:14px}
+.stat{border:1px solid var(--edge);border-radius:10px;background:var(--card);padding:10px 12px}
+.stat .v{font:600 20px/1.1 var(--mono);letter-spacing:-.02em}
+.stat .k{font:500 10px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:var(--ink3);margin-top:4px}
+.cols{display:flex;flex-direction:column;gap:12px}
+.pane{border:1px solid var(--edge);border-radius:10px;background:var(--card);padding:12px}
+/* search + autocomplete: options drop over the list, not below a fold */
+.acwrap{position:relative}
+#ac{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:30;background:var(--card2);border:1px solid var(--edge2);border-radius:8px;max-height:280px;overflow-y:auto;box-shadow:0 12px 30px rgb(0 0 0 / .45)}
+#ac button{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;padding:10px 12px;min-height:44px;border-bottom:1px solid var(--edge);touch-action:manipulation}
+#ac button:last-child{border-bottom:0}
+#ac button:hover,#ac button.on{background:var(--card)}
+#ac .sub{font:10px var(--mono);color:var(--ink3);word-break:break-all}
+#sentinel{padding:10px;text-align:center;font:11px var(--mono);color:var(--ink3)}
+.urow{display:block;width:100%;text-align:left;height:auto;min-height:48px;padding:10px 12px;border:1px solid transparent;border-radius:8px;margin-top:6px;touch-action:manipulation}
+.urow.on{border-color:var(--edge2);background:var(--card2)}
+.badge{font:500 9.5px var(--mono);letter-spacing:.08em;text-transform:uppercase;border:1px solid var(--edge);border-radius:4px;padding:1px 5px;margin-left:6px;color:var(--ink2)}
+.badge.admin{color:var(--link);border-color:var(--link)}
+.keycard{border:1px solid var(--edge);border-radius:8px;padding:8px 10px;margin-top:8px}
+.bar{height:4px;background:var(--edge);border-radius:2px;margin-top:6px}
+.bar>i{display:block;height:4px;background:var(--ink3);border-radius:2px}
+.usage{display:flex;flex-direction:column;gap:2px;max-height:40vh;overflow-y:auto;font:11px var(--mono);color:var(--ink2)}
+/* phone detail: a full-screen sheet, not a pane below a mile of rows */
+#umodal{position:fixed;inset:0;z-index:60;background:var(--paper);overflow-y:auto;-webkit-overflow-scrolling:touch;padding:0 12px calc(24px + env(safe-area-inset-bottom))}
+#umodal .um-head{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;background:var(--paper);padding:10px 12px;margin:0 -12px 10px;border-bottom:1px solid var(--edge)}
+#toast{position:fixed;left:12px;right:12px;bottom:calc(12px + env(safe-area-inset-bottom));background:var(--card2);border:1px solid var(--edge2);border-radius:8px;padding:10px 14px;font:12px var(--mono);color:var(--ink);display:none;word-break:break-all;cursor:pointer}
+#overlay{position:fixed;inset:0;background:rgb(0 0 0 / .55);z-index:50;display:flex;align-items:center;justify-content:center;padding:14px}
+.modal{width:100%;max-width:440px;background:var(--card);border:1px solid var(--edge2);border-radius:10px;padding:16px;box-shadow:0 10px 25px rgb(0 0 0 / .4)}
+.modal .t{font:600 13px var(--mono);margin-bottom:8px}
+.modal .b{font:12px/1.5 var(--mono);color:var(--ink2);white-space:pre-wrap;word-break:break-all}
+.modal .row{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.modal .danger{background:var(--bad);border-color:var(--bad);color:#fff}
+.hide{display:none!important}
+::-webkit-scrollbar{width:8px;height:8px}::-webkit-scrollbar-thumb{background:var(--edge2);border-radius:4px}
+@media (min-width:900px){
+  header{padding:12px 20px;gap:12px}
+  .wrap{padding:20px}
+  .stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:18px}
+  .stat{padding:12px 14px}
+  .stat .v{font-size:22px}
+  .stat .k{font-size:10.5px}
+  .cols{flex-direction:row;gap:16px;align-items:flex-start}
+  .pane.list{flex:1 1 320px;min-width:280px}
+  .pane.detail{flex:1.4 1 420px;min-width:320px}
+  .pane{padding:14px}
+  .btn:hover{border-color:var(--edge2);color:var(--ink)}
+  .urow{min-height:0}
+  .urow:hover{background:var(--card2)}
+  #toast{left:50%;right:auto;transform:translateX(-50%);bottom:18px;max-width:90vw}
+  #umodal{display:none!important}
+}
+</style>
+</head>
+<body>
+<header>
+  <span class="mark">sophia</span>
+  <span class="lbl">users</span>
+  <span class="grow"></span>
+  <span class="num faint" id="who" style="font-size:11px"></span>
+  <button class="btn" id="refresh">refresh</button>
+  <a class="btn" href="/" style="text-decoration:none">back to app</a>
+</header>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="stat"><div class="v" id="st-users">—</div><div class="k">users</div></div>
+    <div class="stat"><div class="v" id="st-keys">—</div><div class="k">active keys</div></div>
+    <div class="stat"><div class="v" id="st-tokens">—</div><div class="k">tokens metered</div></div>
+    <div class="stat"><div class="v" id="st-sessions">—</div><div class="k">live sessions</div></div>
+    <div class="stat"><div class="v" id="st-grants">—</div><div class="k">credit grants</div></div>
+  </div>
+
+  <div class="cols">
+    <div class="pane list">
+      <div class="acwrap">
+        <input id="q" class="field" placeholder="search users — name or id…" spellcheck="false" autocomplete="off" aria-label="search users" aria-expanded="false" style="margin-bottom:4px">
+        <div id="ac" class="hide" role="listbox"></div>
+      </div>
+      <div id="list"></div>
+      <div id="sentinel" class="hide"></div>
+      <div style="margin-top:14px;border-top:1px solid var(--edge);padding-top:12px">
+        <div class="lbl" style="margin-bottom:6px">add user</div>
+        <div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:6px">
+          <input id="nu-name" class="field" style="width:110px" placeholder="username" spellcheck="false">
+          <input id="nu-pass" class="field" type="password" style="width:110px" placeholder="password" autocomplete="new-password">
+          <label class="num faint" style="font-size:11px;display:flex;align-items:center;gap:4px"><input id="nu-admin" type="checkbox"> admin</label>
+          <button class="btn" id="nu-add">add user</button>
+        </div>
+      </div>
+    </div>
+    <div class="pane detail" id="detail"><div class="faint num" style="font-size:11px">select a user</div></div>
+  </div>
+</div>
+
+<div id="umodal" class="hide" role="dialog" aria-modal="true" aria-label="user detail">
+  <div class="um-head">
+    <button class="btn" id="um-close" aria-label="back to list">← back</button>
+    <span class="grow"></span>
+    <span class="num faint" id="um-who" style="font-size:11px"></span>
+  </div>
+  <div id="udetail"></div>
+</div>
+
+<div id="overlay" class="hide">
+  <div class="modal">
+    <div class="t" id="m-t"></div>
+    <div class="b" id="m-b"></div>
+    <div class="row" id="m-row" style="display:flex;gap:8px;justify-content:flex-end;margin-top:14px"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const tok = () => localStorage.getItem('sophia.token') || '';
+function H(extra) {
+  const h = Object.assign({}, extra);
+  if (tok()) h['X-Sophia-Token'] = tok();
+  return h;
+}
+const api = async (path, init) => {
+  const r = await fetch(path, Object.assign({}, init, { headers: H(init && init.headers) }));
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* non-json */ }
+  return { ok: r.ok, status: r.status, j };
+};
+const fmtN = (n) => (n || 0).toLocaleString('en-US');
+// The standard rate the platform bills generations at: US$1 = 10 units
+// (the published $5 → 50-image bundle). The grant row accepts dollars and
+// converts at this rate; the units field stays for fine control.
+const CREDITS_PER_USD = 10;
+const PAGE = 50;
+const fmtT = (ts) => ts ? new Date(ts * 1000).toISOString().slice(0, 16).replace('T', ' ') : 'never';
+function modal(title, body, buttons, onValue) {
+  return new Promise((resolve) => {
+    $('m-t').textContent = title;
+    $('m-b').textContent = body;
+    const row = $('m-row');
+    row.innerHTML = '';
+    for (const b of buttons) {
+      const el = document.createElement('button');
+      el.className = 'btn' + (b.cls ? ' ' + b.cls : '');
+      el.textContent = b.label;
+      el.addEventListener('click', () => {
+        $('overlay').classList.add('hide');
+        // synchronous, inside the click gesture — clipboard writes need it
+        if (onValue) onValue(b.value);
+        resolve(b.value);
+      });
+      row.appendChild(el);
+    }
+    $('overlay').classList.remove('hide');
+  });
+}
+/* Clipboard without a secure context: http://0.0.0.0:2020 has no
+   navigator.clipboard at all, so fall back to a hidden textarea +
+   execCommand, which works everywhere. */
+function legacyCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { /* denied */ }
+  ta.remove();
+  return ok;
+}
+function copyText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).then(() => true, () => legacyCopy(text));
+  }
+  return Promise.resolve(legacyCopy(text));
+}
+const askConfirm = (msg, label) => modal('confirm', msg, [
+  { label: 'cancel', value: false },
+  { label: label || 'confirm', value: true, cls: 'danger' },
+]);
+const notify = (msg, title) => modal(title || 'sophia', msg, [{ label: 'close', value: true }]);
+function notifyKey(key) {
+  return modal('key issued — shown once', key, [
+    { label: 'copy', value: 'copy' },
+    { label: 'close', value: true },
+  ], (v) => {
+    if (v !== 'copy') return;
+    copyText(key).then((ok) => {
+      if (ok) notify('key copied to clipboard', 'sophia');
+      else modal('copy failed', 'select the key and copy it manually:\n\n' + key, [{ label: 'close', value: true }]);
+    });
+  });
+}
+
+let users = [];        // loaded pages of the list
+let total = 0;
+let qcur = '';
+let loading = false;
+let sel = '';
+let quotaBook = {};
+const usageCache = {};
+
+/* The global rate card, as the admin set it (Settings → generation credits).
+   Falls back to the shipped defaults until /v1/admin/rates answers. */
+function rateLine() {
+  const d = rateBook || {};
+  const usd = d.credits_per_usd ?? 10, img = d.image ?? 1, vps = d.video_per_sec ?? 2;
+  const vmin = d.video_min_secs ?? 3, msc = d.music_secs_per_credit ?? 5, daily = d.default_daily ?? 5;
+  return 'rate card — US$1 = ' + usd + ' credits · image ' + img + ' · video ' + vps + '/s (min ' + vmin +
+    's) · music 1 per ' + msc + 's · music video = video + track for its length · free tier ' +
+    daily + ' credits/day · fills midnight UTC';
+}
+
+function badges(u) {
+  let b = '';
+  if (u.admin) b += '<span class="badge admin">admin</span>';
+  if (u.totp) b += '<span class="badge">2fa</span>';
+  if (!u.in_accounts) b += '<span class="badge">keys only</span>';
+  return b;
+}
+
+function renderStats() {
+  $('st-users').textContent = fmtN(total);
+  $('st-keys').textContent = users.reduce((s, u) => s + (u.keys_active || 0), 0);
+  $('st-tokens').textContent = fmtN(users.reduce((s, u) => s + (u.tokens || 0), 0));
+  $('st-sessions').textContent = users.reduce((s, u) => s + (u.sessions || 0), 0);
+  $('st-grants').textContent = Object.keys(quotaBook.limits || {}).length;
+}
+
+function renderList() {
+  const list = $('list');
+  list.innerHTML = '';
+  for (const u of users) {
+    const row = document.createElement('button');
+    row.className = 'urow' + (u.user === sel ? ' on' : '');
+    row.innerHTML = '<div class="num" style="font-size:12.5px">' + esc(u.name || u.user) + '</div>' + badges(u) +
+      (u.name ? '<div class="num dim" style="font-size:10px;margin-top:1px">' + esc(u.user) + '</div>' : '') +
+      '<div class="num faint" style="font-size:10.5px;margin-top:2px">' + (u.keys_active || 0) + '/' + (u.keys || 0) +
+      ' keys · ' + fmtN(u.tokens) + ' tok · ' + (u.sessions || 0) + ' session' + ((u.sessions || 0) === 1 ? '' : 's') +
+      ' · last ' + fmtT(u.last_used) + '</div>';
+    row.addEventListener('click', () => { sel = u.user; renderList(); openDetail(); });
+    list.appendChild(row);
+  }
+}
+
+/* ── paged loading ─────────────────────────────────────────────── */
+async function fetchUsers(reset) {
+  if (loading) return;
+  loading = true;
+  const sent = $('sentinel');
+  sent.classList.remove('hide');
+  sent.textContent = reset ? 'loading…' : 'loading more…';
+  const off = reset ? 0 : users.length;
+  const res = await api('/v1/admin/users/query?q=' + encodeURIComponent(qcur) + '&offset=' + off + '&limit=' + PAGE);
+  loading = false;
+  if (!res.ok) { sent.textContent = 'load failed: ' + ((res.j && res.j.error) || ('HTTP ' + res.status)); return; }
+  const j = res.j;
+  const page = j.users || [];
+  total = j.total || 0;
+  users = reset ? page : users.concat(page);
+  renderStats();
+  renderList();
+  if (users.length >= total) { sent.classList.add('hide'); }
+  else { sent.textContent = 'showing ' + users.length + ' of ' + total + ' — keep scrolling'; }
+}
+
+/* ── autocomplete ──────────────────────────────────────────────── */
+function acHide() { $('ac').classList.add('hide'); $('q').setAttribute('aria-expanded', 'false'); }
+async function acRun() {
+  const q = $('q').value.trim();
+  if (!q) { acHide(); return; }
+  const { j } = await api('/v1/admin/users/query?q=' + encodeURIComponent(q) + '&limit=8');
+  const items = j.users || [];
+  const ac = $('ac');
+  ac.innerHTML = '';
+  for (const u of items) {
+    const b = document.createElement('button');
+    b.innerHTML = '<span class="num" style="font-size:12.5px">' + esc(u.name || u.user) + '</span>' +
+      '<span class="sub">' + esc(u.user) + '</span>';
+    // mousedown, so the pick lands before the input's blur hides the list
+    b.addEventListener('mousedown', (ev) => { ev.preventDefault(); acHide(); pickUser(u); });
+    ac.appendChild(b);
+  }
+  ac.classList.toggle('hide', !items.length);
+  $('q').setAttribute('aria-expanded', String(!!items.length));
+}
+function pickUser(u) {
+  if (!users.some((x) => x.user === u.user)) users = [u].concat(users);
+  sel = u.user;
+  renderList();
+  openDetail();
+}
+
+/* ── detail: pane on desktop, full-screen sheet on the phone ───── */
+function openDetail() {
+  const u = users.find((x) => x.user === sel);
+  if (!u) return;
+  const phone = matchMedia('(max-width:899px)').matches;
+  const pane = $('detail'), sheet = $('udetail');
+  if (phone) {
+    pane.innerHTML = '<div class="faint num" style="font-size:11px">select a user</div>';
+    $('um-who').textContent = u.name || u.user;
+    renderDetail(sheet, u);
+    $('umodal').classList.remove('hide');
+    $('umodal').scrollTop = 0;
+    document.body.style.overflow = 'hidden';
+  } else {
+    $('umodal').classList.add('hide');
+    document.body.style.overflow = '';
+    sheet.innerHTML = '';
+    renderDetail(pane, u);
+  }
+}
+function closeSheet() {
+  $('umodal').classList.add('hide');
+  $('udetail').innerHTML = '';
+  document.body.style.overflow = '';
+}
+
+function renderDetail(d, u) {
+  const ks = keys.filter((k) => k.user === u.user);
+  let h = '<div class="flex sp"><span class="num" style="font-size:14px;font-weight:600">' + esc(u.name || u.user) + '</span>' + badges(u) + '</div>';
+  if (u.name) h += '<div class="num dim" style="font-size:10.5px;margin-top:1px">' + esc(u.user) + '</div>';
+  h += '<div class="num faint" style="font-size:10.5px;margin-top:2px">' + (u.totp ? '2FA on' : '2FA off') +
+    ' · ' + (u.sessions || 0) + ' active session' + ((u.sessions || 0) === 1 ? '' : 's') +
+    ' · ' + (u.in_accounts ? 'account' : 'keys without account') + ' · last use ' + fmtT(u.last_used) + '</div>';
+  // generation credits — persistent balance + plan gate (drive/image-quota.json)
+  const lim = (quotaBook.limits || {})[u.user];
+  const used = Number((quotaBook.counts || {})[u.user] || 0);
+  const bal = (quotaBook.balances || {})[u.user];
+  const fresh = quotaBook.new_user_credits ?? 20;
+  h += '<div class="lbl" style="margin-top:12px">generation credits</div>';
+  h += '<div class="num" style="font-size:11.5px;margin-top:6px">balance: ' +
+    (bal === undefined ? fresh + ' <span class="faint">(new-user)</span>' : bal.toFixed(2)) +
+    ' credits · used today: ' + (Math.round(used * 100) / 100) + '</div>';
+  if (lim) {
+    const vid = typeof lim === 'object' && lim.video === false ? 'video off' : 'video on';
+    const until = typeof lim === 'object' && lim.until ? ' · gate until day ' + lim.until : '';
+    h += '<div class="num faint" style="font-size:11px;margin-top:2px">plan gate: ' +
+      (typeof lim === 'object' && lim.video === false ? 'video off' : 'video on') + until + '</div>';
+  }
+  h += '<div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:8px">' +
+    '<input id="d-qu" class="field num" style="width:120px;flex:0 1 auto" placeholder="credits to add" inputmode="decimal">' +
+    '<input id="d-qusd" class="field num" style="width:100px;flex:0 1 auto" placeholder="USDT cost" inputmode="decimal" title="converted at the live credits-per-USDT rate">' +
+    '<button class="btn solid" id="d-qset">add credits</button></div>' +
+    '<div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">' +
+    '<label class="num faint" style="font-size:11px;display:flex;align-items:center;gap:4px"><input id="d-qv" type="checkbox">video gate</label>' +
+    '<input id="d-qd" class="field num" style="width:76px" placeholder="days" inputmode="numeric">' +
+    '<button class="btn" id="d-qgate" style="min-height:40px">set gate</button>' +
+    '<button class="btn" id="d-qclear" style="min-height:40px;font-size:10px">reset user</button></div>' +
+    '<div class="num faint" style="font-size:10.5px;margin-top:6px">' + rateLine() + '</div>';
+  h += '<div style="margin-top:10px">';
+  for (const k of ks) {
+    const pct = k.token_limit ? Math.min(100, Math.round(((k.total_tokens || 0) / k.token_limit) * 100)) : 0;
+    h += '<div class="keycard"><div class="flex sp num" style="font-size:11px"><span>' + k.id + ' · ' +
+      (k.revoked ? 'revoked' : 'active') + '</span>' +
+      (k.revoked ? '' : '<button class="btn" data-rev="' + k.id + '" style="min-height:40px;font-size:10px">revoke</button>') +
+      '</div><div class="num faint" style="font-size:10px;margin-top:2px">' + (k.requests || 0) + ' requests · ' +
+      fmtN(k.total_tokens) + (k.token_limit ? ' / ' + fmtN(k.token_limit) : '') + ' tokens</div>' +
+      '<div class="num dim" style="font-size:10px;margin-top:2px">' +
+      (k.token_limit ? 'capped' : 'no cap — metered, never cut off') + ' · ' +
+      (k.expires ? 'expires ' + fmtT(k.expires) : 'never expires') + '</div>' +
+      (k.token_limit ? '<div class="bar"><i style="width:' + pct + '%"></i></div>' : '') + '</div>';
+  }
+  if (!ks.length) h += '<div class="num faint" style="font-size:10.5px;margin-top:8px">no keys for this user</div>';
+  h += '</div>';
+  h += '<div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:12px">' +
+    '<input id="d-cap" class="field num" style="width:110px;flex:0 1 auto" placeholder="cap (tokens)">' +
+    '<input id="d-days" class="field num" style="width:76px;flex:0 1 auto" placeholder="days">' +
+    '<button class="btn solid" id="d-issue">issue key</button>' +
+    '<button class="btn" id="d-remove">remove user</button></div>';
+  h += '<div class="lbl" style="margin-top:14px">recent completions</div><div class="usage" id="d-usage" style="margin-top:6px">loading…</div>';
+  d.innerHTML = h;
+
+  $('d-issue').addEventListener('click', async () => {
+    const payload = { user: u.user };
+    const cap = parseInt($('d-cap').value, 10);
+    const days = parseInt($('d-days').value, 10);
+    if (cap > 0) payload.token_limit = cap;
+    if (days > 0) payload.expires_days = days;
+    const { ok, j } = await api('/v1/keys', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (ok && j.key) { notifyKey(j.key); load(); }
+    else await notify('create failed: ' + (j.error || 'HTTP error'));
+  });
+  $('d-remove').addEventListener('click', async () => {
+    if (!(await askConfirm('remove ' + u.user + '? their keys stop working immediately.', 'remove user'))) return;
+    const { ok, j } = await api('/v1/admin/users/remove', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: u.user }) });
+    if (ok) { await notify('removed ' + u.user + ' (' + (j.keys_revoked || 0) + ' keys revoked)'); sel = ''; load(); }
+    else await notify('remove failed: ' + (j.error || 'HTTP error'));
+  });
+  const perUsdt = (rateBook && rateBook.credits_per_usdt) || 60;
+  const qset = $('d-qset');
+  if (qset) qset.addEventListener('click', async () => {
+    let amt = parseFloat($('d-qu').value);
+    const usd = parseFloat($('d-qusd').value);
+    if (!(amt > 0) && usd > 0) amt = usd * perUsdt;
+    if (!(amt > 0)) { await notify('enter credits to add, or a USDT cost'); return; }
+    const { ok, j } = await api('/v1/admin/credits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: u.user, amount: amt }) });
+    if (ok) load();
+    else await notify('grant failed: ' + (j.error || 'HTTP error'));
+  });
+  const qgate = $('d-qgate');
+  if (qgate) qgate.addEventListener('click', async () => {
+    const payload = { user: u.user, video: $('d-qv').checked };
+    const days = parseInt($('d-qd').value, 10);
+    if (days > 0) payload.days = days;
+    const { ok, j } = await api('/v1/admin/quota', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+    if (ok) load();
+    else await notify('gate update failed: ' + (j.error || 'HTTP error'));
+  });
+  const qclear = $('d-qclear');
+  if (qclear) qclear.addEventListener('click', async () => {
+    // reset = back to the new-user balance and no plan gate
+    await api('/v1/admin/credits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: u.user, clear: true }) });
+    await api('/v1/admin/quota', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ user: u.user, clear: true }) });
+    load();
+  });
+  d.querySelectorAll('[data-rev]').forEach((b) => b.addEventListener('click', async () => {
+    await api('/v1/keys/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: b.getAttribute('data-rev') }) });
+    load();
+  }));
+  const box = $('d-usage');
+  const paint = (rows) => {
+    box.innerHTML = rows.length
+      ? rows.map((x) => '<span>' + fmtT(x.ts) + ' · +' + x.prompt_tokens + ' in / +' + x.completion_tokens + ' out (' + x.total_tokens + ') · key ' + x.key + '</span>').join('')
+      : '<span>no completions yet</span>';
+  };
+  if (usageCache[u.user]) { paint(usageCache[u.user]); return; }
+  api('/v1/admin/users/usage?user=' + encodeURIComponent(u.user)).then(({ j }) => {
+    usageCache[u.user] = j.usage || [];
+    paint(usageCache[u.user]);
+  });
+}
+
+let keys = [];
+let rateBook = null;
+async function load() {
+  const [, rk, rq, rr] = await Promise.all([fetchUsers(true), api('/v1/keys'), api('/v1/admin/quota'), api('/v1/admin/rates')]);
+  keys = rk.j.keys || [];
+  quotaBook = rq.j || {};
+  rateBook = rr.j || null;
+  renderStats();
+}
+
+/* search: debounced server query drives both the list and the dropdown */
+let acT = 0;
+$('q').addEventListener('input', () => {
+  clearTimeout(acT);
+  acT = setTimeout(() => {
+    qcur = $('q').value.trim();
+    fetchUsers(true);
+    acRun();
+  }, 140);
+});
+$('q').addEventListener('keydown', (e) => { if (e.key === 'Escape') acHide(); });
+document.addEventListener('click', (e) => { if (!$('q').contains(e.target) && !$('ac').contains(e.target)) acHide(); });
+$('refresh').addEventListener('click', () => { load(); });
+$('um-close').addEventListener('click', closeSheet);
+$('nu-add').addEventListener('click', async () => {
+  const name = $('nu-name').value.trim();
+  const pass = $('nu-pass').value;
+  if (!name || !pass) { await notify('username and password required'); return; }
+  const { ok, j } = await api('/v1/admin/users', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user: name, password: pass, admin: $('nu-admin').checked }),
+  });
+  if (ok) { await notify('added ' + name); $('nu-name').value = ''; $('nu-pass').value = ''; load(); }
+  else await notify('add failed: ' + (j.error || 'HTTP error'));
+});
+
+/* infinite scroll: the sentinel watches itself and asks for the next page */
+new IntersectionObserver((es) => {
+  if (es[0].isIntersecting && !loading && users.length < total) fetchUsers(false);
+}, { rootMargin: '300px' }).observe($('sentinel'));
+
+(async function boot() {
+  const { ok, j } = await api('/v1/auth/session');
+  if (!ok || !j.admin) {
+    document.querySelector('.wrap').innerHTML =
+      '<div class="pane" style="max-width:420px;margin:60px auto;text-align:center">' +
+      '<div class="num" style="font-size:14px">admin only</div>' +
+      '<div class="num faint" style="font-size:11px;margin-top:6px">sign in on the main app with an admin account, then reopen this page.</div>' +
+      '<a class="btn solid" href="/" style="margin-top:12px;text-decoration:none">go to app</a></div>';
+    return;
+  }
+  $('who').textContent = 'signed in as ' + (j.user || '?');
+  load();
+})();
+</script>
+</body>
+</html>

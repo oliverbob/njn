@@ -1,0 +1,34 @@
+build*/
+.cache/
+__pycache__/
+*.pyc
+*.o
+*.a
+*.so
+*.nsys-rep
+*.sqlite
+.DS_Store
+compile_commands.json
+build-*/
+work/
+results/*/*.log
+results/S0-01/ingine_draft_shortlist.bin
+.env
+# RSI ledger (per-workspace local DB, proposal docs/RSI_PROPOSAL.md)
+.sophia/
+# model weights (too large for git; fetch separately)
+Qwen4-35B-A3B/
+# portable LXD install (binaries + state, too large for git)
+drive/lxd-local/
+
+# Rust build artifacts
+target/
+engine/target/
+
+# incus runtime state (containerized daemon state; not for git)
+drive/incus/state/
+drive/incus/cache/
+drive/incus/logs/
+
+# tiny test model (downloaded for GPU kernel validation)
+Qwen2.5-0.5B-Instruct-GGUF/

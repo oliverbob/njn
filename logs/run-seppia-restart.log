@@ -1,0 +1,5 @@
+[run] starting resident whisper server on :8290 (model small)
+[run] reference server is not running (nothing listening on :8003)
+[seppia_run] engine: /home/oliverbob/repo/njn/engines/seppia/build/sm89/seppia
+[seppia_run] vram budget derived: 17gb (total 24564MiB - image headroom 4GiB - 2GiB margin)
+[03:46:12.465] [error] /home/oliverbob/repo/njn/engines/seppia/src/models/qwen4/load.cpp:1971: check failed (false): qwen4 load: MoE offload needs 18050.5 MiB freed from VRAM, but only 15619.4 MiB pinned host RAM is available (pin limit 39636.0 MiB, available RAM 16643.4 MiB); reduce --ctx, use --quant kv=seal2, pick a smaller quant, or raise SEPPIA_HOST_PIN_LIMIT_MB

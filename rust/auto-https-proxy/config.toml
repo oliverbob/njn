@@ -1,0 +1,40 @@
+# auto-https-proxy configuration
+#
+# Routes map a Host header to an upstream. ACME issues/renews certificates
+# for every route domain automatically (TLS-ALPN-01).
+
+[acme]
+email = "admin@example.com"
+cache_dir = "./acme_cache"
+# false = Let's Encrypt staging (use while developing), true = production
+production = false
+
+[server]
+http_port = 80
+https_port = 443
+
+[compression]
+enabled = true
+# Priority order when the client accepts multiple encodings
+algorithms = ["br", "gzip", "zstd"]
+# Skip compression for responses smaller than this
+min_size_bytes = 512
+brotli_level = 4   # 0-11
+gzip_level = 6     # 0-9
+zstd_level = 3     # 1-22
+compressible_types = [
+    "text/",
+    "application/json",
+    "application/javascript",
+    "application/xml",
+    "application/wasm",
+    "image/svg+xml",
+]
+
+[[routes]]
+domain = "app.example.com"
+upstream = "http://127.0.0.1:3000"
+
+[[routes]]
+domain = "api.example.com"
+upstream = "http://127.0.0.1:8080"

@@ -1,0 +1,4 @@
+2026-12-20 01:13:28.472 [I] [sub/root.go:159] start frpc service for config file [/tmp/opencode/frpcap/frpc-test3.toml]
+2026-12-20 01:13:28.472 [I] [client/service.go:335] try to connect to server...
+2026-12-20 01:13:28.475 [W] [client/service.go:338] connect to server error: EOF
+2026-12-20 01:13:28.475 [I] [sub/root.go:178] frpc service for config file [/tmp/opencode/frpcap/frpc-test3.toml] stopped

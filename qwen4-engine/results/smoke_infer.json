@@ -1,0 +1,33 @@
+{
+  "model": "/home/oliverbob/repo/njn/qwen4-engine/models/UD-IQ4_XS/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf",
+  "ngl": 999,
+  "seed": 3407,
+  "server_load_s": 64.07,
+  "ok": true,
+  "rows": [
+    {
+      "name": "chat",
+      "prompt_file": "/home/oliverbob/repo/njn/qwen4-engine/prompts/short_chat.txt",
+      "prompt_n": 11,
+      "predicted_n": 192,
+      "prompt_tps": 2.8022679008873514,
+      "eval_tps": 10.227031532883172,
+      "wall_s": 22.6,
+      "stopped": true,
+      "truncated": false,
+      "content": "\n\nA GPU kernel is a function that runs on the GPU to perform parallel computations on large datasets. It is launched with a specified number of threads, allowing for efficient execution of tasks. Kernels are essential in fields like graphics processing and scientific computing.A GPU kernel is a specialized function that executes on a Graphics Processing Unit (GPU) to perform parallel computations. It is designed to handle large datasets by dividing the work across many threads, allowing for efficient processing of tasks such as graphics rendering or scientific simulations. When a kernel is launched, it is executed by a specified number of threads, which can be organized into blocks, enabling the GPU to perform calculations simultaneously on multiple data points, significantly speeding up the overall computation time.For example, in a graphics application, a kernel might calculate the color of each pixel on the screen simultaneously, while in a scientific simulation, it could compute the interactions between particles in a physics model at the same time.The concept of GPU kernels is widely"
+    },
+    {
+      "name": "code",
+      "prompt_file": "/home/oliverbob/repo/njn/qwen4-engine/prompts/code_prompt.txt",
+      "prompt_n": 67,
+      "predicted_n": 192,
+      "prompt_tps": 2.1269539444948196,
+      "eval_tps": 12.006680995058401,
+      "wall_s": 47.52,
+      "stopped": true,
+      "truncated": false,
+      "content": "Code:\nint is_prime(int n) {\n    if (n <= 1) return 0;\n    if (n <= 3) return 1;\n    if (n % 2 == 0 || n % 3 == 0) return 0;\n    for (int i = 5; i * i <= n; i += 6) {\n        if (n % i == 0 || n % (i + 2) == 0) return 0;\n    }\n    return 1;\n}\n\ndef top_k(nums, k):\n    if k <= 0:\n        return []\n    if k >= len(nums):\n        return sorted(nums, reverse=True)\n    sorted_nums = sorted(nums, reverse=True)\n    return sorted_nums[:k]\n\nExplanation:\nis_prime: Handles edge cases (n <= 1 returns"
+    }
+  ]
+}
