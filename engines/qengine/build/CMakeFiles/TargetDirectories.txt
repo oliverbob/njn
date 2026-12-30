@@ -1,0 +1,14 @@
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/qe_build_id.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/qengine.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/qkernels.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/qe_w8q.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/flash_run.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/qflash.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/flash_run_q35.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/qflash_q35.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/glm_cpu_avx512.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/glm_cpu_avx2.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/qglm.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/test.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/edit_cache.dir
+/home/oliverbob/repo/njn/engine/build/CMakeFiles/rebuild_cache.dir

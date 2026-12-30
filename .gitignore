@@ -1,0 +1,116 @@
+# large/local
+/qwen4-engine/llama.cpp/
+/qwen4-engine/llama.cpp-dory/
+/models/
+/qwen4-engine/models/
+/qwen4-engine/logs/
+/qwen4-engine/profiles/
+/tmp/
+
+# secrets / machine-local env (template is .env.example)
+/.env
+# tunnel credentials (template is tunnel.example.toml)
+/tunnel.toml
+
+# local infra state (drive/ keeps docs + scripts; runtime state stays out)
+/drive/www/
+/drive/invites.json
+# API-keys database (secrets — hashes, usage; never track)
+/drive/api-keys.db
+/drive/api-keys.db-*
+/drive/production/
+/engines/seppia/build/
+/drive/incus/
+/drive/docker/bin/
+/drive/docker/state/
+/drive/docker/runtime/
+/drive/docker/images/ubuntu-*.tar
+/drive/docker/production/
+
+# python
+__pycache__/
+*.pyc
+
+# build artifacts
+*.o
+*.so
+*.nsys-rep
+*.sqlite
+
+# moe kernel: large/regenerable artifacts (weights + captured refs + compiled bins)
+/qwen4-engine/kernels/moe/weights/
+/qwen4-engine/kernels/moe/ref/
+/qwen4-engine/kernels/moe/capture_ref
+/qwen4-engine/kernels/moe/test_dequant
+/qwen4-engine/kernels/moe/test_dequant_real
+/qwen4-engine/kernels/moe/tc_probe
+/qwen4-engine/kernels/moe/test_moe
+/qwen4-engine/kernels/moe/iq4_gemm
+/qwen4-engine/kernels/moe/iq4_gemm_pipe
+/qwen4-engine/kernels/moe/iq4_gemm_pipe2
+/qwen4-engine/kernels/moe/*.o
+
+# dense_gemm kernel: compiled binaries (sources tracked)
+/qwen4-engine/kernels/dense_gemm/test_dense_gemm
+/qwen4-engine/kernels/dense_gemm/bench_dense_gemm
+/qwen4-engine/kernels/dense_gemm/*.o
+
+# local engine build + compiled tools
+/engine/build/
+/qwen4-engine/scripts/repack-head
+/qwen4-engine/kernels/moe/test_dn_tc
+
+# generated telemetry stats (written by qwen4-engine/scripts/stats_collector.sh)
+/web/v1/
+
+# compiled test binary
+/qwen4-engine/tests/test_convert_scratch
+
+# local-only engineering docs (not published)
+/PORT_PLAN.md
+/PORT_PLAN_REVIEW.md
+/qwen4-engine/GOAL.md
+/PORT_PLAN_REVIEW.md
+/qwen4-engine/RESEARCH_REVIEW.md
+/qwen4-engine/RESULTS.md
+/qwen4-engine/REFERENCE_COMPARISON.md
+/qwen4-engine/REFERENCE_PARITY_ANALYSIS.md
+/qwen4-engine/MOE_FUSED_INTEGRATION.md
+/qwen4-engine/kernels/moe/KERNEL.md
+/qwen4-engine/kernels/dense_gemm/KERNEL.md
+# machine-local reference-server config (template: ref_env.sh.example)
+/qwen4-engine/scripts/ref_env.sh
+/drive/sandboxd/
+
+# websearch tool deps (binary + npm tree live on the host, not in git)
+/tools/websearch/node_modules/
+/AUDIO-VIDEO-GENERATION.md
+
+# local service credentials — never commit
+/drive/service-key.txt
+
+# private overlay: never tracked (see docs/private-overlay.md)
+/.overlay/
+# commercial license token (deployment secret)
+license.json
+/AGENT_LOG.md
+/WORKLOG.md
+
+# private generation extras (deployment-only; never tracked)
+/rust/sophia-harness/src/agent/extras/
+
+# runtime junk — guards `git add -A` from staging operational state
+/logs/
+/generated/
+/engines/qengine/build/
+/tools/voice/models/
+/tools/voice/samples/
+*.pid
+/stdout
+/frpc.log
+/frpc.out
+/tmpinst*.log
+/t*.log
+/j5.txt
+/j8.txt
+/j10.txt

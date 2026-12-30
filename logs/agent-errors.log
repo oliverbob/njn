@@ -1,0 +1,69 @@
+[epoch 1798127200] generate_image: local: no endpoint configured
+[epoch 1798127834] generate_image: local: endpoint returned no image
+[epoch 1798127886] generate_image: local: endpoint returned no image
+[epoch 1798128167] generate_image: local: 4.0GB free, Q2_K needs 4GB
+[epoch 1798129010] generate_image: local: 3.2GB free, Q2_K needs 4GB
+[epoch 1798129064] generate_image: local: 3.9GB free, Q2_K needs 4GB
+[epoch 1798129096] generate_image: local: 2.5GB free, Q2_K needs 4GB
+[epoch 1798129697] generate_image: local: 3.2GB free, Q2_K needs 4GB
+[epoch 1798129916] generate_image: local: 0.7GB free, Q2_K needs 4GB
+[epoch 1798130096] generate_image: local: endpoint returned no image
+[epoch 1798182999] generate_image: local: 3.4GB free, Q8 needs 9GB
+[epoch 1798183061] generate_image: generated but could not be saved into the workspace
+[epoch 1798183122] generate_image: generated but could not be saved into the workspace
+[epoch 1798183895] generate_image: generated but could not be saved into the workspace
+[epoch 1798184045] generate_image: generated but could not be saved into the workspace
+[epoch 1798184483] generate_image: generated but could not be saved into the workspace
+[epoch 1798184587] generate_image: generated but could not be saved into the workspace
+[epoch 1798184644] generate_image: generated but could not be saved into the workspace
+[epoch 1798184930] generate_image: generated but could not be saved into the workspace
+[epoch 1798185034] generate_image: generated but could not be saved into the workspace
+[epoch 1798185267] generate_image: generated but could not be saved into the workspace
+[epoch 1798191033] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798191049] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798191203] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798191285] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798191435] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798191499] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798191994] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798192023] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798206837] sandbox resolve failed user=31097d8f77a4406d8533f1aa3cc80cfe no production container yet for this account — an admin can create one, or restart sandboxd so it provisions on first use
+[epoch 1798381407] generate_image: local: endpoint returned no image
+[epoch 1798385019] generate_image: local: endpoint returned no image
+[epoch 1798385090] generate_image: local: endpoint returned no image
+[epoch 1798396038] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798396467] generate_image: local: request: error sending request for url (http://127.0.0.1:8295/edit)
+[epoch 1798403012] generate_image: local: no such workspace image: /var/www/generated/img-1798399091.png
+[epoch 1798451300] generate_image: music: Traceback (most recent call last):
+  File "/home/oliverbob/repo/njn/tools/image-editor/ace_wangp_runner.py", line 162, in <module>
+    main()
+  File "/home/oliverbob/repo/njn/tools/image-editor/ace_wangp_runner.py", line 128, in main
+    res = pipeline.generate(
+  File "/home/oliverbob/miniconda3/envs/wan2gp/lib/python3.10/site-packages/torch/utils/_contextlib.py", line 116, in decorate_context
+    return func(*args, **kwargs)
+  File "/home/oliverbob/repo/WanGP/models/TTS/ace_step15/pipeline_ace_step15.py", line 2126, in generate
+    sampled_latents = self._sample_latents(
+KeyError: '_attentio
+[epoch 1798451468] generate_image: music: Traceback (most recent call last):
+  File "/home/oliverbob/repo/njn/tools/image-editor/ace_wangp_runner.py", line 162, in <module>
+    main()
+  File "/home/oliverbob/repo/njn/tools/image-editor/ace_wangp_runner.py", line 90, in main
+    _mod.to(dev)
+  File "/home/oliverbob/miniconda3/envs/wan2gp/lib/python3.10/site-packages/transformers/modeling_utils.py", line 4278, in to
+    return super().to(*args, **kwargs)
+  File "/home/oliverbob/miniconda3/envs/wan2gp/lib/python3.10/site-packages/torch/nn/modules/module.py", line 1355, in to
+    return self._apply(convert)
+torch.OutOfMemoryError: CUDA ou
+[epoch 1798473602] generate_image: music: Traceback (most recent call last):
+  File "/home/oliverbob/repo/njn/tools/image-editor/ace_wangp_runner.py", line 162, in <module>
+    main()
+  File "/home/oliverbob/repo/njn/tools/image-editor/ace_wangp_runner.py", line 128, in main
+    res = pipeline.generate(
+  File "/home/oliverbob/miniconda3/envs/wan2gp/lib/python3.10/site-packages/torch/utils/_contextlib.py", line 116, in decorate_context
+    return func(*args, **kwargs)
+  File "/home/oliverbob/repo/WanGP/models/TTS/ace_step15/pipeline_ace_step15.py", line 2126, in generate
+    sampled_latents = self._sample_latents(
+KeyError: '_attentio
+[epoch 1798537537] image-gen: music: wangp runner failed: /home/oliverbob/miniconda3/envs/wan2gp/bin/python: can't open file '/home/oliverbob/repo/njn/tools/image-editor/ace_wangp_runner.py': [Errno 2] No such file or directory
+
+[epoch 1798579071] upstream retry 1 after transport failure (base http://127.0.0.1:8003/v1)

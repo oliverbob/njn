@@ -1,0 +1,8 @@
+{"id": "chat01", "prompt": "Explain the difference between a mutex and a semaphore in plain language, with one concrete example for each."}
+{"id": "chat02", "prompt": "Write a short professional email declining a meeting but proposing two alternative times next week."}
+{"id": "chat03", "prompt": "Summarize the tradeoffs between B-trees and hash indexes for database storage engines."}
+{"id": "chat04", "prompt": "A user says their Linux laptop battery drains overnight while suspended. List likely causes and diagnostic steps."}
+{"id": "chat05", "prompt": "Compare TCP and UDP for a real-time multiplayer game. Which would you pick and why?"}
+{"id": "chat06", "prompt": "Give a step-by-step plan for debugging a memory leak in a long-running Python service."}
+{"id": "chat07", "prompt": "Explain what a CUDA warp is and why warp divergence hurts performance."}
+{"id": "chat08", "prompt": "Draft a concise README section describing how to build and run a CMake C++ project."}

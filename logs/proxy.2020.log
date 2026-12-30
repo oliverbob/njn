@@ -1,0 +1,784 @@
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[voice] realtime voice call server listening on 2022
+[term] websocket terminal listening on 2021
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[voice] realtime voice call server listening on 2022
+[term] websocket terminal listening on 2021
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there GoldQueen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there GoldQueen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there GoldQueen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there GoldQueen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there GoldQueen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[voice] realtime voice call server listening on 2022
+[term] websocket terminal listening on 2021
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[browser] cdp session on ws://127.0.0.1:44593/devtools/page/F99E926C26280D2442FF02F057492AAF
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there e2e-imagegen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there e2e-imagegen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[voice] realtime voice call server listening on 2022
+[term] websocket terminal listening on 2021
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there e2e-imagegen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[browser] cdp session on ws://127.0.0.1:45281/devtools/page/13C4C4199690FF85DDD094690EA5C626
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[browser] cdp session on ws://127.0.0.1:45287/devtools/page/ABD78D26021F537E2EDEE57B65424D4C
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there e2e-imagegen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[browser] cdp session on ws://127.0.0.1:40581/devtools/page/E99ABE62A3A67025526EAA1175206397
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[browser] cdp session on ws://127.0.0.1:33979/devtools/page/BA6C5FD65DECE9D1801F4D74AEC4D566
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[harness] chat -> http://127.0.0.1:8003/v1 (cfg.base http://127.0.0.1:8003/v1, model sophia)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[browser] cdp session on ws://127.0.0.1:43225/devtools/page/63774CBDFA7920284735E046D8286F19
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[harness] chat -> http://127.0.0.1:8003/v1 (cfg.base http://127.0.0.1:8003/v1, model sophia)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[browser] cdp session on ws://127.0.0.1:32829/devtools/page/ACBE89E32E9C0BC7AE2FBB8B2FBF3AD7
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[auth] identity switch 31097d8f77a4406d8533f1aa3cc80cfe -> admin
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[auth] identity switch admin -> 31097d8f77a4406d8533f1aa3cc80cfe
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[harness] non-loopback bind 0.0.0.0: live mode forced — registered sessions or the access key are required
+[harness] serving on 0.0.0.0:2020, upstream http://127.0.0.1:8003/v1
+[term] websocket terminal listening on 2021
+[voice] realtime voice call server listening on 2022
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[browser] cdp session on ws://127.0.0.1:38837/devtools/page/EEB0AC03B6FF4DBB802FFA588769417E
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there there","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[auth] identity switch 31097d8f77a4406d8533f1aa3cc80cfe -> admin
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there SilverQueen","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Mary ann Arcano","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[browser] cdp session on ws://127.0.0.1:33807/devtools/page/BDF4914BB2C2ED1226FB76D500D2BE45
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Lyn Toledo Madural","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: WebSocket protocol error: No "Connection: upgrade" header
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[auth] identity switch 31097d8f77a4406d8533f1aa3cc80cfe -> admin
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] handshake rejected: HTTP error: 401 Unauthorized
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there admin","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[auth] identity switch admin -> 31097d8f77a4406d8533f1aa3cc80cfe
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)
+[voice] writer: text #1 {"fmt":"pcm16","sample_rate":16000,"type":"ready"}
+[voice] writer: text #2 {"text":"Hi there Datu Gyud","type":"reply_delta"}
+[voice] writer: text #3 {"type":"reply_done"}
+[voice] face: no sidecar at http://127.0.0.1:8300, faceless call
+[term] handshake rejected: WebSocket protocol error: No "Connection: upgrade" header
+[voice] writer: text #4 {"type":"bye"}
+[voice] writer: sink closed after 3 msgs
+[voice] writer: done after 3 msgs (0 bin)

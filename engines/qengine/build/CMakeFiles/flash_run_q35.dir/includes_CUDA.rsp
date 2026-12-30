@@ -1,0 +1,1 @@
+-I/home/oliverbob/repo/njn/engine/src -I/home/oliverbob/repo/njn/engine/build/gen -isystem "/opt/cuda/targets/x86_64-linux/include" -isystem "/opt/cuda/targets/x86_64-linux/include/cccl"

@@ -1,0 +1,486 @@
+[2026-12-22T09:02:08+08:00] keepalive: started (interval=5s)
+[2026-12-22T09:03:16+08:00] keepalive: started (interval=5s)
+[2026-12-22T09:03:16+08:00] sandboxd down — starting
+[2026-12-22T09:03:26+08:00] sandboxd down — starting
+[2026-12-22T18:31:54+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
+time="2026-12-22T18:32:00.495462752+08:00" level=info msg="loading plugin" id=io.containerd.metrics.v1.grpc-prometheus type=io.containerd.metrics.v1
+time="2026-12-22T18:32:00.495488450+08:00" level=info msg="loading plugin" id=io.containerd.metrics.v1.grpc-otel type=io.containerd.metrics.v1
+time="2026-12-22T18:32:00.495511170+08:00" level=info msg="loading plugin" id=io.containerd.server.v1.grpc type=io.containerd.server.v1
+time="2026-12-22T18:32:00.496928678+08:00" level=info msg="loading plugin" id=io.containerd.server.v1.grpc-tcp type=io.containerd.server.v1
+time="2026-12-22T18:32:00.496946252+08:00" level=info msg="skip loading plugin" error="skip plugin" id=io.containerd.server.v1.grpc-tcp type=io.containerd.server.v1
+time="2026-12-22T18:32:00.496949928+08:00" level=info msg="loading plugin" id=io.containerd.http.v1.pprof type=io.containerd.http.v1
+time="2026-12-22T18:32:00.496976922+08:00" level=info msg="loading plugin" id=io.containerd.server.v1.debug type=io.containerd.server.v1
+time="2026-12-22T18:32:00.497089346+08:00" level=info msg=serving... address=/home/oliverbob/repo/njn/drive/docker/runtime/production/docker/containerd/containerd.sock.ttrpc
+time="2026-12-22T18:32:00.497095343+08:00" level=info msg="starting GRPC server" address=/home/oliverbob/repo/njn/drive/docker/runtime/production/docker/containerd/containerd.sock gid=0 uid=0
+time="2026-12-22T18:32:00.497123706+08:00" level=info msg=serving... address=/home/oliverbob/repo/njn/drive/docker/runtime/production/docker/containerd/containerd.sock
+time="2026-12-22T18:32:00.497138211+08:00" level=info msg=serving... address=/home/oliverbob/repo/njn/drive/docker/runtime/production/docker/containerd/containerd-debug.sock
+time="2026-12-22T18:32:00.497145384+08:00" level=info msg="containerd successfully booted in 0.038045s"
+time="2026-12-22T18:32:00.508663518+08:00" level=error msg="copy stream failed" error="reading from a closed fifo" stream=stderr
+time="2026-12-22T18:32:00.508663511+08:00" level=error msg="copy stream failed" error="reading from a closed fifo" stream=stdout
+time="2026-12-22T18:32:00.509582351+08:00" level=warning msg="Health check for container db345920cab5b55f387c6d012c5cde5d4e74cfce304bf607eb362519b5d94605 error: NotFound: task db345920cab5b55f387c6d012c5cde5d4e74cfce304bf607eb362519b5d94605 not found"
+time="2026-12-22T18:32:05.282355987+08:00" level=error msg="Force shutdown daemon"
+time="2026-12-22T18:32:05.308342390+08:00" level=info msg="stopping event stream following graceful shutdown" error="context canceled" module=libcontainerd namespace=moby
+time="2026-12-22T18:32:05.308358387+08:00" level=info msg="stopping event stream following graceful shutdown" error="context canceled" module=libcontainerd namespace=plugins.moby
+time="2026-12-22T18:32:05.308346154+08:00" level=info msg="stopping containerd healthcheck following graceful shutdown" binary=/home/oliverbob/repo/njn/drive/docker/bin/containerd module=supervisor pid=400551
+time="2026-12-22T18:32:06.309445669+08:00" level=info msg="Daemon shutdown complete"
+[2026-12-22T18:32:24+08:00] boot.sh failed (will retry next tick)
+[2026-12-22T18:32:29+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd (production) up: /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.sock (pid 406301)
+log: /home/oliverbob/repo/njn/drive/docker/runtime/production/dockerd.log
+[2026-12-22T20:04:23+08:00] keepalive: started (interval=5s)
+[2026-12-22T20:04:23+08:00] sandboxd down — starting
+[2026-12-22T20:29:01+08:00] keepalive: started (interval=5s)
+[2026-12-22T20:29:01+08:00] sandboxd down — starting
+[2026-12-22T20:45:58+08:00] keepalive: started (interval=5s)
+[2026-12-22T20:45:58+08:00] sandboxd down — starting
+[2026-12-22T21:09:57+08:00] keepalive: started (interval=5s)
+[2026-12-22T21:09:57+08:00] sandboxd down — starting
+[2026-12-23T13:31:24+08:00] keepalive: started (interval=5s)
+[2026-12-23T13:31:24+08:00] sandboxd down — starting
+[2026-12-24T19:12:55+08:00] keepalive: started (interval=5s)
+[2026-12-24T19:12:55+08:00] sandboxd down — starting
+[2026-12-24T19:15:49+08:00] keepalive: started (interval=5s)
+[2026-12-24T19:15:49+08:00] sandboxd down — starting
+[2026-12-24T19:46:19+08:00] keepalive: started (interval=5s)
+[2026-12-24T19:46:19+08:00] sandboxd down — starting
+[2026-12-24T20:18:09+08:00] keepalive: started (interval=5s)
+[2026-12-24T20:18:09+08:00] sandboxd down — starting
+[2026-12-24T23:33:07+08:00] keepalive: started (interval=5s)
+[2026-12-24T23:33:07+08:00] sandboxd down — starting
+[2026-12-25T02:17:59+08:00] keepalive: started (interval=5s)
+[2026-12-25T02:17:59+08:00] sandboxd down — starting
+[2026-12-25T03:15:12+08:00] keepalive: started (interval=5s)
+[2026-12-25T03:15:12+08:00] sandboxd down — starting
+[2026-12-25T03:17:48+08:00] keepalive: started (interval=5s)
+[2026-12-25T03:17:48+08:00] sandboxd down — starting
+[2026-12-25T12:30:34+08:00] keepalive: started (interval=5s)
+[2026-12-25T12:30:34+08:00] sandboxd down — starting
+[2026-12-25T12:32:19+08:00] keepalive: started (interval=5s)
+[2026-12-25T12:32:19+08:00] sandboxd down — starting
+[2026-12-25T14:25:17+08:00] keepalive: started (interval=5s)
+[2026-12-25T14:25:17+08:00] sandboxd down — starting
+[2026-12-25T14:42:16+08:00] keepalive: started (interval=5s)
+[2026-12-25T14:42:17+08:00] sandboxd down — starting
+[2026-12-25T14:44:51+08:00] keepalive: started (interval=5s)
+[2026-12-25T14:44:51+08:00] sandboxd down — starting
+[2026-12-25T14:46:40+08:00] keepalive: started (interval=5s)
+[2026-12-25T14:46:40+08:00] sandboxd down — starting
+[2026-12-25T15:00:18+08:00] keepalive: started (interval=5s)
+[2026-12-25T15:00:18+08:00] sandboxd down — starting
+[2026-12-26T16:39:30+08:00] keepalive: started (interval=5s)
+[2026-12-26T16:39:30+08:00] sandboxd down — starting
+[2026-12-26T16:39:45+08:00] sandboxd down — starting
+[2026-12-26T16:39:55+08:00] sandboxd down — starting
+[2026-12-26T16:40:05+08:00] sandboxd down — starting
+[2026-12-26T16:40:11+08:00] sandboxd down — starting
+[2026-12-26T16:40:16+08:00] sandboxd down — starting
+[2026-12-26T16:40:21+08:00] sandboxd down — starting
+[2026-12-26T16:40:26+08:00] sandboxd down — starting
+[2026-12-26T16:40:31+08:00] sandboxd down — starting
+[2026-12-26T16:40:36+08:00] sandboxd down — starting
+[2026-12-26T16:40:41+08:00] sandboxd down — starting
+[2026-12-26T16:40:46+08:00] sandboxd down — starting
+[2026-12-26T16:41:11+08:00] sandboxd down — starting
+[2026-12-26T16:41:16+08:00] sandboxd down — starting
+[2026-12-26T16:41:21+08:00] sandboxd down — starting
+[2026-12-26T16:41:26+08:00] sandboxd down — starting
+[2026-12-26T16:41:31+08:00] sandboxd down — starting
+[2026-12-26T16:41:36+08:00] sandboxd down — starting
+[2026-12-26T16:41:41+08:00] sandboxd down — starting
+[2026-12-26T16:41:50+08:00] sandboxd down — starting
+[2026-12-26T16:41:55+08:00] sandboxd down — starting
+[2026-12-26T16:42:00+08:00] sandboxd down — starting
+[2026-12-26T16:42:05+08:00] sandboxd down — starting
+[2026-12-26T16:42:10+08:00] sandboxd down — starting
+[2026-12-26T16:42:15+08:00] sandboxd down — starting
+[2026-12-26T16:42:23+08:00] sandboxd down — starting
+[2026-12-26T16:42:28+08:00] sandboxd down — starting
+[2026-12-26T16:42:33+08:00] sandboxd down — starting
+[2026-12-26T16:42:38+08:00] sandboxd down — starting
+[2026-12-26T16:42:43+08:00] sandboxd down — starting
+[2026-12-26T16:42:48+08:00] sandboxd down — starting
+[2026-12-26T16:43:03+08:00] sandboxd down — starting
+[2026-12-26T16:43:08+08:00] sandboxd down — starting
+[2026-12-26T16:43:13+08:00] sandboxd down — starting
+[2026-12-26T16:43:18+08:00] sandboxd down — starting
+[2026-12-26T16:43:23+08:00] sandboxd down — starting
+[2026-12-26T16:43:28+08:00] sandboxd down — starting
+[2026-12-26T16:43:33+08:00] sandboxd down — starting
+[2026-12-26T16:43:43+08:00] sandboxd down — starting
+[2026-12-26T16:43:48+08:00] sandboxd down — starting
+[2026-12-26T16:44:05+08:00] sandboxd down — starting
+[2026-12-26T16:44:11+08:00] sandboxd down — starting
+[2026-12-26T16:44:16+08:00] sandboxd down — starting
+[2026-12-26T16:44:21+08:00] sandboxd down — starting
+[2026-12-26T16:44:31+08:00] sandboxd down — starting
+[2026-12-26T16:44:39+08:00] sandboxd down — starting
+[2026-12-26T16:44:44+08:00] sandboxd down — starting
+[2026-12-26T16:44:53+08:00] sandboxd down — starting
+[2026-12-26T16:45:09+08:00] sandboxd down — starting
+[2026-12-26T16:45:14+08:00] sandboxd down — starting
+[2026-12-26T16:45:19+08:00] sandboxd down — starting
+[2026-12-26T16:45:25+08:00] sandboxd down — starting
+[2026-12-26T16:45:30+08:00] sandboxd down — starting
+[2026-12-26T16:45:40+08:00] sandboxd down — starting
+[2026-12-26T16:45:45+08:00] sandboxd down — starting
+[2026-12-26T16:45:54+08:00] sandboxd down — starting
+[2026-12-26T16:45:59+08:00] sandboxd down — starting
+[2026-12-26T16:46:04+08:00] sandboxd down — starting
+[2026-12-26T16:48:12+08:00] keepalive: started (interval=5s)
+[2026-12-26T16:48:12+08:00] sandboxd down — starting
+[2026-12-26T16:51:42+08:00] keepalive: started (interval=5s)
+[2026-12-26T16:51:42+08:00] sandboxd down — starting
+[2026-12-26T17:53:33+08:00] keepalive: started (interval=5s)
+[2026-12-26T17:53:33+08:00] sandboxd down — starting
+[2026-12-26T18:30:32+08:00] keepalive: started (interval=5s)
+[2026-12-26T18:30:32+08:00] sandboxd down — starting
+[2026-12-26T18:32:32+08:00] keepalive: started (interval=5s)
+[2026-12-26T18:32:32+08:00] sandboxd down — starting
+[2026-12-26T18:34:18+08:00] keepalive: started (interval=5s)
+[2026-12-26T18:34:18+08:00] sandboxd down — starting
+[2026-12-27T11:36:48+08:00] keepalive: started (interval=5s)
+[2026-12-27T11:36:48+08:00] sandboxd down — starting
+[2026-12-27T11:42:39+08:00] keepalive: started (interval=5s)
+[2026-12-27T11:42:39+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro3557777964/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro3557777964/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:42:39.881861799+08:00" level=info msg="Starting up"
+time="2026-12-27T11:42:39.882059878+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:43:09+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:43:09+08:00] sandboxd down — starting
+[2026-12-27T11:43:14+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro1669328535/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro1669328535/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:43:14.925353334+08:00" level=info msg="Starting up"
+time="2026-12-27T11:43:14.925565957+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:43:45+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:43:50+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro3502001536/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro3502001536/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:43:54.391960934+08:00" level=info msg="Starting up"
+time="2026-12-27T11:43:54.392850404+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:44:20+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:44:26+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro2697135832/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro2697135832/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:44:26.166707920+08:00" level=info msg="Starting up"
+time="2026-12-27T11:44:26.166952447+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:44:57+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:45:04+08:00] docker daemon down — retrying via drive/docker/boot.sh
+[2026-12-27T11:46:09+08:00] keepalive: started (interval=5s)
+[2026-12-27T11:46:09+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro3238376361/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro3238376361/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:46:09.082061711+08:00" level=info msg="Starting up"
+time="2026-12-27T11:46:09.082321598+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:46:39+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:46:39+08:00] sandboxd down — starting
+[2026-12-27T11:46:44+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro3025162652/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro3025162652/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:46:44.181423276+08:00" level=info msg="Starting up"
+time="2026-12-27T11:46:44.181798722+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:47:14+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:47:19+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro665055024/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro665055024/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:47:19.252703330+08:00" level=info msg="Starting up"
+time="2026-12-27T11:47:19.253100672+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:47:49+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:47:54+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro4193561670/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro4193561670/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:47:54.333675639+08:00" level=info msg="Starting up"
+time="2026-12-27T11:47:54.333907763+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:48:24+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:48:30+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro3096745997/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro3096745997/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:48:32.468375553+08:00" level=info msg="Starting up"
+time="2026-12-27T11:48:32.468658338+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:49:00+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:49:05+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro1726091191/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro1726091191/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:49:05.680415195+08:00" level=info msg="Starting up"
+time="2026-12-27T11:49:05.680842040+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:49:35+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:49:40+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro2739136015/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro2739136015/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:49:40.734724072+08:00" level=info msg="Starting up"
+time="2026-12-27T11:49:40.734969842+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:50:10+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:50:15+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd did not come up in time; see log:
++ '[' '!' -d /etc/ssl ']'
+++ realpath /etc/ssl
++ DIRECTORY_REALPATH=/etc/.ro1000378312/ssl
++ MOUNT_OPTIONS=--rbind
++ rm -rf /etc/ssl
++ mkdir -p /etc/ssl
++ mount --rbind /etc/.ro1000378312/ssl /etc/ssl
++ netns=/proc/self/ns/net
++ case "$DOCKERD_ROOTLESS_ROOTLESSKIT_DETACH_NETNS" in
++ netns=/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv4.ip_forward=1
+net.ipv4.ip_forward = 1
++ nsenter -n/home/oliverbob/repo/njn/drive/docker/runtime/production/rootlesskit/netns sysctl -w net.ipv6.conf.all.forwarding=1
+net.ipv6.conf.all.forwarding = 1
++ exec dockerd
+time="2026-12-27T11:50:15.814214401+08:00" level=info msg="Starting up"
+time="2026-12-27T11:50:15.814430439+08:00" level=info msg="Daemon shutdown complete" error="failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running"
+failed to start daemon, ensure docker is not running or delete /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.pid: process with PID 2092 is still running
+[rootlesskit:child ] error: command [/home/oliverbob/repo/njn/drive/docker/bin/dockerd-rootless.sh] exited: exit status 1
+[rootlesskit:parent] error: child exited: exit status 1
+[2026-12-27T11:50:45+08:00] boot.sh failed (will retry next tick)
+[2026-12-27T11:50:50+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd (production) up: /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.sock (pid 18413)
+log: /home/oliverbob/repo/njn/drive/docker/runtime/production/dockerd.log
+[2026-12-27T15:21:50+08:00] keepalive: started (interval=5s)
+[2026-12-27T15:21:50+08:00] sandboxd down — starting
+[2026-12-27T15:32:10+08:00] keepalive: started (interval=5s)
+[2026-12-27T15:32:10+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd (production) up: /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.sock (pid 402575)
+log: /home/oliverbob/repo/njn/drive/docker/runtime/production/dockerd.log
+[2026-12-27T15:32:11+08:00] sandboxd down — starting
+[2026-12-27T15:48:41+08:00] keepalive: started (interval=5s)
+[2026-12-27T15:48:41+08:00] sandboxd down — starting
+[2026-12-27T15:50:37+08:00] keepalive: started (interval=5s)
+[2026-12-27T15:50:37+08:00] sandboxd down — starting
+[2026-12-27T17:29:06+08:00] keepalive: started (interval=5s)
+[2026-12-27T17:29:06+08:00] sandboxd down — starting
+[2026-12-27T17:43:55+08:00] keepalive: started (interval=5s)
+[2026-12-27T17:43:55+08:00] sandboxd down — starting
+[2026-12-27T17:45:57+08:00] keepalive: started (interval=5s)
+[2026-12-27T17:45:57+08:00] sandboxd down — starting
+[2026-12-27T17:49:38+08:00] keepalive: started (interval=5s)
+[2026-12-27T17:49:38+08:00] sandboxd down — starting
+[2026-12-27T23:16:06+08:00] keepalive: started (interval=5s)
+[2026-12-27T23:16:06+08:00] sandboxd down — starting
+[2026-12-27T23:18:56+08:00] keepalive: started (interval=5s)
+[2026-12-27T23:18:56+08:00] sandboxd down — starting
+[2026-12-28T02:19:24+08:00] keepalive: started (interval=5s)
+[2026-12-28T02:19:24+08:00] sandboxd down — starting
+[2026-12-28T22:41:23+08:00] keepalive: started (interval=5s)
+[2026-12-28T22:41:23+08:00] sandboxd down — starting
+[2026-12-29T19:56:27+08:00] sandboxd down — starting
+[2026-12-29T20:52:23+08:00] keepalive: started (interval=5s)
+[2026-12-29T20:52:23+08:00] sandboxd down — starting
+[2026-12-29T22:02:50+08:00] keepalive: started (interval=5s)
+[2026-12-29T22:02:50+08:00] docker daemon down — retrying via drive/docker/boot.sh
+dockerd (production) up: /home/oliverbob/repo/njn/drive/docker/runtime/production/docker.sock (pid 2634788)
+log: /home/oliverbob/repo/njn/drive/docker/runtime/production/dockerd.log
+[2026-12-29T22:02:51+08:00] sandboxd down — starting
+[2026-12-30T03:52:21+08:00] keepalive: started (interval=5s)
+[2026-12-30T03:52:21+08:00] sandboxd down — starting
+[2026-12-30T04:35:18+08:00] keepalive: started (interval=5s)
+[2026-12-30T04:35:18+08:00] sandboxd down — starting
+[2026-12-30T04:43:40+08:00] keepalive: started (interval=5s)
+[2026-12-30T04:43:40+08:00] sandboxd down — starting
+[2026-12-30T05:10:32+08:00] keepalive: started (interval=5s)
+[2026-12-30T05:10:32+08:00] sandboxd down — starting
+[2026-12-30T05:25:02+08:00] keepalive: started (interval=5s)
+[2026-12-30T05:25:02+08:00] sandboxd down — starting
+[2026-12-30T05:33:49+08:00] keepalive: started (interval=5s)
+[2026-12-30T05:33:49+08:00] sandboxd down — starting
+[2026-12-30T05:36:53+08:00] keepalive: started (interval=5s)
+[2026-12-30T05:36:53+08:00] sandboxd down — starting
+[2026-12-30T05:42:29+08:00] keepalive: started (interval=5s)
+[2026-12-30T05:42:29+08:00] sandboxd down — starting
+[2026-12-30T06:16:31+08:00] keepalive: started (interval=5s)
+[2026-12-30T06:16:31+08:00] sandboxd down — starting
+[2026-12-30T12:46:06+08:00] keepalive: started (interval=5s)
+[2026-12-30T12:46:06+08:00] sandboxd down — starting
+[2026-12-30T12:46:36+08:00] keepalive: started (interval=5s)
+[2026-12-30T12:46:36+08:00] sandboxd down — starting
+[2026-12-30T12:47:12+08:00] keepalive: started (interval=5s)
+[2026-12-30T12:47:12+08:00] sandboxd down — starting

@@ -1,0 +1,23 @@
+{
+  "avatar_360p": 2.0,
+  "chat_in_1m": 12.0,
+  "chat_out_1m": 60.0,
+  "code_in_1m": 30.0,
+  "code_out_1m": 150.0,
+  "credits_per_usdt": 60.0,
+  "image_edit": 3.0,
+  "image_hd": 4.0,
+  "image_std": 2.0,
+  "music_base_60s": 5.0,
+  "music_extra_30s": 2.0,
+  "new_user_credits": 20.0,
+  "search": 1.0,
+  "text_tier": "chat",
+  "video_360p": 2.0,
+  "video_480p": 4.0,
+  "video_720p": 8.0,
+  "video_default_res": "720p",
+  "video_max_secs": 15,
+  "video_min_secs": 3,
+  "voice_per_1k": 2.0
+}

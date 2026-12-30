@@ -1,0 +1,20 @@
+[run] SOPHIA_VOICE=1 but NeuTTS Mini 1 is not provisioned — run './run.sh voice tts'
+[run] reference server is not running (nothing listening on :8003)
+[run] proxy: 0.0.0.0:2020 -> 127.0.0.1:8003 (logs/proxy.2020.log, pid 438001)
+[run] sandbox keepalive: per-user production sandboxes on :8091 (pid 438124, log drive/sandboxd-keepalive.log)
+[seppia_run] engine: /home/oliverbob/repo/njn/engines/seppia/build/sm89/seppia
+[seppia_run] vram budget derived: 11gb (total 24564MiB - image headroom 10GiB - 2GiB margin)
+[15:49:34.508] [info] qwen4: moe-cache 118/256 slots x 40 layers (7.58 GiB VRAM), 16.70 GiB pinned host
+[15:50:02.177] [info] qwen4: PLE io=ram (UVA pinned 10.73 GiB, zero-copy GPU gather)
+[15:50:05.993] [info] dflash2: loaded 5 layers, block=8, ring=2048, format=int8, draft_ws=2.27 MiB, commit_ws=46.00 MiB, scratch=46.00 MiB, heap=358.8 MiB
+[15:50:06.001] [info] qwen4: kv-grow VMM 16384/524288 tokens mapped (120/1700 MiB)
+[15:50:06.989] [info] agent harness enabled: workspace=/home/oliverbob/repo/njn bash=on subagents=depth2/turns16
+  . : = +###   sfumato - seppia v0.6.4  ready in 84.8 s
+   : = +####   model      qwen4-dflash | dense=int8 expert=iq4_xs/q4_k | kv seal2
+  . : = +###   gpu        RTX 4090 (sm_89, 23.6 GB) | 524,288 tok
+   : = +####   drafter    DFlash2 + Suffix drafter | parking 4.0 GB + disk
+  . : = +###   listen     http://0.0.0.0:8003
+               license    BUSL-1.1 (free < $1M) | enterprise@scrapegraphai.com
+[15:50:06.989] [warning] listening on 0.0.0.0 with no --api-key: anyone able to reach this port can submit prompts and spend this GPU
+[15:50:06.989] [warning] the agent bash tool is enabled: remote clients can run shell commands in /home/oliverbob/repo/njn
+[15:50:06.989] [info] sampling defaults (gguf general.sampling): temperature=1.00 top_p=0.95 top_k=20 min_p=0.00 presence_penalty=0.00 frequency_penalty=0.00 repeat_penalty=1.00 repeat_last_n=0

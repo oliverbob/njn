@@ -1,0 +1,4 @@
+[harness] serving on 127.0.0.1:2021, upstream http://127.0.0.1:2020/v1
+[term] bind 2022: Address already in use (os error 98)
+[voice] realtime voice call server listening on 2023
+Error: Os { code: 98, kind: AddrInUse, message: "Address already in use" }

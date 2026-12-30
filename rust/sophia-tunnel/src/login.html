@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="noindex, nofollow, noarchive">
+<title>sign in — gold-tunnel</title>
+<link rel="icon" type="image/png" href="/favicon.ico">
+<style>
+:root{
+  --paper:#1b1c1e; --card:#232426; --card2:#2a2b2e;
+  --edge:rgb(255 255 255 / .08); --edge2:rgb(255 255 255 / .16);
+  --ink:#f3f4f5; --ink2:#979b9f; --ink3:#686c71;
+  --hi:#f5f5f6; --hi-ink:#111214; --link:#8bbff5;
+  --bad2:#f0765a; --warn:#ebc247;
+  --mono:"Martian Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:"Host Grotesk",ui-sans-serif,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+  color-scheme:dark;
+}
+:root[data-theme=light]{
+  --ink:#232527; --ink2:#686c71; --ink3:#979b9f;
+  --hi:#232527; --hi-ink:#fff; --link:#2f66c4;
+  --bad2:#c23a1c; --warn:#9a6700;
+  color-scheme:light;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{margin:0;background:#101113;color:var(--ink);font:14px/1.5 var(--sans);display:flex;align-items:center;justify-content:center;padding:16px;-webkit-font-smoothing:antialiased}
+:root[data-theme=light] body{background:#f2f3f4}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+.card{width:min(360px,94vw);border:1px solid rgb(255 255 255 / .14);border-radius:12px;background:#1b1c1e;padding:24px;box-shadow:0 16px 48px rgb(0 0 0 / .45)}
+:root[data-theme=light] .card{background:#fff;border-color:#d8dadd;box-shadow:0 12px 36px rgb(0 0 0 / .12)}
+.mark{display:flex;align-items:center;justify-content:center;gap:8px;font:500 13.5px var(--mono);letter-spacing:-.02em;margin-bottom:16px}
+.mark img{width:22px;height:22px;border-radius:5px}
+.mark b{font-weight:600}
+h1{font:600 15px var(--sans);text-align:center;margin-bottom:4px}
+.sub{font:11.5px var(--mono);color:var(--ink3);text-align:center;margin-bottom:18px}
+.field{width:100%;height:38px;padding:0 11px;margin-bottom:10px;border:1px solid rgb(255 255 255 / .16);border-radius:7px;background:#232426;color:var(--ink);font:13px var(--mono)}
+:root[data-theme=light] .field{background:#f5f6f7;border-color:#d8dadd}
+.field::placeholder{color:var(--ink3)}
+.field:focus{outline:2px solid var(--link);outline-offset:-1px;border-color:var(--link)}
+.btn{width:100%;height:38px;border:1px solid var(--hi);border-radius:7px;background:var(--hi);color:var(--hi-ink);font:500 13px var(--sans)}
+.btn:hover{opacity:.92}
+.err{min-height:16px;margin-top:9px;font:11px var(--mono);color:var(--bad2);text-align:center}
+.warnbox{font:11.5px/1.5 var(--mono);color:var(--warn);background:color-mix(in srgb,var(--warn) 8%,transparent);border:1px solid color-mix(in srgb,var(--warn) 25%,transparent);border-radius:7px;padding:8px 10px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="mark"><img src="/favicon.ico" alt=""><span><b>gold</b>-tunnel</span></div>
+  <h1 id="title">Sign in</h1>
+  <div class="sub" id="sub">your tunnel console</div>
+
+  <div id="stagePass">
+    <input class="field" id="user" placeholder="username" autocomplete="username">
+    <input class="field" id="pass" type="password" placeholder="password" autocomplete="current-password">
+    <button class="btn" id="loginBtn">Next</button>
+  </div>
+
+  <div id="stageSetup" style="display:none">
+    <div class="warnbox">First run — create the dashboard username and password.</div>
+    <input class="field" id="suUser" placeholder="username" autocomplete="username">
+    <input class="field" id="suPass" type="password" placeholder="new password (min 8 chars)" autocomplete="new-password">
+    <input class="field" id="suPass2" type="password" placeholder="repeat password" autocomplete="new-password">
+    <button class="btn" id="setupBtn">Create account</button>
+  </div>
+
+  <div id="stageTotp" style="display:none">
+    <div class="warnbox">Enter the 6-digit code from your authenticator.</div>
+    <input class="field" id="code" inputmode="numeric" maxlength="6" placeholder="000000" style="text-align:center;letter-spacing:.4em">
+    <button class="btn" id="codeBtn">Unlock</button>
+  </div>
+
+  <div class="err" id="err"></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let flow = "totp";
+
+function setStage(name) {
+  $("stagePass").style.display = name === "pass" ? "" : "none";
+  $("stageSetup").style.display = name === "setup" ? "" : "none";
+  $("stageTotp").style.display = name === "totp" ? "" : "none";
+  $("title").textContent = name === "setup" ? "Setup username and password" : "Sign in";
+  $("sub").textContent = name === "setup" ? "first run — secure your console" : "your tunnel console";
+  $("err").textContent = "";
+}
+function stageForFlow() {
+  if (flow === "setup") return setStage("setup");
+  if (flow === "totp") return setStage("totp");
+  setStage("pass");
+}
+function err(msg) { $("err").textContent = msg || ""; }
+
+async function init() {
+  try { flow = (await (await fetch("/api/flow")).json()).flow || "totp"; } catch (e) {}
+  stageForFlow();
+  const first = flow === "setup" ? $("suUser") : flow === "totp" ? $("code") : $("user");
+  first.focus();
+}
+
+$("setupBtn").onclick = async () => {
+  err("");
+  const r = await fetch("/api/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: $("suUser").value, password: $("suPass").value, confirm: $("suPass2").value }) });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) location.replace("/");
+  else err(j.error || "setup failed");
+};
+$("loginBtn").onclick = async () => {
+  err("");
+  const r = await fetch("/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ username: $("user").value, password: $("pass").value }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { err("invalid username or password"); return; }
+  if (j.stage === "done") { location.replace("/"); return; }
+  $("stagePass").style.display = "none";
+  $("stageTotp").style.display = "";
+  $("title").textContent = "Sign in";
+  $("sub").textContent = "your tunnel console";
+  $("code").focus();
+};
+$("codeBtn").onclick = async () => {
+  err("");
+  const r = await fetch("/api/2fa", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code: $("code").value }) });
+  const j = await r.json().catch(() => ({}));
+  if (r.ok) { location.replace("/"); return; }
+  if (r.status === 401 && String(j.error || "").includes("password")) {
+    $("stageTotp").style.display = "none";
+    $("stagePass").style.display = "";
+    err("session expired — sign in again");
+    $("pass").focus();
+  } else {
+    $("code").value = "";
+    $("code").focus();
+    err("wrong code — try the current one");
+  }
+};
+$("code").addEventListener("keydown", (e) => { if (e.key === "Enter") $("codeBtn").click(); });
+for (const id of ["user", "pass"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); });
+for (const id of ["suUser", "suPass", "suPass2"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") $("setupBtn").click(); });
+
+init();
+</script>
+</body>
+</html>

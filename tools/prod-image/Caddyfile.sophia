@@ -1,0 +1,10 @@
+:80 {
+	root * /var/www
+	@php path *.php
+	php_fastcgi @php 127.0.0.1:9000
+	file_server
+	encode gzip
+	log {
+		output stdout
+	}
+}

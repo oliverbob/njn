@@ -1,0 +1,41 @@
+[
+  {
+    "draft": 1,
+    "median_eval_tps": 175.6,
+    "median_accept_p": null,
+    "median_n_draft": null,
+    "median_n_accept": null,
+    "all_rc": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "draft": 2,
+    "median_eval_tps": 201.7,
+    "median_accept_p": null,
+    "median_n_draft": null,
+    "median_n_accept": null,
+    "all_rc": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  {
+    "draft": 3,
+    "median_eval_tps": 202.6,
+    "median_accept_p": null,
+    "median_n_draft": null,
+    "median_n_accept": null,
+    "all_rc": [
+      0,
+      0,
+      0,
+      0
+    ]
+  }
+]
