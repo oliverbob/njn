@@ -53,46 +53,34 @@ Entry points: `./run.sh` (serve; auto-provisions clients), `./run.sh install`
 ### Architecture at a glance
 
 ```
-┌─────────────────────┐      ┌─────────────────────────────┐
-│  CLI — sophia-rs    │      │  Web UI — sophia harness    │
-│  (sophia / njn /    │      │  chat · agent · live        │
-│  njn-sophia)        │      │  terminal · browser pane    │
-│  /agent on          │      │                             │
-└──────────┬──────────┘      └──────────────┬──────────────┘
-           └───────────────┬────────────────┘
-                           ▼
-  ┌───────────────────────────────────────────────┐
-  │                 sophia-harness                │
-  │   one runtime for both frontends:             │
-  │   /v1/agent (tools + skills) · web UI ·       │
-  │   OpenAI proxy (/v1/chat/completions)         │
-  │                                               │
-  │   skills injected into every run:             │
-  │    ~/.config/sophia-code/skills               │
-  │    ~/.config/njn/skills            (user)     │
-  │    <workspace>/.sophia/skills                 │
-  │    <workspace>/.njn/skills         (project)  │
-  └────────────────────────┬──────────────────────┘
-                           ▼
-  ┌───────────────────────────────────────────────┐
-  │                      engines                  │
-  │   GPU box:  qwen4-engine / seppia (RTX 4090)  │
-  │   no GPU:   harness mode → HARNESS_UPSTREAM   │
-  │             (Ollama or any OpenAI server)     │
-  └───────────────────────────────────────────────┘
+┌────────────────────┐   ┌──────────────────────────┐
+│  sophia CLI        │   │  sophia web app          │
+│  (terminal)        │   │  chat · agent ·          │
+│                    │   │  terminal · browser      │
+└─────────┬──────────┘   └────────────┬─────────────┘
+          └─────────────┬─────────────┘
+                        ▼
+    ┌──────────────────────────────────────┐
+    │          Sophia runtime              │
+    │                                      │
+    │  agent tools · skills · memory       │
+    │  one brain behind both apps          │
+    └───────────────────┬──────────────────┘
+                        ▼
+    ┌──────────────────────────────────────┐
+    │            Model                     │
+    │                                      │
+    │  local GPU engine, or any            │
+    │  AI server                           │
+    └──────────────────────────────────────┘
 
-live mode (LIVE=true) — multi-tenant serving
-┌────────────────────────────────────────────────────┐
-│  login (bearer tokens · TOTP for admins)           │
-│                                                    │
-│  CLOUD drive — every user gets a private           │
-│    production container (docker-<random>, own IP   │
-│    from the sandbox pool, via sandboxd :8091)      │
-│  LOCAL drive — owner/admin only, behind            │
-│    LOCAL_KEY + 2FA                                 │
-│                                                    │
-│  state: YugabyteDB — per-user RLS, fail-closed     │
-└────────────────────────────────────────────────────┘
+multi-user mode
+┌──────────────────────────────────────────┐
+│  every user gets a private cloud sandbox │
+│  (their own drive)                       │
+│                                          │
+│  local drive — owner only                │
+└──────────────────────────────────────────┘
 ```
 
 ## Status
