@@ -50,6 +50,51 @@ Entry points: `./run.sh` (serve; auto-provisions clients), `./run.sh install`
 (provision the Rust clients), and the `sophia` command (dispatcher). See
 [`AGENTS.md`](AGENTS.md) for the full component map and operating notes.
 
+### Architecture at a glance
+
+```
+┌─────────────────────┐      ┌─────────────────────────────┐
+│  CLI — sophia-rs    │      │  Web UI — sophia harness    │
+│  (sophia / njn /    │      │  chat · agent · live        │
+│  njn-sophia)        │      │  terminal · browser pane    │
+│  /agent on          │      │                             │
+└──────────┬──────────┘      └──────────────┬──────────────┘
+           └───────────────┬────────────────┘
+                           ▼
+  ┌───────────────────────────────────────────────┐
+  │                 sophia-harness                │
+  │   one runtime for both frontends:             │
+  │   /v1/agent (tools + skills) · web UI ·       │
+  │   OpenAI proxy (/v1/chat/completions)         │
+  │                                               │
+  │   skills injected into every run:             │
+  │    ~/.config/sophia-code/skills               │
+  │    ~/.config/njn/skills            (user)     │
+  │    <workspace>/.sophia/skills                 │
+  │    <workspace>/.njn/skills         (project)  │
+  └────────────────────────┬──────────────────────┘
+                           ▼
+  ┌───────────────────────────────────────────────┐
+  │                      engines                  │
+  │   GPU box:  qwen4-engine / seppia (RTX 4090)  │
+  │   no GPU:   harness mode → HARNESS_UPSTREAM   │
+  │             (Ollama or any OpenAI server)     │
+  └───────────────────────────────────────────────┘
+
+live mode (LIVE=true) — multi-tenant serving
+┌────────────────────────────────────────────────────┐
+│  login (bearer tokens · TOTP for admins)           │
+│                                                    │
+│  CLOUD drive — every user gets a private           │
+│    production container (docker-<random>, own IP   │
+│    from the sandbox pool, via sandboxd :8091)      │
+│  LOCAL drive — owner/admin only, behind            │
+│    LOCAL_KEY + 2FA                                 │
+│                                                    │
+│  state: YugabyteDB — per-user RLS, fail-closed     │
+└────────────────────────────────────────────────────┘
+```
+
 ## Status
 
 Current best decode: **227.6 tok/s** (MTP depth-3 speculative decoding, 8k
