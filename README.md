@@ -63,7 +63,7 @@ Entry points: `./run.sh` (serve; auto-provisions clients), `./run.sh install`
     ┌──────────────────────────────────────┐
     │          Sophia runtime              │
     │                                      │
-    │  agent tools · skills · memory       │
+    │  agent tools (sandboxed) · skills    │
     │  one brain behind both apps          │
     └───────────────────┬──────────────────┘
                         ▼
