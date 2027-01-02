@@ -70,7 +70,7 @@ Entry points: `./run.sh` (serve; auto-provisions clients), `./run.sh install`
     ┌──────────────────────────────────────┐
     │            Model                     │
     │                                      │
-    │  local GPU engines, or any            │
+    │  local GPU engines, or any           │
     │  AI server                           │
     └──────────────────────────────────────┘
 
